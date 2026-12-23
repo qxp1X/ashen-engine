@@ -100,17 +100,17 @@ These options work with `agent preview`, `board` and `render`, and with `shot`. 
 | Option | Values, default first | What it does | Processor time for a 640 × 360 still | Compared with the Mac |
 | --- | --- | --- | --- | --- |
 | `--quality` | `standard`, `film` | Film draws each frame several times and averages the light. Moving things blur, edges and reflections get smooth | 2.3 s standard, 3.5 s film | No glow, local contrast or dither. 4K stays `standard` unless you ask |
-| `--subframes` | 1 to 32. Film uses 4, lens blur 16 | Draws per frame | 8 take 5.0 s, 16 take 8.2 s | Every one is a full draw. The Mac blends motion on the GPU above 8 |
+| `--subframes` | 1 to 32. Film uses 4, lens blur and soft shadows 16 | Draws per frame | 8 take 5.0 s, 16 take 8.2 s | Every one is a full draw. The Mac blends motion on the GPU above 8 |
 | `--shutter` | 0 to 360 degrees. `film` uses 180 | How long motion blurs, measured against `--fps`. 0 freezes it | Included above | Same rules |
 | `--exposure` | 0, from -6 to 6 stops | Brighter or darker | None | Always uses the film curve |
 | `--aperture` | 0, up to 150 mm | Blurs what is in front of and behind the focus | 2.4 s closed, 3.3 s with 16 subframes | 0 also for scenes with a focus distance, where the Mac opens 6 mm |
 | `--focus` | Metres, 0.001 to 10000 | Focus distance. Without it, the scene's focus, then the camera target | None | Same |
 | `--smoke` | `off`, `blend` | Draws smoke as soft puffs, also mirrored in water | None measured with 900 puffs | Smooth without subframes. Casts no shadow |
 | `--figures` | `matte`, `shaded` | Shades skin, hair, eyes and fabric, with soft shadows on faces | 3.1 s matte, 4.0 s shaded, 4 samples | Ported from the Mac shader |
-| `--area-light` | `sun`, `disk` | Lights a scene from its lamp. Near things get more light | None measured | Cast shadows stay sharp and follow `light.direction` |
+| `--area-light` | `sun`, `disk`, `soft` | `disk` lights a scene from its lamp. Near things get more light. `soft` also casts the lamp's shadows, which get softer with distance. It needs `--quality film` | `disk`: none measured. `soft`: 14.0 s instead of 11.3 s, 16 subframes | With `disk`, shadows stay sharp and follow `light.direction`. `soft` uses shadow maps, where the Mac traces rays |
 | `--glass` | `solid`, `tint`, `refract` | `tint` colours glass by its thickness and the sky, and brushes metal. `refract` also shows what is behind the glass, bent | `tint`: none measured. `refract`: 9.4 s instead of 3.4 s, 4 samples | Follows light through the picture instead of tracing rays, see [below](#seeing-through-glass) |
 
-The times are processor seconds of whole commands on one core of an Intel Core i5-14400F, about 1.7 seconds of each being start-up. The rows use different scenes: `shallows` for film, `reverse` for the lens, `dialogue` for figures and `glass` for refraction, which was measured on four cores. There was no Mac to compare pictures with, so the last column comes from reading both shaders.
+The times are processor seconds of whole commands on one core of an Intel Core i5-14400F, about 1.7 seconds of each being start-up. The rows use different scenes: `shallows` for film, `reverse` for the lens, `dialogue` for figures, `reverse` for soft shadows and `glass` for refraction. Soft shadows were measured on two cores and refraction on four. There was no Mac to compare pictures with, so the last column comes from reading both shaders.
 
 ### Good to know
 
@@ -119,9 +119,24 @@ The times are processor seconds of whole commands on one core of an Intel Core i
 - Lens blur grows with the opening and the picture size, so a draft looks sharper than the final film. As a guide, 8 subframes hide their steps up to a blur of about 6 pixels, 16 up to 10 and 32 up to 18.
 - Set `camera.focus` or `--focus` for a close face. The camera target can lie inside the head, and then the lens blurs the eyes.
 - `area_light`, `glass`, `figures` and `smoke` change nothing in a scene without a lamp, glass or brushed metal, a generated character or smoke.
-- Without `--area-light disk`, a scene with a lamp uses the lamp's power for the sun.
+- Without `--area-light disk` or `soft`, a scene with a lamp uses the lamp's power for the sun.
 - With `--glass tint`, thin glass such as the bottle in the `glass` scene looks pale and frosted. A larger `thickness` gives it a stronger colour.
 - Large puffs of smoke close to the camera show straight edges.
+
+### Soft shadows
+
+```sh
+./run.sh agent preview reverse --at 0.6 --samples 1 --quality film --figures shaded --area-light soft
+```
+
+Every subframe looks from another point of the lamp. The average is a shadow that starts sharp where an object stands and gets softer farther away. A larger `area_radius` makes it softer.
+
+- The lamp may stand anywhere, also between the objects. What lies inside its radius, such as a glowing bulb, casts no shadow.
+- A scene without a lamp keeps the hard shadow of the sun.
+- Four subframes are enough for a quick look, but show small steps. Thin things in front of a large lamp can show faint stripes. Use 32 there.
+- Glass casts a full shadow and smoke casts none.
+
+It was tested in software only, up to 640 × 360.
 
 ### Seeing through glass
 
@@ -296,7 +311,7 @@ On the GPU most of each frame goes into preparing triangles on the CPU. Bridge h
 - Bridge uses the original OpenGL renderer, not the Mac's Metal port, so lighting and effects follow the original rc6 release.
 - Export uses FFmpeg instead of VideoToolbox. H.264 files carry the same profile, colour tags and keyframe interval.
 - Film, lens blur, character shading, lamps, glass and smoke are [options](#image-options) here and off by default. The table there says how each one differs.
-- Lamps cast sharp shadows from `light.direction`, and glass casts a full shadow. Ray-traced reflections, bounced light and shadows that let light through glass need the Mac.
+- Lamps cast [soft shadows](#soft-shadows) in film only, and glass casts a full shadow. Ray-traced reflections, bounced light and shadows that let light through glass need the Mac.
 - Dialogue uses [Piper or eSpeak NG](#spoken-lines) instead of the macOS voice, and is off by default.
 - Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders at native resolution with `--geometry auto` or `--geometry original`. The Mac's Quick, Cinema and Master presets and MetalFX are unavailable. HDR needs film.

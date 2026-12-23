@@ -24,10 +24,11 @@ Each line ends with the subject of its commit.
 - Smoke: *Blend smoke from back to front on Linux with smoke=blend*
 - Skin, hair, eyes and fabric: *Shade characters on Linux like the Mac with figures=shaded*
 - Light from the lamp of a scene: *Light surfaces from the lamp on Linux with area_light=disk*
+- Soft shadows from that lamp: *Cast soft shadows from the lamp on Linux with area_light=soft*
 - Glass colour and brushed metal: *Tint glass and brush metal on Linux with glass=tint*
 - Seeing through glass: *Show what is behind glass on Linux with glass=refract*
 
-The formulas for film, the lens, characters, lamps, glass and metal were ported from embwl0x's Metal shader and renderer. Smoke blends the average of the grain that the Metal shader draws. Refraction uses the constants of the Metal shader, but follows light through the finished picture instead of tracing rays.
+The formulas for film, the lens, characters, lamps, glass and metal were ported from embwl0x's Metal shader and renderer. Smoke blends the average of the grain that the Metal shader draws. Refraction uses the constants of the Metal shader, but follows light through the finished picture instead of tracing rays. Soft shadows were written for this fork and use shadow maps.
 
 The groundwork for these options:
 
@@ -66,7 +67,7 @@ The HDR conversion was ported from embwl0x's Metal shader.
 | File | Change |
 | --- | --- |
 | `linux/core.glsl` | Shaders for all image options |
-| `linux/lib/ashen_core/renderer.py` | Subframes, lens, smoke, and the values the new shaders read |
+| `linux/lib/ashen_core/renderer.py` | Subframes, lens, smoke, lamp shadows, and the values the new shaders read |
 | `linux/lib/studio/opengl.py` | The image options and film settings |
 | `linux/lib/studio/export.py` | New. Settles the encoder and the bit depth before the first frame |
 | `linux/lib/studio/speech.py` | New. Speech engines, approved voices and messages |
@@ -74,7 +75,7 @@ The HDR conversion was ported from embwl0x's Metal shader.
 | `linux/gl.py`, `linux/main.py` | Device choice and messages |
 | `linux/bridge.py` | `--encoder` and the device line |
 | `linux/run.sh` | Help text |
-| `linux/tests/` | New: `test_area_light.py`, `test_combined.py`, `test_encode.py`, `test_figures.py`, `test_film.py`, `test_gl.py`, `test_glass.py`, `test_lens.py`, `test_options.py`, `test_refraction.py`, `test_smoke.py`, `test_speech.py`. Changed: `test_linux.py` |
+| `linux/tests/` | New: `test_area_light.py`, `test_combined.py`, `test_encode.py`, `test_figures.py`, `test_film.py`, `test_gl.py`, `test_glass.py`, `test_lens.py`, `test_options.py`, `test_refraction.py`, `test_smoke.py`, `test_soft_shadows.py`, `test_speech.py`. Changed: `test_linux.py` |
 | `gpu/kernels.py`, `gpu/backend.py` | Water reflections, sample positions and painted figures |
 | `gpu/parity.py`, `gpu/reference.py`, `gpu/test_parity.py`, `gpu/references/` | New. Comparison with OpenGL |
 | `mac/studio/agent.py` | Command-line flags and help for the options of a backend |
