@@ -112,7 +112,7 @@ class Glass(unittest.TestCase):
                   patch.object(agent, "TAKES", Path(folder)), patch.dict(render.SIZES, draft=(64, 36))):
                 reply = agent.run("preview", {"scene": "glass", "glass": "tint"}, backend=OpenGLStudio())
                 receipt = json.loads(Path(reply["receipt"]).read_text())
-                self.assertTrue(agent.tool_result("ashen_preview", {"scene": "glass", "glass": "refract"},
+                self.assertTrue(agent.tool_result("ashen_preview", {"scene": "glass", "glass": "bend"},
                                                   backend=OpenGLStudio())["isError"])
         self.assertEqual((receipt["plan"]["glass"], receipt["device"]["features"]["glass"]), ("tint", 1))
 
