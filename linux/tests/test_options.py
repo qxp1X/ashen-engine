@@ -177,6 +177,16 @@ class Options(unittest.TestCase):
         for bad in ({"probe": "maybe"}, {"probe": 1}, {"gain": 9}, {"gain": "1"}):
             self.assertTrue(ask(**bad)["isError"])
 
+    def test_a_focus_distance_does_not_open_the_lens(self):
+        """The shared loop adds 6 mm to scenes with a focus distance. Linux sees what was typed."""
+        from studio import agent, opengl
+        with patch.dict(opengl.FEATURES, aperture=opengl.level(0, 150, default=0, help="Lens opening in mm.")):
+            for scene in ("reverse", "start"):
+                ask = {"scene": scene, "dry_run": True}
+                self.assertEqual(agent.run("preview", ask, backend=self.backend)["plan"]["aperture"], 0)
+                ask["aperture"] = 6
+                self.assertEqual(agent.run("preview", ask, backend=self.backend)["plan"]["aperture"], 6)
+
 
 class Registry(unittest.TestCase):
     """These follow the real registry, so they cover a new option without an edit here."""

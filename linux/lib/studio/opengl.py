@@ -42,6 +42,15 @@ class OpenGLStudio(HeadlessStudio):
 
     def __init__(self):
         super().__init__(Renderer, stream)
+        shared = self.render
+
+        def render(shot, action, args, revision):
+            # Lens blur starts here. The shared loop puts a 6 mm aperture on any scene with a
+            # focus distance before it asks for settings. Resolve what was typed instead, so
+            # every depth stays sharp until someone sets an aperture.
+            return shared(shot, action, args, revision,
+                          resolve_settings=lambda filled, *rest: self.resolve(args, *rest))
+        self.render = render
 
     @property
     def options(self):
