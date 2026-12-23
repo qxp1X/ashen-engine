@@ -128,15 +128,18 @@ def _build(exe):
 
 def _reason(code, error):
     """The cause of a failed test encode in a few words."""
-    lines = [re.sub(r"^(\[[^\]]*\] )+", "", line).strip() for line in error.splitlines() if line.strip()]
+    lines = [re.sub(r"^(\[[^\]]*\] )+", "", line).strip(" .") for line in error.splitlines() if line.strip()]
     for pattern, meaning in ((r"Cannot load (\S+)", "the driver library {} is missing"),
                              (r"(nvenc API version|required Nvidia driver)", "the NVIDIA driver is too old for it"),
+                             (r"(no CUDA-capable device)", "no NVIDIA card is visible"),
+                             (r"(Frame dimensions? .*less than the minimum)", "it does not take pictures this small"),
                              (r"OpenEncodeSessionEx failed: ([^(]+)", "the card opened no encoder session ({})"),
                              (r"(No capable devices)", "no card here can encode this size")):
         for line in lines:
-            if match := re.search(pattern, line):
+            if match := re.search(pattern, line, re.I):
                 return meaning.format(match[1].strip())
-    return lines[-1] if lines else f"exit code {code} and no movie"
+    # FFmpeg names the cause first. Everything after it is the same cause passed along.
+    return lines[0] if lines else f"exit code {code} and no movie"
 
 
 @cache
@@ -161,12 +164,11 @@ def candidates():
     """Every FFmpeg worth asking, best first. ASHEN_FFMPEG is the only one if set."""
     found = [ffmpeg()]
     if not os.environ.get("ASHEN_FFMPEG"):
-        # ffmpeg() puts its own link folder on PATH. Look past it for the system's build.
-        folders = [p for p in os.environ.get("PATH", "").split(os.pathsep)
-                   if p and os.path.realpath(p) != os.path.realpath(BIN)]
-        system = shutil.which("ffmpeg", path=os.pathsep.join(folders))
-        if system and str(Path(system).resolve()) not in found:
-            found.append(str(Path(system).resolve()))
+        # Ask all of PATH. The first entry is often a link to the bundled build, ours or another checkout's.
+        for folder in os.environ.get("PATH", "").split(os.pathsep):
+            exe = shutil.which("ffmpeg", path=folder) if folder else None
+            if exe and str(Path(exe).resolve()) not in found:
+                found.append(str(Path(exe).resolve()))
     return found
 
 
@@ -190,7 +192,8 @@ def select(codec, encoder, width, height, fps):
         for exe in candidates():
             problem = _problem(exe, name, width, height, fps)
             if not problem:
-                return Encoder(name, wanted, exe, _build(exe)[0], "; ".join(problems))
+                fallback = wanted == "auto" and name == "libx264"
+                return Encoder(name, wanted, exe, _build(exe)[0], "; ".join(problems) if fallback else "")
             problems.append(problem)
     hint = ""
     if wanted.endswith("_nvenc") and all(" has no " in p for p in problems):
