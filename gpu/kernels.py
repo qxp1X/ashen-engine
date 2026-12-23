@@ -68,7 +68,7 @@ def grain(p: wp.vec3):
 
 
 @wp.func
-def sky(view: View, ray: wp.vec3):
+def sky(view: View, eye: wp.vec3, ray: wp.vec3):
     rgb = wp.lerp(view.horizon, view.zenith, wp.pow(wp.max(0.0, ray[2]), 0.58))
     sun = saturate(wp.dot(ray, view.sun))
     rgb += wp.vec3(0.25, 0.17, 0.08) * wp.pow(sun, 24.0)
@@ -83,7 +83,7 @@ def sky(view: View, ray: wp.vec3):
     if view.clouds <= 0.0 or ray[2] < 0.005:
         return rgb
 
-    p = view.eye * 0.018 + wp.vec3(0.012 * view.time, 0.0, 0.0)
+    p = eye * 0.018 + wp.vec3(0.012 * view.time, 0.0, 0.0)
     step = ray / wp.max(ray[2], 0.08)
     p += step * (1.2 - p[2])
     trans = float(1.0)
@@ -121,6 +121,7 @@ def sunlit(world: World, view: View, p: wp.vec3, facet: wp.vec3):
 
 @wp.func
 def surface(world: World, view: View, hit: wp.MeshQueryRay, ray: wp.vec3, distance: float):
+    # The colour, then the share of it that a mirror image replaces.
     i = hit.face * 3
     n = wp.normalize(hit.u * world.normals[i] + hit.v * world.normals[i+1]
                      + (1.0-hit.u-hit.v) * world.normals[i+2])
@@ -141,44 +142,61 @@ def surface(world: World, view: View, hit: wp.MeshQueryRay, ray: wp.vec3, distan
             spec = wp.lerp(wp.vec3(0.055), base, finish[1]) * (1.0-0.72*finish[0]) * shine
             radiance += view.power * nl * wp.cw_mul(view.sunlight, base+spec*2.8)
     rgb = wp.vec3(tone(radiance[0]), tone(radiance[1]), tone(radiance[2]))
-    return wp.lerp(view.horizon, rgb, wp.exp(-view.fog * distance))
+    rgb = wp.lerp(view.horizon, rgb, wp.exp(-view.fog * distance))
+    grazing = 1.0 - wp.abs(wp.dot(n, ray))
+    return wp.vec4(rgb[0], rgb[1], rgb[2], extra[0] * (0.20 + 0.79*grazing*grazing))
 
 
 @wp.func
-def trace(world: World, view: View, screen: wp.vec3):
+def trace(world: World, view: View, sx: float, sy: float):
+    # sx and sy run from -1 to 1 across the picture, as in OpenGL.
+    screen = view.forward + sx*view.right + sy*view.up
+    eye = view.eye
     # The camera's near/far distances are measured along its forward axis.
-    ray = wp.normalize(screen)
     extent = wp.length(screen)
+    ray = screen / extent
     distance = view.near * extent
-    start = view.eye + view.near * screen
     rgb = wp.vec3(0.0)
     weight = float(1.0)
+    mirrored = int(0)
     # Use one traversal site for both rays so CUDA need not inline a second
     # traversal and shading stack. A reflected ray never spawns another.
-    bounce = int(0)
-    while bounce <= view.mirror:
+    for _ in range(32):
         if world.mesh == wp.uint64(0):
             break
-        hit = wp.mesh_query_ray(world.mesh, start, ray, view.far*extent-distance)
+        hit = wp.mesh_query_ray(world.mesh, eye + distance*ray, ray, view.far*extent - distance)
         if not hit.result:
             break
         distance += hit.t
-        rgb += weight * surface(world, view, hit, ray, distance)
+        p = eye + distance*ray
         reflection = world.materials[hit.face, 2][0]
-        if bounce == view.mirror or reflection <= 0.0 or ray[2] >= 0.0:
+        if mirrored == 1 and (reflection > 0.0 or p[2] < view.plane + 0.002):
+            # The mirror image leaves out reflective surfaces and all below the plane.
+            distance += wp.max(0.0001, 0.000001*distance)
+            continue
+        shade = surface(world, view, hit, ray, distance)
+        rgb += weight * wp.vec3(shade[0], shade[1], shade[2])
+        if mirrored == 1 or view.mirror == 0 or reflection <= 0.0:
             return rgb
-        grazing = 1.0 - wp.abs(ray[2])
-        weight = reflection * (0.20 + 0.79*grazing*grazing)
-        rgb *= 1.0-weight
-        p = start + hit.t*ray
+        weight = shade[3]
+        rgb *= 1.0 - weight
+        # Look up the image seen by the camera mirrored in the plane, moved by
+        # ripples and held just inside the picture like OpenGL's texture read.
         w1 = wp.sin(p[1]*4.3 + p[0]*0.69 + view.time*1.4)
         w2 = wp.sin(p[1]*11.7 - p[0]*1.4 - view.time*1.85)
-        ripple = (0.0036*(w1+w2*0.44)*view.right + 0.0104*(w1+w2*0.62)*view.up)/(1.0+0.025*distance)
-        direction = wp.normalize(screen + ripple)
-        ray = wp.vec3(direction[0], direction[1], -direction[2])
-        start = wp.vec3(p[0], p[1], wp.max(p[2], view.plane) + 0.002)
-        bounce += 1
-    return rgb + weight * sky(view, ray)
+        fade = 1.0 + 0.025*distance
+        u = wp.clamp(sx + 0.0036*(w1+w2*0.44)/fade, -0.996, 0.996)
+        v = wp.clamp(sy + 0.0104*(w1+w2*0.62)/fade, -0.996, 0.996)
+        screen = view.forward + u*view.right + v*view.up
+        extent = wp.length(screen)
+        ray = wp.vec3(screen[0], screen[1], -screen[2]) / extent
+        eye = wp.vec3(eye[0], eye[1], 2.0*view.plane - eye[2])
+        distance = view.near * extent
+        rise = view.plane + 0.002 - eye[2]
+        if ray[2] > 0.0 and rise > 0.0:
+            distance = wp.max(distance, rise/ray[2])
+        mirrored = 1
+    return rgb + weight * sky(view, eye, ray)
 
 
 @wp.func
@@ -199,7 +217,7 @@ def render(world: World, view: View, samples: int, pixels: wp.array3d(dtype=wp.u
         offset = sample_offset(i, samples)
         sx = 2.0*(float(x)+offset[0])/float(pixels.shape[1]) - 1.0
         sy = 1.0 - 2.0*(float(y)+offset[1])/float(pixels.shape[0])
-        color = trace(world, view, view.forward + sx*view.right + sy*view.up)
+        color = trace(world, view, sx, sy)
         rgb += wp.vec3(saturate(color[0]), saturate(color[1]), saturate(color[2]))
     for channel in range(3):
         pixels[y, x, channel] = wp.uint8(rgb[channel]*(255.0/float(samples))+0.5)
