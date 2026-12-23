@@ -191,6 +191,7 @@ def main(argv):
     paths = [out / f"F{k:03}.png" for k in frames]
     print(f"Take {out}", flush=True)
     start = perf_counter()
+    gl.quiet = True  # the line below names the device, with the length of the job
     # Same targets as the original: one sample per pass, eight jittered passes per frame.
     with Renderer(*size, samples=1, shadow_size=64) as r:
         name, software = gl.describe(r.device)
