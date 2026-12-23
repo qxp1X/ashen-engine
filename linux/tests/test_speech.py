@@ -200,6 +200,43 @@ class Speech(unittest.TestCase):
                 speech.speak(line(), self.folder, None, "dialogue.0")
         self.assertEqual(self.calls(path), [])
 
+    def test_a_voice_swapped_between_two_uses_is_refused(self):
+        os.environ["ASHEN_SPEECH"] = "piper"
+        path = self.engine("piper")
+        for end in (".onnx", ".onnx.json"):
+            self.voice(JOE)
+            speech.check([line()])
+            with tempfile.TemporaryDirectory() as folder:
+                speech.speak(line(), Path(folder), None, "dialogue.0")
+            file = self.folder / "home" / "voices" / (JOE + end)
+            before = file.stat()
+            file.write_bytes(file.read_bytes()[::-1])  # the same size, and below the same time
+            os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))
+            spoken = len(self.calls(path))
+            self.assertIn("not the approved ones", self.problem(line()))
+            # The swap may also come right after that check.
+            with patch.object(speech, "state", return_value="ready"), tempfile.TemporaryDirectory() as folder, \
+                    self.assertRaisesRegex(Problem, "changed after the check"):
+                speech.speak(line(), Path(folder), None, "dialogue.0")
+            self.assertEqual(len(self.calls(path)), spoken)
+
+    def test_the_engine_reads_a_private_copy(self):
+        """What the engine opens is the copy that was checked, whatever happens to the voice folder."""
+        os.environ["ASHEN_SPEECH"] = "piper"
+        self.engine("piper"), self.voice(JOE)
+        voices, seen, execute = self.folder / "home" / "voices", [], speech.execute
+
+        def swap(engine, args, field):
+            for end in (".onnx", ".onnx.json"):
+                (voices / (JOE + end)).write_bytes(b"another voice")
+            for option in ("--model", "--config"):
+                file = Path(args[args.index(option)+1])
+                seen.append((file.name, file.read_bytes(), file.stat().st_mode & 0o777))
+            return execute(engine, args, field)
+        with patch.object(speech, "execute", swap), tempfile.TemporaryDirectory() as folder:
+            speech.speak(line(), Path(folder), None, "dialogue.0")
+        self.assertEqual(seen, [(JOE + end, f"{JOE}{end}".encode(), 0o400) for end in (".onnx", ".onnx.json")])
+
     def test_the_list_holds_full_hashes_and_licences(self):
         for name, voice in speech.VOICES.items():
             self.assertTrue(voice["licence"])
@@ -230,7 +267,9 @@ class Speech(unittest.TestCase):
         (first,), (second,) = self.calls(piper), self.calls(espeak)
         self.assertEqual(first["text"], text + "\n")
         self.assertNotIn(text, first["args"])
-        self.assertIn(str(self.folder / "home" / "voices" / (JOE + ".onnx")), first["args"])
+        model = Path(first["args"][first["args"].index("--model")+1])
+        self.assertEqual(model.name, JOE + ".onnx")
+        self.assertNotEqual(model.parent, self.folder / "home" / "voices")
         self.assertEqual(second["text"], czech + "\n")
         self.assertEqual(second["args"][:2], ["-v", "cs"])
 

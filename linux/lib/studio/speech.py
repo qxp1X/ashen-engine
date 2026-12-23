@@ -92,7 +92,7 @@ def files(name):
 
 
 @cache
-def digest(path, size, changed):
+def digest(path, *stamp):
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
@@ -105,9 +105,31 @@ def state(name):
         if not path.is_file():
             return "missing"
         info = path.stat()
-        if digest(path, info.st_size, info.st_mtime_ns) != expected:
+        # st_ctime moves with every change, also when someone puts the old time of the file back.
+        if digest(path, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns) != expected:
             return "wrong"
     return "ready"
+
+
+def approved(name, folder, field):
+    """Copy a voice into folder, which is private, and return the copies if they are the listed files.
+
+    The engine reads these, so nothing can change between this check and its start.
+    """
+    copies = []
+    for path, expected in files(name).items():
+        copy = folder/path.name
+        try:
+            shutil.copyfile(path, copy)
+            copy.chmod(0o400)
+            with copy.open("rb") as file:
+                found = hashlib.file_digest(file, "sha256").hexdigest()
+        except OSError as exc:
+            raise Problem(field, f"Voice {name} could not be copied: {exc.strerror or 'not a plain file'}") from None
+        if found != expected:
+            raise Problem(field, f"The files of voice {name} changed after the check, so they were not used")
+        copies.append(copy)
+    return copies
 
 
 def install(engine):
@@ -229,7 +251,7 @@ def speak(line, folder, run, field):
     text, wav = folder/"line.txt", folder/"line.wav"
     text.write_text(line["text"]+"\n", encoding="utf-8")
     if voice["engine"] == "piper":
-        model, config = files(name)
+        model, config = approved(name, folder, field)
         # Without noise the same line gives the same sound every time.
         execute("piper", [path, "--model", model, "--config", config, "--input-file", text, "--output-file", wav,
                           "--noise-scale", 0, "--noise-w-scale", 0], field)
