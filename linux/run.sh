@@ -43,6 +43,8 @@ ASHEN_ENCODER picks the MP4 encoder: libx264, h264_nvenc, hevc_nvenc or auto, wh
 uses an NVIDIA card if a test encode works. Studio renders, Bridge movies and
 encode take --encoder too. --quality film --codec hevc10 writes 10-bit HEVC,
 and --codec hdr Rec.2020 PQ, checked by its numbers but never on an HDR display.
+ASHEN_SPEECH=piper or espeak speaks dialogue lines through an engine you install yourself.
+If something is missing, the message says what to run, how big it is and its licence.
 Use a new name for each take. Relative paths start at the checkout root. See LINUX.md.
 HELP
         exit 0
