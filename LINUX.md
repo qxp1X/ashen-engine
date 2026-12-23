@@ -17,11 +17,19 @@ Then, from the repository root:
 
 ```sh
 ./run.sh setup
-./run.sh photo
-./run.sh full --fps 60
+./run.sh photo              # One picture. About 50 seconds on four CPU cores
+./run.sh full --fps 60      # The 8-second film. Hours on a CPU, about 5 on four cores. A GPU is far faster
 ```
 
-On Linux `./run.sh` hands over to [linux/run.sh](linux/run.sh). The launcher creates `.python/`, `.venv-linux/`, `.build/` and `takes/` locally. It installs CPython 3.14.11 and the hash-locked packages in [linux.lock](linux.lock): the versions pinned by the original Bridge kit (Pillow, NumPy, SciPy, ModernGL and glcontext) plus imageio-ffmpeg, which bundles the FFmpeg used for MP4 export. `./run.sh setup` and `./run.sh doctor` print the OpenGL device and render a small shadowed test scene. `./run.sh test` runs the Linux checks.
+On Linux `./run.sh` hands over to [linux/run.sh](linux/run.sh). The launcher creates `.python/`, `.venv-linux/`, `.build/` and `takes/` locally. It installs CPython 3.14.11 and the hash-locked packages in [linux.lock](linux.lock): the versions pinned by the original Bridge kit (Pillow, NumPy, SciPy, ModernGL and glcontext) plus imageio-ffmpeg, which bundles the FFmpeg used for MP4 export. `./run.sh setup` and `./run.sh doctor` print the OpenGL device and render a small shadowed test scene.
+
+`./run.sh test` runs the Linux checks on the device that Ashen would draw with. They are verified in software rendering, so this gives the reference run:
+
+```sh
+ASHEN_RENDERER=software ./run.sh test
+```
+
+With an NVIDIA card also set `ASHEN_ENCODER=libx264`, as the verified runs did. On a GPU the checks can fail although the pictures are fine: on an RTX 5060 two of them, which compare 8-bit with 16-bit pictures, missed their limit by less than a tenth of one brightness step.
 
 On aarch64 the launcher builds ModernGL and glcontext from their pinned source releases. Install a C/C++ toolchain and the OpenGL and X11 development headers first. On Debian or Ubuntu, run `sudo apt install build-essential libgl-dev libx11-dev`. The managed Python provides its own headers.
 
@@ -32,6 +40,8 @@ On aarch64 the launcher builds ModernGL and glcontext from their pinned source r
 ```text
 OpenGL · llvmpipe (LLVM 21.1.8, 256 bits) · software · ASHEN_RENDERER=auto
 ```
+
+Its `FFmpeg` line names the FFmpeg that Ashen installed or the one in `ASHEN_FFMPEG`. Movies may use your system's FFmpeg for NVENC instead, so look at the `Encoder` line that each MP4 render prints before its first frame.
 
 | Setting | Effect |
 | --- | --- |
@@ -89,6 +99,15 @@ Linux runs the original Reach passes and GLSL shaders from `Ashen Bridge/` throu
 ./run.sh gallery scene "Take 2" --film
 ```
 
+| `--size` | Pixels |
+| --- | --- |
+| `draft` | 640 × 360, the smallest. Default for pictures |
+| `hd` | 1280 × 720 |
+| `full` | 1920 × 1080. Default for movies (`render`) |
+| `4k` | 3840 × 2160 |
+
+`board` takes no `--size`. A scene with `"aspect": "portrait"` swaps the two numbers, and `"square"` uses the smaller one for both.
+
 Python shots, the data-only agent and MCP server, Core scenes, `./run.sh script` and the gallery behave as described in [STUDIO.md](STUDIO.md) and [AGENTS.md](AGENTS.md). They render with [linux/core.glsl](linux/core.glsl), an OpenGL port of the Mac's `Core.metal` with its clouds, stars, emission, tags, water reflection and shader hooks. The filtering of shadows, clouds, stars, surface grain and highlights comes from an earlier version of that shader, so those details differ from the Mac's. The Meridian House regression test checks that the mean absolute difference from the original rc6 render stays below 0.5 on an 8-bit channel scale. A shot's `score(t)` is mixed in as AAC.
 
 The launcher translates a subset of Metal in `COMMON`, `SKY`, `MOVE`, `SURFACE` and `POST` hooks to GLSL. The translation handles the vector and matrix types, `constexpr`, `saturate`, `f` and `h` literal suffixes, scalar vector and array initialisers, `in.field` and `image.read`. It cannot translate everything Metal allows, such as comparisons between whole vectors. If a hook fails to compile, the error names the line. Add a `GLSL_SKY`, `GLSL_MOVE`, `GLSL_SURFACE`, `GLSL_POST` or `GLSL_COMMON` string to the shot with a GLSL version of that hook. Linux uses it and the Mac ignores it. In GLSL hooks write `vec3` and `fragIn.tag`, and read the frame with `imageRead(uvec2)`.
@@ -116,12 +135,28 @@ The times are processor seconds of whole commands on one core of an Intel Core i
 
 - `--subframes` selects film by itself, and so does a `--shutter`, `--exposure` or `--aperture` other than 0.
 - Four subframes suit slow motion. Fast motion needs 16 or 32, or separate copies show.
-- Lens blur grows with the opening and the picture size, so a draft looks sharper than the final film. As a guide, 8 subframes hide their steps up to a blur of about 6 pixels, 16 up to 10 and 32 up to 18.
-- Set `camera.focus` or `--focus` for a close face. The camera target can lie inside the head, and then the lens blurs the eyes.
 - `area_light`, `glass`, `figures` and `smoke` change nothing in a scene without a lamp, glass or brushed metal, a generated character or smoke.
 - Without `--area-light disk` or `soft`, a scene with a lamp uses the lamp's power for the sun.
 - With `--glass tint`, thin glass such as the bottle in the `glass` scene looks pale and frosted. A larger `thickness` gives it a stronger colour.
 - Large puffs of smoke close to the camera show straight edges.
+
+### Lens blur
+
+```sh
+./run.sh agent preview reverse --at 0.9 --aperture 60 --subframes 32
+```
+
+With too few subframes, strongly blurred edges show steps. At 640 × 360 the `reverse` scene is smooth with `--aperture 60 --subframes 32`. With 60 and 8 it shows steps.
+
+| `--subframes` | Hides steps up to a blur of about |
+| --- | --- |
+| 8, for a quick look | 6 pixels |
+| 16, the default with an aperture | 10 pixels |
+| 32 | 18 pixels |
+
+- Blur grows with the opening and the picture size. The same opening blurs three times as many pixels at 1920 × 1080, so 32 subframes hide there with `--aperture 20` what they hide in a draft with 60.
+- Thin bright details, such as the marks on the dial of `examples/escapement.py`, show copies earlier: there already with `--aperture 20 --subframes 16`.
+- Set `camera.focus` or `--focus` for a close face. The camera target can lie inside the head, and then the lens blurs the eyes.
 
 ### Soft shadows
 
@@ -304,7 +339,7 @@ Measured on 23 December 2026 on an Intel Core i5-14400F with an NVIDIA GeForce R
 | of which preparing triangles in Python | 0.7 s | 0.6 s |
 | Movie of 90 frames, `./run.sh agent render halo --size full --fps 30` | About 4 minutes, estimated from 10 frames | 68 s with NVENC |
 
-On the GPU most of each frame goes into preparing triangles on the CPU. Bridge has not been measured on a GPU.
+On the GPU most of each frame goes into preparing triangles on the CPU. Bridge's `./run.sh photo`, one picture of 1920 × 1080, took 19.3 s on the RTX 5060 with all CPU cores free to use. Drawing was 0.79 s of that. Bridge movies have not been measured on a GPU.
 
 ## What differs from the Mac
 
