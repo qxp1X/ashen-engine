@@ -1,4 +1,4 @@
-"""Checks for all image options of the Linux backend together: film, lens, smoke, characters, lamp and glass."""
+"""Checks for all image options of the Linux backend together: film, lens, smoke, characters, lamp, glass and 10 bits."""
 from contextlib import redirect_stdout
 from functools import cache
 from io import StringIO
@@ -215,6 +215,38 @@ class Light(unittest.TestCase):
                 mine = tags == tag
                 self.assertLess(np.abs(few-many)[mine].mean(), 3)
                 self.assertLess(abs((few-many)[mine].mean()), 1)
+
+
+class TenBits(unittest.TestCase):
+    def test_everything_reaches_a_10_bit_movie(self):
+        """Film with refraction, smoke, lamp and a person, read with 16 bits and written as HEVC Main 10."""
+        import subprocess
+        import encode
+        from ashen_core import Renderer
+        s, features = stage(), {**REFRACT, "quality": 1}
+        frames = []
+        for depth in (8, 16):
+            with Renderer(*SIZE, 256, 1, features=features, values=FILM, depth=depth) as r:
+                frames.append(r.render(s.scene, s.view))
+        shallow, deep = frames
+        self.assertEqual((shallow.dtype, deep.dtype), (np.uint8, np.uint16))
+        self.assertLessEqual(np.abs(deep/257-shallow).max(), .51)  # the same picture, rounded less
+        glass = np.round(draw(stage(), TAGS)[..., 0]/255/.125) == GLASS
+        self.assertGreater(len(np.unique(deep[glass])), 1.5*len(np.unique(shallow[glass])))
+        try:
+            encoder = encode.select("hevc10", "libx265", *SIZE, 24)
+        except RuntimeError as reason:
+            self.skipTest(str(reason))
+        with tempfile.TemporaryDirectory() as folder:
+            film = encode.write(Path(folder)/"film.mp4", [deep]*3, 24, *SIZE, "hevc10", encoder)
+            result = subprocess.run([encoder.ffmpeg, "-nostdin", "-hide_banner", "-i", str(film), "-pix_fmt",
+                                     "yuv420p10le", "-f", "rawvideo", "pipe:1"], capture_output=True, check=True)
+        self.assertRegex(result.stderr.decode(), r"hevc \(Main 10\).*yuv420p10le\(tv, bt709")
+        luma = np.frombuffer(result.stdout, "<u2")[:WIDTH*HEIGHT].reshape(HEIGHT, WIDTH)
+        self.assertEqual(len(result.stdout), 3*WIDTH*HEIGHT*3)  # three frames, 2 bytes, 1.5 values per pixel
+        expected = 64+876*(deep/65535) @ (.2126, .7152, .0722)
+        self.assertLess(np.abs(luma-expected).mean(), 4)
+        self.assertGreater((luma % 4 > 0).mean(), .5)  # codes that 8 bits do not have
 
 
 class Studio(unittest.TestCase):
