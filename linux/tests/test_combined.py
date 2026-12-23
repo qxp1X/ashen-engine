@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 from functools import cache
 from io import StringIO
+from itertools import product
 import json
 from pathlib import Path
 import tempfile
@@ -12,6 +13,7 @@ import numpy as np
 
 SIZE = WIDTH, HEIGHT = 128, 72
 SWITCHES = dict(figures=1, area_light=1, glass=1, smoke=1)
+REFRACT = {**SWITCHES, "glass": 2}  # what is behind the glass shows through it
 FILM = {"subframes": 4}
 LENS = {"subframes": 8, "aperture": 40}
 PERSON, GLASS, METAL, PLAIN, PUFF, WATER = range(1, 7)
@@ -65,12 +67,12 @@ def gap(a, b):
 class Together(unittest.TestCase):
     def test_everything_draws_in_every_quality(self):
         for name, values in (("standard", None), ("film", FILM), ("lens", LENS)):
-            for samples in (1, 4):
-                with self.subTest(name, samples=samples):
-                    picture = draw(stage(), samples=samples, values=values, **SWITCHES)
+            for samples, switches in product((1, 4), (SWITCHES, REFRACT)):
+                with self.subTest(name, samples=samples, glass=switches["glass"]):
+                    picture = draw(stage(), samples=samples, values=values, **switches)
                     if samples == 1:
                         self.assertGreater(gap(picture, draw(stage(), values=values)).mean(), 3)
-                        np.testing.assert_array_equal(picture, draw(stage(), values=values, **SWITCHES))
+                        np.testing.assert_array_equal(picture, draw(stage(), values=values, **switches))
                     self.assertGreater(picture.std(), 15)
                     self.assertLess((picture.max(axis=2) == 0).mean(), .01)  # no black holes
 
@@ -94,6 +96,38 @@ class Together(unittest.TestCase):
                             least = .05 if (name, tag) == ("glass", METAL) else .2
                             self.assertGreater((change[tags == tag] > 0).mean(), least, tag)
 
+    def test_refraction_changes_only_glass(self):
+        """And what is seen through it follows the other switches."""
+        make = lambda **parts: stage(water=False, smoke=False, **parts)
+        glass = np.round(draw(make(), TAGS)[..., 0]/255/.125) == GLASS
+        for values in (None, {"subframes": 1}):
+            tint, bent = (draw(make(), film=bool(values), values=values, **s) for s in (SWITCHES, REFRACT))
+            change = gap(tint, bent)
+            self.assertEqual(change[~glass].max(), 0)
+            self.assertGreater((change[glass] > 4).mean(), .5)
+        behind = lambda on: gap(*(draw(make(lamp=lamp), **{**REFRACT, "area_light": on})
+                                   for lamp in ((.9, -1.3, 2.1), (-.9, -1.3, 2.1))))[glass]
+        self.assertGreater((behind(1) > 4).mean(), .1)  # the box behind the ball takes the lamp's light
+        self.assertEqual(behind(0).max(), 0)
+
+    def test_smoke_shows_through_glass_in_every_quality(self):
+        """Smoke behind the ball, with everything else on."""
+        def through(values, glass, on):
+            from studio.direct import Stage
+            s = Stage(0, 1)
+            s.camera((0, -1.7, 1.6), (0, 0, 1.55), 20, near=.05)
+            s.light((-.5, -.6, .7), 2, ambient=.4, fog=0, horizon=(.1, .1, .1), zenith=(.1, .1, .1),
+                    area_position=(.9, -1.3, 2.1), area_radius=.3)
+            s.person((-.5, 0, 0), seed=12)
+            s.add("sphere", "#ffffff", (0, 0, 1.55), .13, transmission=.95, shadow=False)
+            s.add(plume(), "#c9cdd2", (0, .5, 1.2), 1.5, shadow=False)
+            picture = draw(s, values=values, **{**SWITCHES, "glass": glass, "smoke": on})
+            return picture[HEIGHT//2-8:HEIGHT//2+8, WIDTH//2-8:WIDTH//2+8]
+        for values in (None, FILM, LENS):
+            seen, hidden = (gap(through(values, glass, 1), through(values, glass, 0)).max() for glass in (2, 1))
+            self.assertGreater(seen, 10)
+            self.assertLessEqual(hidden, 1)  # tinted glass hides it
+
     def test_smoke_changes_only_where_it_is(self):
         white = {"GLSL_SKY": "sky = vec3(0);", "GLSL_SURFACE": f"rgb = vec3(tag == {PUFF}.0 ? 1.0 : 0.0);"}
         others = {name: 1 for name in SWITCHES if name != "smoke"}
@@ -108,7 +142,8 @@ class Together(unittest.TestCase):
         """Scenes that use no feature get the program without it, in every quality."""
         make = lambda: stage(person=False, glass=False, metal=False, smoke=False, radius=0)
         for values in (None, FILM, LENS):
-            np.testing.assert_array_equal(draw(make(), values=values, **SWITCHES), draw(make(), values=values))
+            for switches in (SWITCHES, REFRACT):
+                np.testing.assert_array_equal(draw(make(), values=values, **switches), draw(make(), values=values))
 
 
 class Light(unittest.TestCase):
@@ -119,6 +154,15 @@ class Light(unittest.TestCase):
         make = lambda: stage(smoke=False, water=False)
         standard = draw(make(), dark, **SWITCHES)
         self.assertLessEqual(gap(draw(make(), curve, film=True, **SWITCHES), standard).max(), 1)
+        # Glass that refracts mixes neighbouring pixels of the finished picture: display colours in standard,
+        # light in film. So the edges seen in it may differ, and nothing else. The sky is black here,
+        # because it does not go through the curve.
+        night = lambda: stage(smoke=False, water=False, horizon=(0, 0, 0), zenith=(0, 0, 0))
+        glass = np.round(draw(night(), TAGS)[..., 0]/255/.125) == GLASS
+        bent = gap(draw(night(), curve, film=True, **REFRACT), draw(night(), dark, **REFRACT))
+        self.assertLessEqual(bent[~glass].max(), 1)
+        self.assertLessEqual(np.median(bent[glass]), 1)
+        self.assertLess((bent[glass] > 3).mean(), .1)
         self.assertGreater(gap(draw(make(), dark, film=True, **SWITCHES), standard).max(), 10)  # the Mac's film curve
 
     def test_the_lamp_lights_smoke(self):
@@ -152,19 +196,21 @@ class Light(unittest.TestCase):
                 s.scene._static_token = token()
                 yield s.scene, s.view
         still = object()
-        with Renderer(*SIZE, 256, 1, features={**SWITCHES, "quality": 1}, values=FILM) as r:
-            kept, fresh = (r.submit(poses(token), 0)() for token in (lambda: still, object))
-        np.testing.assert_array_equal(kept, fresh)
+        for switches in (SWITCHES, REFRACT):
+            with Renderer(*SIZE, 256, 1, features={**switches, "quality": 1}, values=FILM) as r:
+                kept, fresh = (r.submit(poses(token), 0)() for token in (lambda: still, object))
+            np.testing.assert_array_equal(kept, fresh)
 
     def test_glass_and_metal_settle_with_subframes(self):
         """More subframes smooth edges. They do not shift the brightness of glass or its rim."""
         make = lambda: stage(person=False, smoke=False, water=False)
         tags = np.round(draw(make(), TAGS)[..., 0]/255/.125)
-        few, many = (draw(make(), values={"subframes": n}, **SWITCHES) for n in (4, 16))
-        for tag in (GLASS, METAL):
-            mine = tags == tag
-            self.assertLess(np.abs(few-many)[mine].mean(), 3)
-            self.assertLess(abs((few-many)[mine].mean()), 1)
+        for switches in (SWITCHES, REFRACT):
+            few, many = (draw(make(), values={"subframes": n}, **switches) for n in (4, 16))
+            for tag in (GLASS, METAL):
+                mine = tags == tag
+                self.assertLess(np.abs(few-many)[mine].mean(), 3)
+                self.assertLess(abs((few-many)[mine].mean()), 1)
 
 
 class Studio(unittest.TestCase):
