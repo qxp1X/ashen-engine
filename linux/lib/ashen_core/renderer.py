@@ -2,7 +2,8 @@
 
 Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
 Modified 2026-12-23 by qxp1X, unofficial Linux work: the view block has all the fields of the Mac's,
-and features switch parts of the shaders on when they compile.
+and features switch parts of the shaders on when they compile. Film averages several subframes
+of a frame in linear light, with a pose for each, and finishes them with the Mac's film curve.
 
 Draws the same passes as the Mac: a sun shadow map with caster slopes, an
 optional half-size mirror view, the multisampled camera view and a final
@@ -10,7 +11,7 @@ per-pixel pass that runs the shot's POST hook. Geometry is rebuilt per frame.
 """
 from contextlib import ExitStack
 from hashlib import sha256
-from itertools import product
+from itertools import product, repeat
 from pathlib import Path
 import re
 from threading import Lock
@@ -23,7 +24,8 @@ from .scene import Camera, Scene, unit, vector, view_matrix
 
 SOURCE = Path(__file__).resolve().parents[2] / "core.glsl"
 PROGRAMS = {"caster": ("caster.vert", "caster.frag"), "sky": ("screen.vert", "sky.frag"),
-            "surface": ("surface.vert", "surface.frag"), "post": ("screen.vert", "post.frag")}
+            "surface": ("surface.vert", "surface.frag"), "integrate": ("screen.vert", "integrate.frag"),
+            "post": ("screen.vert", "post.frag")}
 SAMPLERS = {"shadowMap": 0, "slopeMap": 1, "mirrorMap": 2, "coreImage": 3}
 VERTEX = "3f 3f 3f 3f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag")
@@ -109,6 +111,19 @@ def _sun_matrix(positions, direction):
     return proj @ view
 
 
+def _pixel_offsets(total):
+    """Where each subframe looks inside its pixel, the Mac's fixed pattern in [-.5, .5]."""
+    if total == 1:
+        return np.zeros((1, 2))
+    if total == 4:
+        return np.array([(-.375, -.125), (.125, -.375), (-.125, .375), (.375, .125)])
+    # Stratify each axis. Scramble both relative to time so motion along
+    # a horizontal or vertical edge cannot cancel the pixel jitter.
+    rank = np.arange(total)
+    order = lambda step: np.argsort(np.argsort((rank * step) % 1))
+    return (np.column_stack((order(.754877666), order(.569840291))) + .5) / total - .5
+
+
 def capabilities():
     """Query the same OpenGL context used for rendering without allocating targets."""
     context = gl.create_standalone_context(require=410)
@@ -126,6 +141,8 @@ class Renderer:
     with ASHEN_NAME as 1. Switches left out are 0, the picture without the feature.
     values maps option names to numbers. A shader reads {"name": .5} from a uniform
     called ashen_name, and Python from self.values.
+
+    {"quality": 1} is film. It reads the values subframes (1 to 32) and exposure (-6 to 6 stops).
     """
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None, features=None,
@@ -153,6 +170,14 @@ class Renderer:
         self.values = dict(values or {})
         if not all(np.isfinite(value) for value in self.values.values()):
             raise ValueError("Option values must be finite numbers")
+        film = bool(self.features.get("quality"))
+        self._subframes, stops = self.values.get("subframes", 1), self.values.get("exposure", 0)
+        if type(self._subframes) is not int or not 1 <= self._subframes <= 32 or not -6 <= stops <= 6:
+            raise ValueError("Use 1 to 32 subframes and exposure from -6 to 6")
+        if not film and (self._subframes > 1 or stops):
+            raise ValueError("Subframes and exposure need the film feature, {'quality': 1}")
+        self._exposure = 2.0 ** stops
+        self._offsets = _pixel_offsets(self._subframes)
         try:
             self.ctx = self._keep(gl.create_standalone_context(require=410))
             ctx = self.ctx
@@ -175,16 +200,23 @@ class Renderer:
             self.slopes.filter = gl.NEAREST, gl.NEAREST
             self.shadow_target = self._keep(ctx.framebuffer([self.slopes], self.shadow))
             # Camera colour, resolved to a texture that the final pass reads.
-            self.color = self._keep(ctx.texture((width, height), 4))
+            self._kind = "f2" if film else "f1"
+            self.color = self._keep(ctx.texture((width, height), 4, dtype=self._kind))
             self.color.filter = gl.NEAREST, gl.NEAREST
             depth = self._keep(ctx.depth_renderbuffer((width, height), samples=0 if samples == 1 else samples))
             if samples == 1:
                 self.camera_target = self._keep(ctx.framebuffer([self.color], depth))
                 self.resolved = None
             else:
-                msaa = self._keep(ctx.renderbuffer((width, height), 4, samples=samples))
+                msaa = self._keep(ctx.renderbuffer((width, height), 4, samples=samples, dtype=self._kind))
                 self.camera_target = self._keep(ctx.framebuffer([msaa], depth))
                 self.resolved = self._keep(ctx.framebuffer([self.color]))
+            self.mean = None
+            if self._subframes > 1:
+                self.mean = self._keep(ctx.texture((width, height), 4, dtype="f4"))
+                self.mean.filter = gl.NEAREST, gl.NEAREST
+                self.mean_target = self._keep(ctx.framebuffer([self.mean]))
+                self.mean_vao = self._keep(ctx.vertex_array(self.programs["integrate"], []))
             self.output = self._keep(ctx.framebuffer([self._keep(ctx.renderbuffer((width, height), 4))]))
             self.dummy = self._keep(ctx.texture((1, 1), 4, bytes(4)))
         except BaseException:
@@ -246,8 +278,10 @@ class Renderer:
 
     def _mirror_target(self):
         if self._mirror is None:
-            size = (max(1, self.width // 2), max(1, self.height // 2))
-            texture = self._keep(self.ctx.texture(size, 4))
+            # Several subframes settle the jagged edges of a reflection, so it can have every pixel.
+            shrink = 1 if self._subframes > 1 else 2
+            size = (max(1, self.width // shrink), max(1, self.height // shrink))
+            texture = self._keep(self.ctx.texture(size, 4, dtype=self._kind))
             texture.repeat_x = texture.repeat_y = False
             depth = self._keep(self.ctx.depth_renderbuffer(size))
             self._mirror = texture, self._keep(self.ctx.framebuffer([texture], depth))
@@ -258,6 +292,45 @@ class Renderer:
         return 0, 0, 0, 0
 
     def render(self, scene: Scene, camera: Camera, *, shadows=True):
+        """Draw one frozen pose. Film repeats it for every subframe."""
+        return self._expose(repeat((scene, camera)), scene.surface_time, shadows, frozen=True)
+
+    def still(self, scene, camera, *, shadows=True):
+        """The shared Studio loop collects each frame with a call, as on Metal."""
+        rgb = self.render(scene, camera, shadows=shadows)
+        return lambda: rgb
+
+    def submit(self, poses, frame_time, *, shadows=True):
+        """Draw a frame from one (scene, camera) per subframe, posed at its own time in the shutter."""
+        rgb = self._expose(iter(poses), frame_time, shadows)
+        return lambda: rgb
+
+    def _expose(self, poses, frame_time, shadows, frozen=False):
+        with self._lock, ExitStack() as pose:
+            if self.ctx is None:
+                raise RuntimeError("Renderer has been closed")
+            held = surface = None
+            for index in range(self._subframes):
+                scene, camera = next(poses)
+                # Studio marks geometry that stays put for the whole shot with a token.
+                token = frozen or getattr(scene, "_static_token", None)
+                stamp = token, *scene.sun.direction
+                fresh = not token or stamp != held
+                if fresh:
+                    pose.close()  # Free the last pose first. Large scenes fill the memory otherwise.
+                    vertices, casters = flatten(scene, shadows, self._local)
+                    light = _sun_matrix(casters, unit(scene.sun.direction, "sun direction"))
+                main, mirrored = self._views(scene, camera, light, casters is not None, index, frame_time)
+                if fresh:
+                    surface = self._place(vertices, casters, main, pose)
+                    held = stamp
+                self._draw(surface, main, mirrored)
+                if self.mean is not None:
+                    self._integrate(index)
+            return self._finish(main, frame_time)
+
+    def _views(self, scene, camera, light, shaded, index, frame_time):
+        """Pack one subframe's view block for the camera, and for its mirror image if there is water."""
         if not np.isfinite([scene.ambient, scene.fog]).all() or min(scene.ambient, scene.fog) < 0:
             raise ValueError("ambient and fog must be finite and nonnegative")
         horizon = vector(scene.horizon, "horizon")
@@ -270,8 +343,9 @@ class Renderer:
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
-        vertices, casters = flatten(scene, shadows, self._local)
-        light = _sun_matrix(casters, direction)
+        jitter = 2 * self._offsets[index] / self._size
+        if self._subframes > 1:
+            vp[:2] -= np.outer(jitter, vp[3])
 
         def view(matrix, position, mirror_mode):
             # Same layout as CoreView in Core.metal and core.glsl, column-major matrices.
@@ -282,80 +356,97 @@ class Renderer:
             values[12:] = [
                 (*position, plane), (*direction, scene.sun.power), (*color, scene.ambient),
                 (*horizon, scene.fog), (*zenith, scene.surface_time),
-                (self.width, self.height, casters is not None, mirror_mode),
-                (getattr(scene, "clouds", 0), getattr(scene, "stars", 0), 0, 1),
-                (0, 0, 0, 1),  # one sample in the pixel centre
-                (0, 0, scene.surface_time, 0),
+                (self.width, self.height, shaded, mirror_mode),
+                (getattr(scene, "clouds", 0), getattr(scene, "stars", 0), 0, self._exposure),
+                (*jitter, index, self._subframes),
+                (0, 0, frame_time, 0),
                 self._lamp(scene),
             ]
             return values
 
         main = view(vp, eye, int(reflection))
-        with self._lock:
-            if self.ctx is None:
-                raise RuntimeError("Renderer has been closed")
-            return self._draw(vertices, casters, main, reflection, vp, eye, plane, view)
+        if not reflection:
+            return main, None
+        flip = np.diag([1., 1., -1., 1.])
+        flip[2, 3] = 2 * plane
+        mirrored_eye = eye.copy()
+        mirrored_eye[2] = 2 * plane - eye[2]
+        return main, view(vp @ flip, mirrored_eye, -1)
 
-    def still(self, scene, camera, *, shadows=True):
-        """The shared Studio loop collects each frame with a call, as on Metal."""
-        rgb = self.render(scene, camera, shadows=shadows)
-        return lambda: rgb
-
-    def _draw(self, vertices, casters, main, reflection, vp, eye, plane, view):
+    def _place(self, vertices, casters, main, pose):
+        """Upload a pose and draw its shadow map. pose releases the buffers. Returns the surface or None."""
         ctx, programs = self.ctx, self.programs
-        with ExitStack() as temporary:
-            def own(obj):
-                temporary.callback(obj.release)
-                return obj
 
-            self.view_buffer.bind_to_uniform_block(0)
-            self.view_buffer.write(main.tobytes())
-            ctx.enable_only(gl.DEPTH_TEST)
-            ctx.depth_func = "<"
-            self.shadow_target.use()
-            self.shadow_target.clear(0, 0, 0, 0, depth=1)
-            if casters is not None:
-                buffer = own(ctx.buffer(casters.tobytes()))
-                own(ctx.vertex_array(programs["caster"], [(buffer, "3f", "point")])).render()
-            surface = None
-            if len(vertices):
-                buffer = own(ctx.buffer(vertices.tobytes()))
-                # GLSL can optimise out any input unused by the shot (e.g. tag
-                # without a SURFACE hook). Keep its slot in the packed stride.
-                layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
-                surface = own(ctx.vertex_array(programs["surface"], [(buffer, layout, *names)],
-                                               skip_errors=True))
-            self.shadow.use(0)
-            self.slopes.use(1)
+        def own(obj):
+            pose.callback(obj.release)
+            return obj
 
-            def draw_view(target, size, values, mirror):
-                target.use()
-                target.clear(0, 0, 0, 1, depth=1)
-                self.view_buffer.write(values.tobytes())
-                for name in ("sky", "surface"):
-                    _set(programs[name], "targetSize", size)
-                ctx.disable(gl.DEPTH_TEST)
-                self.empty.render(vertices=3)
-                if surface is not None:
-                    ctx.enable(gl.DEPTH_TEST)
-                    mirror.use(2)
-                    surface.render()
+        self.view_buffer.bind_to_uniform_block(0)
+        self.view_buffer.write(main.tobytes())
+        ctx.enable_only(gl.DEPTH_TEST)
+        ctx.depth_func = "<"
+        self.shadow_target.use()
+        self.shadow_target.clear(0, 0, 0, 0, depth=1)
+        if casters is not None:
+            buffer = own(ctx.buffer(casters.tobytes()))
+            own(ctx.vertex_array(programs["caster"], [(buffer, "3f", "point")])).render()
+        surface = None
+        if len(vertices):
+            buffer = own(ctx.buffer(vertices.tobytes()))
+            # GLSL can optimise out any input unused by the shot (e.g. tag
+            # without a SURFACE hook). Keep its slot in the packed stride.
+            layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
+            surface = own(ctx.vertex_array(programs["surface"], [(buffer, layout, *names)],
+                                           skip_errors=True))
+        return surface
 
-            mirrored = self.dummy
-            if reflection:
-                texture, target = self._mirror_target()
-                flip = np.diag([1., 1., -1., 1.])
-                flip[2, 3] = 2 * plane
-                mirrored_eye = eye.copy()
-                mirrored_eye[2] = 2 * plane - eye[2]
-                draw_view(target, texture.size, view(vp @ flip, mirrored_eye, -1), self.dummy)
-                mirrored = texture
-            draw_view(self.camera_target, self._size, main, mirrored)
-            if self.resolved is not None:
-                ctx.copy_framebuffer(self.resolved, self.camera_target)
+    def _draw(self, surface, main, mirrored):
+        """Draw one subframe into self.color, after the mirror view it may reflect."""
+        ctx, programs = self.ctx, self.programs
+        self.shadow.use(0)
+        self.slopes.use(1)
+
+        def draw_view(target, size, values, mirror):
+            target.use()
+            target.clear(0, 0, 0, 1, depth=1)
+            self.view_buffer.write(values.tobytes())
+            for name in ("sky", "surface"):
+                _set(programs[name], "targetSize", size)
             ctx.disable(gl.DEPTH_TEST)
-            self.output.use()
-            self.color.use(3)
-            self.post_vao.render(vertices=3)
-            raw = self.output.read(components=3, alignment=1)
-            return np.frombuffer(raw, np.uint8).reshape(self.height, self.width, 3)[::-1].copy()
+            self.empty.render(vertices=3)
+            if surface is not None:
+                ctx.enable(gl.DEPTH_TEST)
+                mirror.use(2)
+                surface.render()
+
+        reflection = self.dummy
+        if mirrored is not None:
+            reflection, target = self._mirror_target()
+            draw_view(target, reflection.size, mirrored, self.dummy)
+        draw_view(self.camera_target, self._size, main, reflection)
+        if self.resolved is not None:
+            ctx.copy_framebuffer(self.resolved, self.camera_target)
+
+    def _integrate(self, index):
+        """Add self.color to the mean of the frame. No history is shared across frames."""
+        ctx = self.ctx
+        self.mean_target.use()
+        if index == 0:
+            self.mean_target.clear(0, 0, 0, 0)
+        ctx.disable(gl.DEPTH_TEST)
+        ctx.enable(gl.BLEND)
+        ctx.blend_func = gl.ONE, gl.ONE
+        self.color.use(3)
+        self.mean_vao.render(vertices=3)
+        ctx.disable(gl.BLEND)
+
+    def _finish(self, main, frame_time):
+        """Run the final pass once, at the nominal time of the frame, and read the picture back."""
+        main[16, 3] = frame_time
+        self.view_buffer.write(main.tobytes())
+        self.ctx.disable(gl.DEPTH_TEST)
+        self.output.use()
+        (self.color if self.mean is None else self.mean).use(3)
+        self.post_vao.render(vertices=3)
+        raw = self.output.read(components=3, alignment=1)
+        return np.frombuffer(raw, np.uint8).reshape(self.height, self.width, 3)[::-1].copy()

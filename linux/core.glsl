@@ -4,6 +4,7 @@
 // Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
 // Modified 2026-12-23 by qxp1X, unofficial Linux work: the view block has all the fields of the Mac's.
 // Features sit in blocks of #if ASHEN_NAME and #endif, with 0 as the picture without them.
+// Modified 2026-12-23 by qxp1X: film, which averages subframes in linear light before the Mac's film curve.
 //
 // Sections start with "//// name". The prelude goes into every stage and the
 // fragment section into every fragment stage. The host keeps the Metal layout:
@@ -27,7 +28,10 @@ layout(std140) uniform CoreView {
     vec4 shutter;          // NDC jitter XY, zero-based sample index, sample count
     vec4 finish;           // highlight diffusion, detail, nominal frame time, place within the shutter
     vec4 lamp;             // area light center and radius in metres, zero radius = sun
-} view; // Nothing here reads weather.zw, shutter, finish or lamp yet. They hold neutral values.
+} view; // Nothing here reads weather.z, finish or lamp yet. They hold neutral values.
+
+// Film sets ASHEN_QUALITY to 1. Scene targets then hold linear light instead of display colour,
+// like ASHEN_LINEAR on the Mac. Hooks still work in display colour, and POST runs after the curve.
 
 //// fragment
 // Helpers that Python shots written for Metal may call from their hooks.
@@ -142,7 +146,15 @@ void main() {
          + vec3(.6, .51, .32) * smoothstep(.9994, .99983, sun);
     sky = studioSky(sky, ray);
     SkyIn fragIn = SkyIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.zw), ndc);
+#if ASHEN_QUALITY
+    // inverseCamera already includes the jitter for world-space rays. Screen
+    // shaders using in.ndc need the same subpixel sample position.
+    fragIn.ndc += view.shutter.xy;
+#endif
     // ASHEN_SKY
+#if ASHEN_QUALITY
+    sky = pow(max(sky, vec3(0.0)), vec3(2.2));
+#endif
     fragColor = vec4(sky, 1.0);
 }
 
@@ -273,7 +285,11 @@ void main() {
                     * (base * nl + spec * nl * 2.8);
     radiance += vFinish.y * (.08 + .28 * rim) * sky * base;
     radiance += vEmission * base;
+#if ASHEN_QUALITY
+    vec3 rgb = pow(max(radiance, vec3(0.0)), vec3(1.0 / 2.2));
+#else
     vec3 rgb = pow(1.0 - exp(-max(radiance, vec3(0.0))), vec3(1.0 / 2.2));
+#endif
     rgb = mix(view.horizonAndFog.xyz, rgb, exp(-view.horizonAndFog.w * length(eyeVector)));
     if (mirrorMode > 0.0 && vReflection > 0.0) {
         float t = view.zenithAndTime.w;
@@ -284,11 +300,26 @@ void main() {
         // sign to Metal's top-down version. Both move the image the same way.
         vec2 ripple = vec2(.0018 * (w1 + w2 * .44), .0052 * (w1 + w2 * .62)) / (1.0 + .025 * length(eyeVector));
         vec3 reflected = textureLod(mirrorMap, clamp(uv + ripple, vec2(.002), vec2(.998)), 0.0).rgb;
+#if ASHEN_QUALITY
+        reflected = pow(max(reflected, vec3(0.0)), vec3(1.0 / 2.2));
+#endif
         float grazing = 1.0 - abs(dot(n, v));
         rgb = mix(rgb, reflected, vReflection * (.20 + .79 * grazing * grazing));
     }
     // ASHEN_SURFACE
+#if ASHEN_QUALITY
+    rgb = pow(max(rgb, vec3(0.0)), vec3(2.2));
+#endif
     fragColor = vec4(rgb, 1.0);
+}
+
+//// integrate.frag
+// Film adds each subframe to the frame's mean. The host blends the shares together.
+out vec4 fragColor;
+uniform sampler2D coreImage;
+void main() {
+    vec3 color = clamp(texelFetch(coreImage, ivec2(gl_FragCoord.xy), 0).rgb, 0.0, 65504.0);
+    fragColor = vec4(color / view.shutter.w, 1.0);
 }
 
 //// post.frag
@@ -302,10 +333,27 @@ vec4 imageRead(uvec2 at) {
     return texelFetch(coreImage, ivec2(int(at.x), size.y - 1 - int(at.y)), 0);
 }
 
+#if ASHEN_QUALITY
+vec3 filmFinish(vec3 c) {
+    c = clamp(c * view.weather.w, 0.0, 4096.0);
+    // Keep shadow levels and compress bright colors toward white gradually.
+    float peak = max(c.r, max(c.g, c.b));
+    vec3 over = max(c - .34, vec3(0.0));
+    vec3 shoulder = min(c, vec3(.34)) + .66 * over / (over + .66);
+    float x = max(0.0, peak - .34);
+    vec3 hue = c * ((.34 + .66 * x / (x + .66)) / max(peak, .34));
+    c = mix(shoulder, hue, .35 * (1.0 - smoothstep(1.5, 6.0, peak)));
+    return pow(c, vec3(1.0 / 2.2));
+}
+#endif
+
 void main() {
     ivec2 size = textureSize(coreImage, 0);
     uvec2 xy = uvec2(uint(gl_FragCoord.x), uint(size.y - 1 - int(gl_FragCoord.y)));
     vec3 color = imageRead(xy).rgb;
+#if ASHEN_QUALITY
+    color = filmFinish(color);
+#endif
     // ASHEN_POST
     fragColor = vec4(saturate(color), 1.0);
 }

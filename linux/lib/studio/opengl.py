@@ -1,8 +1,13 @@
-"""Connect headless OpenGL and FFmpeg to the shared Studio shot loop."""
+"""Connect headless OpenGL and FFmpeg to the shared Studio shot loop.
+
+Modified 2026-12-23 by qxp1X, unofficial Linux work: image options of the backend, and film with
+the Mac's subframes, shutter and exposure.
+"""
 from ashen_core.renderer import Renderer, capabilities
 from encode import write
 from .headless import HeadlessStudio
-from .schema import choice, number
+from .quality import PRESETS
+from .schema import Problem, choice, number
 
 
 def switch(*values, help):
@@ -22,10 +27,35 @@ def level(low, high, *, default=None, help, kind="number"):
 #   "name": level(0, 1, default=0, help="...")       Renderer.values["name"] and uniform float ashen_name
 FEATURES = {
     # Camera and image
+    "quality": switch("standard", "film", help="Film averages several scene samples per frame in linear light, "
+                      "for motion blur and smooth edges, and has the Mac's film curve. Setting subframes, shutter "
+                      "or exposure selects it."),
+    "subframes": level(1, 32, kind="integer", help="Scene samples per frame, combined in linear light. Each one "
+                       "costs a full draw. Film starts at 4."),
+    "shutter": level(0, 360, help="Shutter angle in degrees. Zero freezes motion. Film starts at 180."),
+    "exposure": level(-6, 6, default=0, help="Exposure in stops."),
 
     # Materials and light
 
 }
+
+FILM = "subframes", "shutter", "exposure"  # any of these above or below zero needs the film path
+
+
+def film(args):
+    """Fill in the film settings somebody left out. The rules and numbers are the Mac's."""
+    used = [name for name in FILM if args.get(name)]
+    quality = args.get("quality", "film" if used else "standard")
+    if quality == "standard":
+        if used:
+            raise Problem("quality", f"Choose film, or leave quality out, to use {' and '.join(used)}")
+        return args
+    preset = PRESETS["film"] if "quality" in args else {}
+    subframes = args.get("subframes", preset.get("subframes", 4 if args.get("shutter") else 1))
+    if subframes == 1 and args.get("shutter"):
+        raise Problem("subframes", "Choose at least 2 subframes for shutter motion")
+    shutter = args.get("shutter", preset.get("shutter", 0)) if subframes > 1 else 0
+    return {**args, "quality": quality, "subframes": subframes, "shutter": shutter}
 
 
 def stream(path, draw, frames, fps, width, height, *, hdr):
@@ -46,10 +76,11 @@ class OpenGLStudio(HeadlessStudio):
 
         def render(shot, action, args, revision):
             # Lens blur starts here. The shared loop puts a 6 mm aperture on any scene with a
-            # focus distance before it asks for settings. Resolve what was typed instead, so
-            # every depth stays sharp until someone sets an aperture.
-            return shared(shot, action, args, revision,
-                          resolve_settings=lambda filled, *rest: self.resolve(args, *rest))
+            # focus distance unless the arguments name one. Name zero, so every depth stays
+            # sharp until someone sets an aperture.
+            if getattr(shot, "has_focus", False):
+                args = {"aperture": 0, **args}
+            return shared(shot, action, args, revision)
         self.render = render
 
     @property
@@ -58,9 +89,14 @@ class OpenGLStudio(HeadlessStudio):
 
     def resolve(self, args, action, size, w, h, frames, fps):
         plan, settings = super().resolve(args, action, size, w, h, frames, fps)
+        args = film(args)
         chosen = {name: args.get(name, spec.get("default")) for name, spec in FEATURES.items()}
         chosen = {name: value for name, value in chosen.items() if value is not None}
         plan.update(chosen)
+        if chosen["quality"] == "film":
+            # The shared loop spreads the poses of a frame over shutter_seconds.
+            plan.update(shutter_seconds=args["shutter"]/(360*fps), scene_samples=frames*args["subframes"],
+                        sampling_fps=fps)
         switches = {name: FEATURES[name]["enum"].index(value) for name, value in chosen.items()
                     if "enum" in FEATURES[name]}
         settings.update(features=switches,
@@ -68,4 +104,11 @@ class OpenGLStudio(HeadlessStudio):
         return plan, settings
 
     def capabilities(self):
-        return {**super().capabilities(), **capabilities()}
+        return {**super().capabilities(), "presets": FEATURES["quality"]["enum"], **capabilities()}
+
+    def guide(self, base):
+        return {**super().guide(base),
+                "quality": "SDR at native resolution. Use 1, 2 or 4 samples. Standard draws each frame once. "
+                           "Film draws it several times for motion blur. Export H.264 or ProRes.",
+                "film": "Four jittered subframes and a 180 degree shutter at the chosen fps. "
+                        "Use shutter=0 for frozen motion."}
