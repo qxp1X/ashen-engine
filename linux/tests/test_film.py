@@ -31,10 +31,11 @@ def stage(t=1, boxes=((0, 0, .2),), water=False):
     return s.scene, s.view
 
 
-def renderer(hooks=None, size=(96, 54), samples=1, **values):
+def renderer(hooks=None, size=(96, 54), samples=1, depth=8, **values):
     from ashen_core import Renderer
     from studio.direct import shader
-    return Renderer(*size, 256, samples, source=shader(hooks or {}), features={"quality": 1}, values=values)
+    return Renderer(*size, 256, samples, source=shader(hooks or {}), features={"quality": 1}, values=values,
+                    depth=depth)
 
 
 def edges(picture, reach):
@@ -120,6 +121,29 @@ class Picture(unittest.TestCase):
                 row = r.render(*stage(boxes=()))[20, :, 0].astype(int)
             light = ramp**2.2*2.**stops
             self.assertLessEqual(np.abs(row-curve(light)).max(), 1, stops)
+
+    def test_16_bits_hold_more_than_8(self):
+        """A dark ramp has its own level in every pixel, and rounds to the 8-bit picture."""
+        dark = {"GLSL_SKY": "sky = vec3(mix(.04, .14, fragIn.ndc.x*.5+.5));"}
+        for subframes, samples in ((1, 1), (4, 1), (2, 4)):
+            pictures = []
+            for depth in (8, 16):
+                with renderer(dark, size=(960, 8), samples=samples, subframes=subframes, depth=depth) as r:
+                    pictures.append(r.render(*stage(boxes=())))
+            plain, deep = pictures
+            self.assertEqual((plain.dtype, deep.dtype), (np.uint8, np.uint16))
+            row = deep[4, :, 1].astype(int)
+            light = (.04+.1*(np.arange(960)+.5)/960)
+            self.assertLess(np.abs(row/65535-light).max(), .25/1023, "a quarter of a 10-bit step")
+            self.assertEqual(len(np.unique(np.round(row/65535*1023))), 103)
+            self.assertEqual(len(np.unique(plain[4, :, 1])), 27)
+            self.assertLessEqual(np.abs(deep/257-plain).max(), .52)
+
+    def test_depth_needs_film(self):
+        from ashen_core import Renderer
+        for options in ({"depth": 16}, {"depth": 10, "features": {"quality": 1}}):
+            with self.assertRaises(ValueError):
+                Renderer(8, 8, 8, 1, **options)
 
     def test_one_subframe_keeps_the_framing(self):
         from ashen_core import Renderer

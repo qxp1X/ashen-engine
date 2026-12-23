@@ -8,6 +8,7 @@ and features switch parts of the shaders on when they compile. Film averages sev
 of a frame in linear light, with a pose for each, and finishes them with the Mac's film curve.
 An aperture moves the eye of each subframe across a lens, which blurs everything off the focal plane.
 Smoke is blended from back to front over the solids of each view.
+Film can be read back with 16 bits per channel for 10-bit movies.
 
 Draws the same passes as the Mac: a sun shadow map with caster slopes, an
 optional half-size mirror view, the multisampled camera view and a final
@@ -155,7 +156,7 @@ def capabilities():
 
 
 class Renderer:
-    """Offscreen OpenGL renderer. A render returns a top-down RGB8 NumPy array.
+    """Offscreen OpenGL renderer. A render returns a top-down RGB8 NumPy array, or RGB16 with depth=16.
 
     features maps switch names to whole numbers. {"name": 1} compiles the shaders
     with ASHEN_NAME as 1. Switches left out are 0, the picture without the feature.
@@ -164,10 +165,11 @@ class Renderer:
 
     {"quality": 1} is film. It reads the values subframes (1 to 32), exposure (-6 to 6 stops),
     aperture (0 to 150 mm) and focus (metres). Without focus it uses scene.focus_m, then the camera target.
+    Only film can use depth=16, because without it the scene itself is drawn in 8 bits.
     """
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None, features=None,
-                 values=None):
+                 values=None, depth=8):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Dimensions and shadow size must be integers from 1 to 16384")
         if not isinstance(samples, int) or samples not in (1, 2, 4):
@@ -197,6 +199,8 @@ class Renderer:
             raise ValueError("Use 1 to 32 subframes and exposure from -6 to 6")
         if not film and (self._subframes > 1 or stops):
             raise ValueError("Subframes and exposure need the film feature, {'quality': 1}")
+        if depth not in (8, 16) or (depth == 16 and not film):
+            raise ValueError("Use a depth of 8 bits, or 16 with the film feature, {'quality': 1}")
         aperture, self._focus = self.values.get("aperture", 0), self.values.get("focus")
         if not 0 <= aperture <= 150 or (aperture and self._subframes < 2):
             raise ValueError("Use a lens opening from 0 to 150 mm, and at least 2 subframes to open it")
@@ -234,7 +238,9 @@ class Renderer:
                 self.mean.filter = gl.NEAREST, gl.NEAREST
                 self.mean_target = self._keep(ctx.framebuffer([self.mean]))
                 self.mean_vao = self._keep(ctx.vertex_array(self.programs["integrate"], []))
-            self.output = self._keep(ctx.framebuffer([self._keep(ctx.renderbuffer((width, height), 4))]))
+            self._packed = ("f1", np.uint8) if depth == 8 else ("nu2", np.uint16)
+            packed = self._keep(ctx.renderbuffer((width, height), 4, dtype=self._packed[0]))
+            self.output = self._keep(ctx.framebuffer([packed]))
             self.dummy = self._keep(ctx.texture((1, 1), 4, bytes(4)))
         except BaseException:
             self._resources.close()
@@ -558,5 +564,6 @@ class Renderer:
         self.output.use()
         (self.color if self.mean is None else self.mean).use(3)
         self.post_vao.render(vertices=3)
-        raw = self.output.read(components=3, alignment=1)
-        return np.frombuffer(raw, np.uint8).reshape(self.height, self.width, 3)[::-1].copy()
+        kind, number = self._packed
+        raw = self.output.read(components=3, alignment=1, dtype=kind)
+        return np.frombuffer(raw, number).reshape(self.height, self.width, 3)[::-1].copy()
