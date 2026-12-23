@@ -23,13 +23,13 @@ Then, from the repository root:
 
 On Linux `./run.sh` hands over to [linux/run.sh](linux/run.sh). The launcher creates `.python/`, `.venv-linux/`, `.build/` and `takes/` locally. It installs CPython 3.14.11 and the hash-locked packages in [linux.lock](linux.lock): the versions pinned by the original Bridge kit (Pillow, NumPy, SciPy, ModernGL and glcontext) plus imageio-ffmpeg, which bundles the FFmpeg used for MP4 export. `./run.sh setup` and `./run.sh doctor` print the OpenGL device and render a small shadowed test scene.
 
-`./run.sh test` runs the Linux checks on the device that Ashen would draw with. They are verified in software rendering, so this gives the reference run:
+`./run.sh test` runs the Linux checks on the device that Ashen would draw with. The whole suite passes in software rendering. This gives the reference run:
 
 ```sh
 ASHEN_RENDERER=software ./run.sh test
 ```
 
-With an NVIDIA card also set `ASHEN_ENCODER=libx264`, as the verified runs did. On a GPU the checks can fail although the pictures are fine: on an RTX 5060 two of them, which compare 8-bit with 16-bit pictures, missed their limit by less than a tenth of one brightness step.
+With an NVIDIA card also set `ASHEN_ENCODER=libx264`, as that run did. The suite also passed on an RTX 5060 through WSL2: 203 tests, run file by file at the commit *Allow Direct3D's rounding when tests compare 8 and 16 bits on Linux*. The one test added beside it has only run in software.
 
 On aarch64 the launcher builds ModernGL and glcontext from their pinned source releases. Install a C/C++ toolchain and the OpenGL and X11 development headers first. On Debian or Ubuntu, run `sudo apt install build-essential libgl-dev libx11-dev`. The managed Python provides its own headers.
 
@@ -171,7 +171,7 @@ Every subframe looks from another point of the lamp. The average is a shadow tha
 - Four subframes are enough for a quick look, but show small steps. Thin things in front of a large lamp can show faint stripes. Use 32 there.
 - Glass casts a full shadow and smoke casts none.
 
-It was tested in software only, up to 640 × 360.
+Pictures were made in software only, up to 640 × 360. Its tests also pass on an RTX 5060 through WSL2.
 
 ### Seeing through glass
 
