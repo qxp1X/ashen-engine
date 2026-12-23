@@ -155,12 +155,12 @@ class Blend(unittest.TestCase):
         import ashen_core.renderer as module
         from studio.flatten import flatten
 
-        def solid(scene, shadows=True, local=False, *, smoke=False):
+        def solid(scene, shadows=True, local=False, *, smoke=False, **columns):
             """Puffs as solids, with the Mac's seed in the place of grain."""
             if smoke:
                 return np.empty((0, 15), "f4"), None
-            solids, casters = flatten(scene, shadows, local)
-            puffs, _ = flatten(scene, False, local, smoke=True)
+            solids, casters = flatten(scene, shadows, local, **columns)
+            puffs, _ = flatten(scene, False, local, smoke=True, **columns)
             puffs[:, 11] = 2+np.concatenate([o.mesh.smoke for o in scene.objects if hasattr(o.mesh, "smoke")])
             return np.concatenate((solids, puffs)), casters
 

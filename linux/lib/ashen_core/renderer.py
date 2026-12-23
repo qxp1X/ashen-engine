@@ -1,6 +1,8 @@
 """Headless OpenGL port of the Ashen Core Metal renderer (mac/ashen_core/renderer.py).
 
 Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
+Modified 2026-12-23 by qxp1X, unofficial Linux work: characters can keep their own surface kinds,
+and the lamp of a scene and its glass and brushed metal reach the shaders.
 Modified 2026-12-23 by qxp1X, unofficial Linux work: the view block has all the fields of the Mac's,
 and features switch parts of the shaders on when they compile. Film averages several subframes
 of a frame in linear light, with a pose for each, and finishes them with the Mac's film curve.
@@ -33,6 +35,7 @@ VERTEX = "3f 3f 3f 3f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
 PUFF = 24  # corners of one puff of smoke, an octahedron from studio.environment
+OPTICS = " 1f", ("optics",)  # only with the glass switch, always last
 VIEW_ROWS = 22  # CoreView in vec4 rows: three matrices, then ten values
 
 
@@ -317,9 +320,22 @@ class Renderer:
             self._mirrors[kind] = texture, self._keep(self.ctx.framebuffer([texture], depth))
         return self._mirrors[kind]
 
+    def _idle(self, scene):
+        """Switches that nothing in this scene uses. With them off it draws exactly as without the feature."""
+        used = {"figures": any(hasattr(item.mesh, "surface") for item in scene.objects),
+                "area_light": getattr(scene, "area_radius", 0) > 0,
+                "glass": any(getattr(item.material, "transmission", 0) or getattr(item.material, "brush", 0)
+                             for item in scene.objects)}
+        return {name: 0 for name in self.features if not used.get(name, True)}
+
     def _lamp(self, scene):
         """Centre and radius of the area light in metres. A zero radius keeps the sun."""
-        return 0, 0, 0, 0
+        lamp = *getattr(scene, "area_position", (0, 0, 0)), getattr(scene, "area_radius", 0)
+        if not self.features.get("area_light") or lamp[3] <= 0:
+            return 0, 0, 0, 0
+        if not np.isfinite(lamp).all():
+            raise ValueError("area_position and area_radius must be finite")
+        return lamp
 
     def render(self, scene: Scene, camera: Camera, *, shadows=True):
         """Draw one frozen pose. Film repeats it for every subframe."""
@@ -340,6 +356,7 @@ class Renderer:
             if self.ctx is None:
                 raise RuntimeError("Renderer has been closed")
             held = surface = smoke = None
+            columns = dict(figures=bool(self.features.get("figures")), optics=bool(self.features.get("glass")))
             # A frozen pose visits the lens in the Mac's order. A moving one must not start at its centre
             # and end at its rim, or the blur leans toward the end of the motion.
             order = range(self._subframes) if frozen else _scattered(self._subframes)
@@ -347,17 +364,20 @@ class Renderer:
                 scene, camera = next(poses)
                 # Studio marks geometry that stays put for the whole shot with a token.
                 token = frozen or getattr(scene, "_static_token", None)
-                stamp = token, *scene.sun.direction
+                # The lamp may still move or go out, and that can change the program.
+                idle = self._idle(scene)
+                stamp = token, *scene.sun.direction, *idle
                 fresh = not token or stamp != held
                 if fresh:
                     pose.close()  # Free the last pose first. Large scenes fill the memory otherwise.
-                    vertices, casters = flatten(scene, shadows, self._local)
+                    vertices, casters = flatten(scene, shadows, self._local, **columns)
                     light = _sun_matrix(casters, unit(scene.sun.direction, "sun direction"))
                 main, mirrored = self._views(scene, camera, light, casters is not None, index, frame_time,
                                              None if self._lens is None else self._lens[order[index]])
                 if fresh:
+                    self.programs["surface"] = self._program("surface", **idle)
                     surface = self._place(vertices, casters, main, pose)
-                    smoke = self._puffs(scene, pose)
+                    smoke = self._puffs(scene, pose, columns, idle)
                     held = stamp
                 self._draw(surface, smoke, main, mirrored)
                 if self.mean is not None:
@@ -418,6 +438,13 @@ class Renderer:
         mirrored_eye[2] = 2 * plane - eye[2]
         return main, view(vp @ flip, mirrored_eye, -1)
 
+    def _layout(self):
+        """Format and names of the columns that flatten() returns for this renderer."""
+        layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
+        if self.features.get("glass"):
+            layout, names = layout+OPTICS[0], names+OPTICS[1]
+        return layout, names
+
     def _place(self, vertices, casters, main, pose):
         """Upload a pose and draw its shadow map. pose releases the buffers. Returns the surface or None."""
         ctx, programs = self.ctx, self.programs
@@ -440,23 +467,23 @@ class Renderer:
             buffer = own(ctx.buffer(vertices.tobytes()))
             # GLSL can optimise out any input unused by the shot (e.g. tag
             # without a SURFACE hook). Keep its slot in the packed stride.
-            layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
+            layout, names = self._layout()
             surface = own(ctx.vertex_array(programs["surface"], [(buffer, layout, *names)],
                                            skip_errors=True))
         return surface
 
-    def _puffs(self, scene, pose):
+    def _puffs(self, scene, pose, columns, idle):
         """Upload the puffs of all smoke in a pose. Returns their triangles, draw order and centres, or None."""
         if not self.features.get("smoke"):
             return None
-        vertices, _ = flatten(scene, False, self._local, smoke=True)
+        vertices, _ = flatten(scene, False, self._local, **columns, smoke=True)
         if not len(vertices):
             return None
         buffer, index = self.ctx.buffer(vertices.tobytes()), self.ctx.buffer(reserve=4 * len(vertices))
-        layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
+        layout, names = self._layout()
         # Level 2 is the surface program with the look of a puff, so MOVE and SURFACE hooks reach smoke too.
-        puffs = self.ctx.vertex_array(self._program("surface", smoke=2), [(buffer, layout, *names)], index,
-                                      skip_errors=True)
+        program = self._program("surface", **{**idle, "smoke": 2})
+        puffs = self.ctx.vertex_array(program, [(buffer, layout, *names)], index, skip_errors=True)
         for resource in (buffer, index, puffs):
             pose.callback(resource.release)
         return puffs, index, vertices[:, :3].reshape(-1, PUFF, 3).mean(axis=1)

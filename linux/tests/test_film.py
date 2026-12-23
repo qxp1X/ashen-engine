@@ -206,9 +206,9 @@ class Shutter(unittest.TestCase):
         from ashen_core import renderer as module
         from studio.flatten import flatten
         calls = []
-        def count(*args):
+        def count(*args, **columns):
             calls.append(args)
-            return flatten(*args)
+            return flatten(*args, **columns)
         still, moving = object(), lambda: None
         def poses(token):
             for _ in range(4):

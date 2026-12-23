@@ -14,9 +14,10 @@ LIMIT = 8_000_000  # triangles, about 1.5 GB of rows
 def _figure(surface):
     """Plain materials for a generated character.
 
-    Its finish holds local coordinates and a negative surface kind that only
-    Core.metal shades. Use the matte finish Metal gives figures in reflections
-    and colour the pupil and the white of the eye from the iris coordinates.
+    Its finish holds local coordinates and a negative surface kind that
+    Core.metal shades, and core.glsl on request. Use the matte finish Metal
+    gives figures in reflections and colour the pupil and the white of the eye
+    from the iris coordinates.
     """
     out = np.array(surface, "f4")
     kind = out[:, 5]
@@ -47,13 +48,24 @@ def _swarm(chunk, item, pick):
     copies[..., 6:9], copies[..., 9:12], copies[..., 12:15] = r[:, None, 24:27], r[:, None, 28:31], normal[:, None, :, 3]
 
 
-def flatten(scene, shadows=True, local=False, *, smoke=False):
+def _optics(item):
+    """Transmission, brush and thickness in three bytes of one float, packed like a record in Metal."""
+    mat = item.material
+    packed = 0 if hasattr(item.mesh, "surface") else (
+        round(getattr(mat, "transmission", 0)*255) + 256*round(getattr(mat, "brush", 0)*255)
+        + 65536*round(getattr(mat, "thickness", 0)*1000))
+    return packed if item.casts_shadow else -packed-1
+
+
+def flatten(scene, shadows=True, local=False, *, figures=False, optics=False, smoke=False):
     """Return (vertices, casters). Smoke needs a translucent pass, so it is left out.
 
     local adds three columns with each corner's position in its own mesh.
+    figures keeps the surface kinds and coordinates of characters for a shader that knows them.
+    optics adds one last column with the packed glass and brush of each object.
     smoke returns the puffs of smoke for that pass, and nothing else.
     """
-    width = 18 if local else 15
+    width = (18 if local else 15)+bool(optics)
     items = [item for item in scene.objects if hasattr(item.mesh, "smoke") == smoke]
     if not items:
         return np.empty((0, width), "f4"), None
@@ -73,11 +85,14 @@ def flatten(scene, shadows=True, local=False, *, smoke=False):
             continue
         (_swarm if hasattr(item, "records") else _single)(chunk, item, pick)
         if hasattr(mesh, "surface"):
-            chunk[:, 6:12] = np.tile(_figure(mesh.surface)[pick], (count, 1))
+            surface = mesh.surface if figures else _figure(mesh.surface)
+            chunk[:, 6:12] = np.tile(surface[pick], (count, 1))
         if smoke:
             chunk[:, 11] = 0  # No grain. The Mac keeps the seed of its dither in this place.
         if local:
-            chunk[:, 15:] = np.tile(mesh.positions[pick], (count, 1))
+            chunk[:, 15:18] = np.tile(mesh.positions[pick], (count, 1))
+        if optics:
+            chunk[:, -1] = _optics(item)
     normals = vertices[:, 3:6]
     normals /= np.linalg.norm(normals, axis=1, keepdims=True)
     casters = None
