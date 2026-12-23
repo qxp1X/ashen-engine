@@ -26,7 +26,8 @@ Use ./run.sh full --help for the available camera and output options.
 
 Image options for shot and agent, all off by default: --quality film, --subframes,
 --shutter, --exposure, --aperture, --focus, --smoke blend, --figures shaded,
---area-light disk and --glass tint. ./run.sh agent --help explains each one.
+--area-light disk, --glass tint and --glass refract. ./run.sh agent --help explains
+each one.
 
   ./run.sh core render meridian --output takes/meridian.png
   ./run.sh core sequence mobile --frames 24 --fps 24 --output takes/mobile

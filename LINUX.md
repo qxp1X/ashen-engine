@@ -108,9 +108,9 @@ These options work with `agent preview`, `board` and `render`, and with `shot`. 
 | `--smoke` | `off`, `blend` | Draws smoke as soft puffs, also mirrored in water | None measured with 900 puffs | Smooth without subframes. Casts no shadow |
 | `--figures` | `matte`, `shaded` | Shades skin, hair, eyes and fabric, with soft shadows on faces | 3.1 s matte, 4.0 s shaded, 4 samples | Ported from the Mac shader |
 | `--area-light` | `sun`, `disk` | Lights a scene from its lamp. Near things get more light | None measured | Cast shadows stay sharp and follow `light.direction` |
-| `--glass` | `solid`, `tint` | Colours glass by its thickness and brushes metal | None measured | You cannot see objects through the glass |
+| `--glass` | `solid`, `tint`, `refract` | `tint` colours glass by its thickness and the sky, and brushes metal. `refract` also shows what is behind the glass, bent | `tint`: none measured. `refract`: 9.4 s instead of 3.4 s, 4 samples | Follows light through the picture instead of tracing rays, see [below](#seeing-through-glass) |
 
-The times are processor seconds of whole commands on one core of an Intel Core i5-14400F, about 1.7 seconds of each being start-up. The rows use different scenes: `shallows` for film, `reverse` for the lens, `dialogue` for figures. There was no Mac to compare pictures with, so the last column comes from reading both shaders.
+The times are processor seconds of whole commands on one core of an Intel Core i5-14400F, about 1.7 seconds of each being start-up. The rows use different scenes: `shallows` for film, `reverse` for the lens, `dialogue` for figures and `glass` for refraction, which was measured on four cores. There was no Mac to compare pictures with, so the last column comes from reading both shaders.
 
 ### Good to know
 
@@ -120,17 +120,29 @@ The times are processor seconds of whole commands on one core of an Intel Core i
 - Set `camera.focus` or `--focus` for a close face. The camera target can lie inside the head, and then the lens blurs the eyes.
 - `area_light`, `glass`, `figures` and `smoke` change nothing in a scene without a lamp, glass or brushed metal, a generated character or smoke.
 - Without `--area-light disk`, a scene with a lamp uses the lamp's power for the sun.
-- Thin glass, such as the bottle in the `glass` scene, looks pale and frosted. A larger `thickness` gives it a stronger colour. Seeing through glass is the next step.
+- With `--glass tint`, thin glass such as the bottle in the `glass` scene looks pale and frosted. A larger `thickness` gives it a stronger colour.
 - Large puffs of smoke close to the camera show straight edges.
+
+### Seeing through glass
+
+`--glass refract` bends the view behind a bottle, pane or ball. It has these limits:
+
+- Only what is in the picture shows through the glass. Past its edge the sky continues.
+- At most four surfaces of glass count for one pixel, for example both walls of one bottle or two panes.
+- Smoke behind glass shows through it. The mirror image in water draws glass as `tint`.
+- Glass casts a full shadow. Rough glass does not blur the view.
+- Glass edges narrower than a pixel can show single bright dots.
+
+It takes time without a graphics card, most of all with 4 samples. `--quality film --samples 1` smooths the glass for less.
 
 ### The best picture
 
 ```sh
 ./run.sh agent preview reverse --at 0.9 --quality film --subframes 32 --aperture 60 \
-  --figures shaded --area-light disk --glass tint --smoke blend
+  --figures shaded --area-light disk --glass refract --smoke blend
 ```
 
-This still took 19.6 processor seconds on one core, against 4.5 for the plain one with `--samples 4`. The face is sharp and the mug in front is soft. At `--at 2.2` the focus has moved to the mug. Use `--subframes 4` while you work.
+This still took about 20 processor seconds, against 4.5 for the plain one with `--samples 4`. It has no glass, so `refract` costs nothing here. The face is sharp and the mug in front is soft. At `--at 2.2` the focus has moved to the mug. Use `--subframes 4` while you work.
 
 More to try:
 
@@ -138,7 +150,7 @@ More to try:
 ./run.sh agent preview keyfall --at 0.28 --fps 24 --quality film --subframes 16
 ./run.sh agent preview dialogue --at 0.99 --figures shaded
 ./run.sh agent preview shallows --at 0.8 --smoke blend
-./run.sh agent preview glass --at 1.0 --area-light disk --glass tint
+./run.sh agent preview glass --at 1.0 --samples 4 --area-light disk --glass refract
 ```
 
 ## Movies
@@ -209,10 +221,10 @@ On the GPU most of each frame goes into preparing triangles on the CPU. Bridge h
 
 - Bridge uses the original OpenGL renderer, not the Mac's Metal port, so lighting and effects follow the original rc6 release.
 - Export uses FFmpeg instead of VideoToolbox. H.264 files carry the same profile, colour tags and keyframe interval.
-- Film, lens blur, character shading, lamps, glass tint and smoke are [options](#image-options) here and off by default. The table there says how each one differs.
-- Glass does not show what is behind it. Lamps cast sharp shadows from `light.direction`. Ray-traced reflections and bounced light need the Mac.
+- Film, lens blur, character shading, lamps, glass and smoke are [options](#image-options) here and off by default. The table there says how each one differs.
+- Lamps cast sharp shadows from `light.direction`, and glass casts a full shadow. Ray-traced reflections, bounced light and shadows that let light through glass need the Mac.
 - Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with `--geometry auto` or `--geometry original`. The Mac's Quick, Cinema and Master presets, HDR and MetalFX are unavailable.
 - Plan a movie without rendering frames with `./run.sh agent render start --size 4k --fps 60 --dry-run`.
-- For Core scenes and shots on an NVIDIA CUDA worker there is also the separate Warp backend in [gpu/README.md](gpu/README.md). It does not render Bridge.
+- For Core scenes and shots on an NVIDIA CUDA worker there is also the separate Warp backend in [gpu/README.md](gpu/README.md). Its pictures follow the OpenGL renderer with the image options off, and [a test](gpu/README.md#parity-with-opengl) compares four stills. It does not render Bridge or shader hooks.
 - Windows keeps the original guide in [WINDOWS.md](WINDOWS.md).

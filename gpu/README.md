@@ -82,6 +82,7 @@ To look at one still, `python -I -B gpu/parity.py halo gpu/references/halo-1.png
 | GPU | CUDA target | Evidence |
 | --- | --- | --- |
 | GeForce RTX 4090 | sm_89 | Daytona Spot hardware. Doctor, renderer tests, 4K preview and movie export passed. |
+| GeForce RTX 5060 | sm_120 | WSL2, Windows driver 621.47, Warp 1.20.1. The parity test passed. The first still took about 3 s with compilation. After that, 1920 x 1080 stills with 4 samples took 48 to 239 ms in two built-in scenes, on a machine busy with other work. No movie or 4K run. |
 | GeForce RTX 5090 | sm_120 | Kernels compiled. Hardware run pending. |
 | A100 | sm_80 | Kernels compiled. Hardware run pending. |
 | H100 | sm_90 | Kernels compiled. Hardware run pending. |

@@ -25,8 +25,9 @@ Each line ends with the subject of its commit.
 - Skin, hair, eyes and fabric: *Shade characters on Linux like the Mac with figures=shaded*
 - Light from the lamp of a scene: *Light surfaces from the lamp on Linux with area_light=disk*
 - Glass colour and brushed metal: *Tint glass and brush metal on Linux with glass=tint*
+- Seeing through glass: *Show what is behind glass on Linux with glass=refract*
 
-The formulas for film, the lens, characters, lamps, glass and metal were ported from embwl0x's Metal shader and renderer. Smoke blends the average of the grain that the Metal shader draws.
+The formulas for film, the lens, characters, lamps, glass and metal were ported from embwl0x's Metal shader and renderer. Smoke blends the average of the grain that the Metal shader draws. Refraction uses the constants of the Metal shader, but follows light through the finished picture instead of tracing rays.
 
 The groundwork for these options:
 
@@ -34,6 +35,11 @@ The groundwork for these options:
 - *Compile Linux shader features on and off by name*
 - *Declare image options of the Linux backend in one line each*
 - *Keep focused scenes sharp on Linux until an aperture is set*
+
+### Warp
+
+- Closer to the OpenGL picture: *Trace the mirror image through the ripples as OpenGL reads it*, *Sample pixel edges where OpenGL does on Warp* and *Blend a painted figure's colours across its triangles on Warp*
+- Comparison: *Compare Warp stills with OpenGL pixel by pixel class* and *Hold four Warp stills to the OpenGL picture*
 
 ### Movies
 
@@ -59,7 +65,9 @@ The groundwork for these options:
 | `linux/gl.py`, `linux/main.py` | Device choice and messages |
 | `linux/bridge.py` | `--encoder` and the device line |
 | `linux/run.sh` | Help text |
-| `linux/tests/` | New: `test_area_light.py`, `test_combined.py`, `test_encode.py`, `test_figures.py`, `test_film.py`, `test_gl.py`, `test_glass.py`, `test_lens.py`, `test_options.py`, `test_smoke.py`. Changed: `test_linux.py` |
+| `linux/tests/` | New: `test_area_light.py`, `test_combined.py`, `test_encode.py`, `test_figures.py`, `test_film.py`, `test_gl.py`, `test_glass.py`, `test_lens.py`, `test_options.py`, `test_refraction.py`, `test_smoke.py`. Changed: `test_linux.py` |
+| `gpu/kernels.py`, `gpu/backend.py` | Water reflections, sample positions and painted figures |
+| `gpu/parity.py`, `gpu/reference.py`, `gpu/test_parity.py`, `gpu/references/` | New. Comparison with OpenGL |
 | `mac/studio/agent.py` | Command-line flags for the options of a backend |
 | `mac/studio/flatten.py` | Optional data for characters, glass and smoke |
 | `LINUX.md`, `gpu/README.md`, `README.md` | Guides |

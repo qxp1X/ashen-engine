@@ -1,6 +1,6 @@
 > **Unofficial Linux and WSL fork.** This is [qxp1X/ashen-engine-linux](https://github.com/qxp1X/ashen-engine-linux), a community fork of [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine), the Mac fork. That one is an independent fork of [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine), the original. This fork is not affiliated with either of them or endorsed by them.
 >
-> It adds to the Linux renderer: film with motion blur, lens blur and focus pulls, shaded characters, light from lamps, tinted glass and smoke. Movies can be encoded on an NVIDIA card, and under WSL2 pictures can be drawn on the Windows GPU. All image options are off by default.
+> It adds to the Linux renderer: film with motion blur, lens blur and focus pulls, shaded characters, light from lamps, glass you can see through, and smoke. Movies can be encoded on an NVIDIA card, and under WSL2 pictures can be drawn on the Windows GPU. All image options are off by default.
 >
 > [**Set up Linux or WSL**](LINUX.md) · [Image options](LINUX.md#image-options) · [Who made what, and licences](LINUX-PORT.md)
 >
