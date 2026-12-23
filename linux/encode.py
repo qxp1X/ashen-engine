@@ -255,7 +255,11 @@ def _failure(encoder, frame, said):
     if len(said) == SAID:
         text = "… " + (text.partition("\n")[2] or text)
     where = f" and stopped near frame {frame}" if frame else ""
-    return f"FFmpeg could not write the movie with {encoder.name}{where}. {text}".strip()
+    lead = f"FFmpeg could not write the movie with {encoder.name}{where}."
+    if encoder.name.endswith("_nvenc"):
+        cpu = "libx264" if encoder.depth == 8 else "libx265"
+        lead += f" Use --encoder {cpu} to encode on the CPU instead."
+    return f"{lead} {text}".strip()
 
 
 def _listen(pipe, said):

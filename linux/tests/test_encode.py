@@ -683,6 +683,20 @@ class Endings(Fakes):
             self.write("exec /bin/sleep 60 <&-")
         self.assertEqual(self.left, [])
 
+    def test_a_card_that_fails_midway_is_named_with_the_way_around_it(self):
+        """The test encode passes and the movie fails. auto does not start again on the CPU."""
+        exe = self.fake("card", "8.0", "libx264 h264_nvenc", self.LAST + """/usr/bin/head -c 700000 >"$last"
+if [ $(/usr/bin/wc -c <"$last") = 700000 ]; then echo "the card went away" >&2; exit 1; fi""")
+        self.install(exe)
+        choice = self.select("auto", size=(WIDTH, HEIGHT), fps=FPS)
+        self.assertEqual(choice.name, "h264_nvenc")
+        with self.assertRaisesRegex(RuntimeError, "with h264_nvenc .*--encoder libx264 .*the card went away"):
+            encode.write(self.folder / "film.mp4", moving(), FPS, WIDTH, HEIGHT, encoder=choice)
+        deep = encode.Encoder("hevc_nvenc", "auto", exe, "8.0", depth=10)
+        with self.assertRaisesRegex(RuntimeError, "with hevc_nvenc .*--encoder libx265 .*the card went away"):
+            encode.write(self.folder / "film.mp4", list(ramp(np.uint16))*2, FPS, WIDTH, HEIGHT, "hevc10", deep)
+        self.assertEqual(list(self.folder.glob("*.mp4")), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -209,6 +209,8 @@ Movies are H.264 MP4 (High profile, BT.709), or ProRes 422 with `--codec prores`
 
 MP4 can be encoded on an NVIDIA card (NVENC) or on the CPU (libx264). By default Ashen tries the card: before the first frame it encodes four test frames at the size and rate of your movie. If that fails, it uses libx264 and prints why.
 
+The test cannot tell whether the card will last. If it fails later in the movie, Ashen does not start again on the CPU: it stops, names the encoder and keeps no movie file. Render again with `--encoder libx264`, or `libx265` for a 10-bit movie. Bridge keeps its pictures, so `./run.sh encode takes/NAME --encoder libx264` is enough there.
+
 | `--encoder` or `ASHEN_ENCODER` | Effect |
 | --- | --- |
 | `auto` | Default. H.264 on an NVIDIA card if the test works, otherwise libx264. Never HEVC |
