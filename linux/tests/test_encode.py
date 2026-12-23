@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -626,13 +627,61 @@ class Movies(Fakes):
         self.assertEqual(stop.exception.code, 1)
         self.assertIn("Cannot use h264_nvenc: FFmpeg 7.0 has no h264_nvenc.", said.getvalue())
 
-    def test_encoder_that_dies_publishes_nothing(self):
-        self.install(self.fake("a", "7.0", "libx264", "/usr/bin/head -c 1000 >/dev/null; echo boom >&2; exit 3"))
-        out = self.folder / "out"
+
+class Endings(Fakes):
+    """What becomes of a movie when FFmpeg does not end as it should."""
+    LAST = "for last; do :; done; "
+
+    def write(self, body, limit=20):
+        """Export through a stand-in and give up after limit seconds. Returns the folder of the movie."""
+        name = f"build-{len(list(self.folder.iterdir()))}"
+        self.forget()
+        self.install(self.fake(name, "7.0", "libx264", self.LAST + body))
+        out = self.folder / f"{name}-out"
         out.mkdir()
-        with self.assertRaisesRegex(RuntimeError, "could not write the movie. boom"):
+
+        def stop(*_):
+            raise TimeoutError(f"the export still hangs after {limit} seconds")
+        previous = signal.signal(signal.SIGALRM, stop)
+        signal.alarm(limit)
+        try:
             encode.write(out / "film.mp4", moving(), FPS, WIDTH, HEIGHT, encoder="libx264")
-        self.assertEqual(list(out.iterdir()), [])
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+            self.left = sorted(path.name for path in out.iterdir())
+        return out
+
+    def test_only_a_whole_movie_is_published(self):
+        """Every stand-in but the last leaves a file behind that looks like a movie."""
+        size = WIDTH*HEIGHT*3
+        for name, body, words in (
+                ("stops early and says all is well", f'/usr/bin/head -c {size*3} >"$last"', "stopped near frame"),
+                ("leaves out the last frame", f'/usr/bin/head -c {size*(FRAMES-1)} >"$last"', f"near frame {FRAMES}"),
+                ("dies midway", f'/usr/bin/head -c {size*3} >"$last"; echo boom >&2; exit 3', "stopped near.* boom"),
+                ("is killed", f'/usr/bin/head -c {size*3} >"$last"; kill -9 $$', "stopped near frame"),
+                ("dies after the last frame", '/bin/cat >"$last"; echo boom >&2; exit 3', "with libx264. boom"),
+                ("writes nothing", "/bin/cat >/dev/null", "could not write the movie")):
+            with self.subTest(name):
+                with self.assertRaisesRegex(RuntimeError, words):
+                    self.write(body)
+                self.assertEqual(self.left, [])
+        self.assertEqual((self.write('/bin/cat >"$last"') / "film.mp4").stat().st_size, size*FRAMES)
+
+    def test_many_errors_do_not_block_the_export(self):
+        """A pipe holds 64 kB, and these are 300. FFmpeg can say that much in a long movie."""
+        noise = '/usr/bin/yes "a warning about this frame" | /usr/bin/head -n 11000 >&2; '
+        self.write(noise + '/bin/cat >"$last"; ' + noise)
+        self.assertEqual(self.left, ["film.mp4"])
+        with self.assertRaises(RuntimeError) as caught:
+            self.write(noise + '/bin/cat >"$last"; echo "the real cause" >&2; exit 1')
+        self.assertTrue(str(caught.exception).endswith("this frame\nthe real cause"), caught.exception)
+        self.assertLess(len(str(caught.exception)), 2200)
+
+    def test_an_ffmpeg_that_stops_reading_and_stays_is_ended(self):
+        with patch.object(encode, "PATIENCE", 3), self.assertRaisesRegex(RuntimeError, "stopped near frame 1"):
+            self.write("exec /bin/sleep 60 <&-")
+        self.assertEqual(self.left, [])
 
 
 if __name__ == "__main__":

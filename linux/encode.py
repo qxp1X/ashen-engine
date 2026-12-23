@@ -24,6 +24,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 
 import numpy as np
 from PIL import Image
@@ -39,6 +40,7 @@ HEVC_TWIN = {"libx264": "libx265", "h264_nvenc": "hevc_nvenc"}
 DEEP_PIXELS = {"libx265": "yuv420p10le", "hevc_nvenc": "p010le", "prores_ks": "yuv422p10le"}
 DEFAULT = "auto"
 PATIENCE = 20  # seconds for FFmpeg to answer or finish a test encode
+SAID = 2000  # last bytes of its errors that a message quotes
 
 
 @dataclass(frozen=True)
@@ -247,6 +249,23 @@ def select(codec, encoder, width, height, fps, film=False):
     raise RuntimeError(f"Cannot use {wanted}: {'; '.join(problems)}.{hint}")
 
 
+def _failure(encoder, frame, said):
+    """Why there is no movie. frame is where FFmpeg stopped reading, None if it took them all."""
+    text = bytes(said).decode(errors="replace").strip()
+    if len(said) == SAID:
+        text = "… " + (text.partition("\n")[2] or text)
+    where = f" and stopped near frame {frame}" if frame else ""
+    return f"FFmpeg could not write the movie with {encoder.name}{where}. {text}".strip()
+
+
+def _listen(pipe, said):
+    """Read FFmpeg's errors while it works. A full pipe would stop it, and then the export for good."""
+    with pipe:
+        while data := pipe.read1(65536):
+            said += data
+            del said[:-SAID]
+
+
 def write(destination, frames, fps, width, height, codec="h264", encoder=None):
     """Encode an iterable of top-down frames and atomically publish the file.
 
@@ -266,30 +285,39 @@ def write(destination, frames, fps, width, height, codec="h264", encoder=None):
         process = subprocess.Popen(command(encoder.ffmpeg, encoder.name, temp, fps, width, height,
                                            encoder.depth, encoder.hdr),
                                    stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-        count = 0
+        said = bytearray()
+        listener = Thread(target=_listen, args=(process.stderr, said), daemon=True)
+        listener.start()
+        count, whole = 0, False
         try:
             for rgb in frames:
                 rgb = np.ascontiguousarray(rgb)
                 if rgb.shape != (height, width, 3) or rgb.dtype != kind:
                     raise ValueError(f"Expected {kind.__name__} RGB frames at the requested dimensions")
                 process.stdin.write(rgb.tobytes())
+                process.stdin.flush()
                 count += 1
+            process.stdin.close()
+            whole = True
         except BrokenPipeError:
+            # Movie frames are larger than the 64 kB pipe, so FFmpeg cannot leave one out unnoticed.
             pass
         except BaseException:
             process.kill()
             process.wait()
             raise
         finally:
-            if process.stdin:
-                try:
-                    process.stdin.close()
-                except BrokenPipeError:
-                    pass
-        with process.stderr as pipe:
-            error = pipe.read().decode(errors="replace").strip()
-        if process.wait() or not count or not temp.is_file() or not temp.stat().st_size:
-            raise RuntimeError(f"FFmpeg could not write the movie. {error}".strip())
+            with suppress(BrokenPipeError):
+                process.stdin.close()
+        try:
+            # With all frames it may take its time to finish the file. Without, it only has to say why.
+            code = process.wait(None if whole else PATIENCE)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            code = process.wait()
+        listener.join(PATIENCE)
+        if not whole or code or not count or not temp.is_file() or not temp.stat().st_size:
+            raise RuntimeError(_failure(encoder, None if whole else count + 1, said))
         # Same filesystem. Never replace a movie that appeared during encoding.
         os.link(temp, destination)
     return destination
