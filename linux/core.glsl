@@ -2,7 +2,8 @@
 // OpenGL 4.1 port of the Ashen Core Metal shaders in mac/metal/Core.metal,
 // themselves a port of Ashen Core 0.1.0rc6 surface, sky and depth shaders.
 // Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
-// Modified 2026-12-23 by qxp1X, unofficial Linux work: ASHEN_FIGURES shades characters like the Mac.
+// Modified 2026-12-23 by qxp1X, unofficial Linux work: ASHEN_FIGURES shades characters like the Mac,
+// and ASHEN_AREA_LIGHT lights surfaces from the lamp of a scene.
 // Modified 2026-12-23 by qxp1X, unofficial Linux work: the view block has all the fields of the Mac's.
 // Features sit in blocks of #if ASHEN_NAME and #endif, with 0 as the picture without them.
 //
@@ -28,7 +29,7 @@ layout(std140) uniform CoreView {
     vec4 shutter;          // NDC jitter XY, zero-based sample index, sample count
     vec4 finish;           // highlight diffusion, detail, nominal frame time, place within the shutter
     vec4 lamp;             // area light center and radius in metres, zero radius = sun
-} view; // Nothing here reads weather.zw, shutter, finish or lamp yet. They hold neutral values.
+} view; // Nothing here reads weather.zw, shutter or finish yet. They hold neutral values.
 
 //// fragment
 // Helpers that Python shots written for Metal may call from their hooks.
@@ -250,6 +251,22 @@ float coreVisibility(vec4 lightClip, bool enabled) {
     return sum / 9.0;
 }
 
+#if ASHEN_AREA_LIGHT
+// Light from the disk at view.lamp instead of the sun. Strength falls with the
+// squared distance, softened by the radius. spread is the sine of the angle that
+// the disk fills. Shadows still come from the sun's direction, as in Metal's
+// raster light.
+void coreEmitter(vec3 point, inout vec3 light, inout float strength, inout float spread) {
+    float radius = view.lamp.w;
+    if (radius <= 0.0) return;
+    vec3 d = view.lamp.xyz - point;
+    float d2 = dot(d, d);
+    if (d2 > 1e-10) light = d * inversesqrt(d2);
+    strength /= max(.01, d2 + radius * radius);
+    spread = radius * inversesqrt(d2 + radius * radius);
+}
+#endif
+
 #if ASHEN_FIGURES
 // Soft contact shadows over the cheek and under the eyebrows.
 float figureVisibility(vec4 lightClip, vec3 n) {
@@ -374,22 +391,46 @@ void main() {
     vec3 eyeVector = view.eyeAndPlane.xyz - p;
     vec3 v = normalize(eyeVector);
     vec3 light = view.directionAndPower.xyz;
+    float strength = view.directionAndPower.w, spread = 0.0;
+#if ASHEN_AREA_LIGHT
+    coreEmitter(p, light, strength, spread);
+#endif
     float nl = max(dot(n, light), 0.0);
+#if ASHEN_AREA_LIGHT
+    if (spread > 0.0) {
+        // Smooth the terminator over the angular diameter of the source.
+        float edge = max(0.0, dot(n, light) + spread);
+        if (edge < 2.0 * spread) nl = edge * edge / (4.0 * spread);
+        // The shadow map looks along the sun. It calls every surface turned away
+        // from the sun dark, with a stepped edge, even where the lamp shines on it.
+        // Leave those surfaces to the terminator of the lamp.
+        lit = mix(1.0, lit, smoothstep(0.0, .3, dot(n, view.directionAndPower.xyz)));
+    }
+#endif
     float variation = finish.z * (.55 * (coreGrain(p * 2.5) - .5) + .38 * (coreGrain(p * 18.0) - .5));
     vec3 base = vAlbedo * (1.0 + variation);
     vec3 sky = mix(vec3(.50, .43, .39), vec3(.81, .94, 1.13), .5 + .5 * n.z);
-    float shine = pow(max(dot(n, normalize(light + v)), 0.0), mix(170.0, 5.0, finish.x * finish.x));
+    float power = mix(170.0, 5.0, finish.x * finish.x);
+#if ASHEN_AREA_LIGHT
+    // Widen the highlight with the source and lower its peak to bound the energy.
+    float sharp = power;
+    power /= 1.0 + power * spread * spread * .0625;
+#endif
+    float shine = pow(max(dot(n, normalize(light + v)), 0.0), power);
+#if ASHEN_AREA_LIGHT
+    shine *= (power + 2.0) / (sharp + 2.0);
+#endif
     vec3 spec = mix(vec3(.055), base, finish.y) * (1.0 - .72 * finish.x) * shine;
     float rim = pow(1.0 - saturate(dot(n, v)), 3.0);
     vec3 radiance = view.sunlightAndAmbient.w * sky * base
-                  + lit * view.directionAndPower.w * view.sunlightAndAmbient.xyz
+                  + lit * strength * view.sunlightAndAmbient.xyz
                     * (base * nl + spec * nl * 2.8);
     radiance += finish.y * (.08 + .28 * rim) * sky * base;
 #if ASHEN_FIGURES
     if (figure)
         radiance = figureSurface(base, vFinish, detail, n, v, light, lit,
-                                 view.directionAndPower.w * view.sunlightAndAmbient.xyz,
-                                 view.sunlightAndAmbient.w * sky, 0.0);
+                                 strength * view.sunlightAndAmbient.xyz,
+                                 view.sunlightAndAmbient.w * sky, spread);
 #endif
     radiance += vEmission * base;
     vec3 rgb = pow(1.0 - exp(-max(radiance, vec3(0.0))), vec3(1.0 / 2.2));

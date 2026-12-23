@@ -1,7 +1,8 @@
 """Headless OpenGL port of the Ashen Core Metal renderer (mac/ashen_core/renderer.py).
 
 Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
-Modified 2026-12-23 by qxp1X, unofficial Linux work: characters can keep their own surface kinds.
+Modified 2026-12-23 by qxp1X, unofficial Linux work: characters can keep their own surface kinds,
+and the lamp of a scene reaches the shaders.
 Modified 2026-12-23 by qxp1X, unofficial Linux work: the view block has all the fields of the Mac's,
 and features switch parts of the shaders on when they compile.
 
@@ -256,12 +257,18 @@ class Renderer:
 
     def _idle(self, scene):
         """Switches that nothing in this scene uses. With them off it draws exactly as without the feature."""
-        used = {"figures": any(hasattr(item.mesh, "surface") for item in scene.objects)}
+        used = {"figures": any(hasattr(item.mesh, "surface") for item in scene.objects),
+                "area_light": getattr(scene, "area_radius", 0) > 0}
         return {name: 0 for name in self.features if not used.get(name, True)}
 
     def _lamp(self, scene):
         """Centre and radius of the area light in metres. A zero radius keeps the sun."""
-        return 0, 0, 0, 0
+        lamp = *getattr(scene, "area_position", (0, 0, 0)), getattr(scene, "area_radius", 0)
+        if not self.features.get("area_light") or lamp[3] <= 0:
+            return 0, 0, 0, 0
+        if not np.isfinite(lamp).all():
+            raise ValueError("area_position and area_radius must be finite")
+        return lamp
 
     def render(self, scene: Scene, camera: Camera, *, shadows=True):
         if not np.isfinite([scene.ambient, scene.fog]).all() or min(scene.ambient, scene.fog) < 0:
