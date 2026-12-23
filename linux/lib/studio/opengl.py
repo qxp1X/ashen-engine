@@ -39,6 +39,7 @@ FEATURES = {
                       "focus. Try 4 to 10. Zero keeps all depths sharp."),
     "focus": level(.001, 10000, help="Focus distance in metres. Needs an aperture. Defaults to the focus of the "
                    "scene, then the camera target."),
+    "smoke": switch("off", "blend", help="Draw smoke as soft, translucent puffs. Off leaves it out."),
 
     # Materials and light
 

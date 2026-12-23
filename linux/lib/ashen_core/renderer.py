@@ -5,6 +5,7 @@ Modified 2026-12-23 by qxp1X, unofficial Linux work: the view block has all the 
 and features switch parts of the shaders on when they compile. Film averages several subframes
 of a frame in linear light, with a pose for each, and finishes them with the Mac's film curve.
 An aperture moves the eye of each subframe across a lens, which blurs everything off the focal plane.
+Smoke is blended from back to front over the solids of each view.
 
 Draws the same passes as the Mac: a sun shadow map with caster slopes, an
 optional half-size mirror view, the multisampled camera view and a final
@@ -31,6 +32,7 @@ SAMPLERS = {"shadowMap": 0, "slopeMap": 1, "mirrorMap": 2, "coreImage": 3}
 VERTEX = "3f 3f 3f 3f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
+PUFF = 24  # corners of one puff of smoke, an octahedron from studio.environment
 VIEW_ROWS = 22  # CoreView in vec4 rows: three matrices, then ten values
 
 
@@ -171,7 +173,7 @@ class Renderer:
         self._samples = samples
         self._lock = Lock()
         self._resources = ExitStack()
-        self._mirror = None
+        self._cameras, self._mirrors = {}, {}
         if source is None:
             source = SOURCE.read_bytes()
         self.shader_sha256 = sha256(source.encode() if isinstance(source, str) else source).hexdigest()
@@ -221,18 +223,8 @@ class Renderer:
             self.slopes = self._keep(ctx.texture((shadow_size, shadow_size), 2, dtype="f2"))
             self.slopes.filter = gl.NEAREST, gl.NEAREST
             self.shadow_target = self._keep(ctx.framebuffer([self.slopes], self.shadow))
-            # Camera colour, resolved to a texture that the final pass reads.
             self._kind = "f2" if film else "f1"
-            self.color = self._keep(ctx.texture((width, height), 4, dtype=self._kind))
-            self.color.filter = gl.NEAREST, gl.NEAREST
-            depth = self._keep(ctx.depth_renderbuffer((width, height), samples=0 if samples == 1 else samples))
-            if samples == 1:
-                self.camera_target = self._keep(ctx.framebuffer([self.color], depth))
-                self.resolved = None
-            else:
-                msaa = self._keep(ctx.renderbuffer((width, height), 4, samples=samples, dtype=self._kind))
-                self.camera_target = self._keep(ctx.framebuffer([msaa], depth))
-                self.resolved = self._keep(ctx.framebuffer([self.color]))
+            self.color, self.camera_target, self.resolved = self._camera(self._kind)
             self.mean = None
             if self._subframes > 1:
                 self.mean = self._keep(ctx.texture((width, height), 4, dtype="f4"))
@@ -298,16 +290,32 @@ class Renderer:
     def __exit__(self, *exc):
         self.close()
 
-    def _mirror_target(self):
-        if self._mirror is None:
+    def _camera(self, kind):
+        """Camera colour, resolved to a texture that the final pass reads. Made once for each kind of number."""
+        if kind not in self._cameras:
+            ctx, samples = self.ctx, self._samples
+            color = self._keep(ctx.texture(self._size, 4, dtype=kind))
+            color.filter = gl.NEAREST, gl.NEAREST
+            depth = self._keep(ctx.depth_renderbuffer(self._size, samples=0 if samples == 1 else samples))
+            if samples == 1:
+                target, resolved = self._keep(ctx.framebuffer([color], depth)), None
+            else:
+                msaa = self._keep(ctx.renderbuffer(self._size, 4, samples=samples, dtype=kind))
+                target = self._keep(ctx.framebuffer([msaa], depth))
+                resolved = self._keep(ctx.framebuffer([color]))
+            self._cameras[kind] = color, target, resolved
+        return self._cameras[kind]
+
+    def _mirror_target(self, kind):
+        if kind not in self._mirrors:
             # Several subframes settle the jagged edges of a reflection, so it can have every pixel.
             shrink = 1 if self._subframes > 1 else 2
             size = (max(1, self.width // shrink), max(1, self.height // shrink))
-            texture = self._keep(self.ctx.texture(size, 4, dtype=self._kind))
+            texture = self._keep(self.ctx.texture(size, 4, dtype=kind))
             texture.repeat_x = texture.repeat_y = False
             depth = self._keep(self.ctx.depth_renderbuffer(size))
-            self._mirror = texture, self._keep(self.ctx.framebuffer([texture], depth))
-        return self._mirror
+            self._mirrors[kind] = texture, self._keep(self.ctx.framebuffer([texture], depth))
+        return self._mirrors[kind]
 
     def _lamp(self, scene):
         """Centre and radius of the area light in metres. A zero radius keeps the sun."""
@@ -331,7 +339,7 @@ class Renderer:
         with self._lock, ExitStack() as pose:
             if self.ctx is None:
                 raise RuntimeError("Renderer has been closed")
-            held = surface = None
+            held = surface = smoke = None
             # A frozen pose visits the lens in the Mac's order. A moving one must not start at its centre
             # and end at its rim, or the blur leans toward the end of the motion.
             order = range(self._subframes) if frozen else _scattered(self._subframes)
@@ -349,8 +357,9 @@ class Renderer:
                                              None if self._lens is None else self._lens[order[index]])
                 if fresh:
                     surface = self._place(vertices, casters, main, pose)
+                    smoke = self._puffs(scene, pose)
                     held = stamp
-                self._draw(surface, main, mirrored)
+                self._draw(surface, smoke, main, mirrored)
                 if self.mean is not None:
                     self._integrate(index)
             return self._finish(main, frame_time)
@@ -436,9 +445,45 @@ class Renderer:
                                            skip_errors=True))
         return surface
 
-    def _draw(self, surface, main, mirrored):
+    def _puffs(self, scene, pose):
+        """Upload the puffs of all smoke in a pose. Returns their triangles, draw order and centres, or None."""
+        if not self.features.get("smoke"):
+            return None
+        vertices, _ = flatten(scene, False, self._local, smoke=True)
+        if not len(vertices):
+            return None
+        buffer, index = self.ctx.buffer(vertices.tobytes()), self.ctx.buffer(reserve=4 * len(vertices))
+        layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
+        # Level 2 is the surface program with the look of a puff, so MOVE and SURFACE hooks reach smoke too.
+        puffs = self.ctx.vertex_array(self._program("surface", smoke=2), [(buffer, layout, *names)], index,
+                                      skip_errors=True)
+        for resource in (buffer, index, puffs):
+            pose.callback(resource.release)
+        return puffs, index, vertices[:, :3].reshape(-1, PUFF, 3).mean(axis=1)
+
+    def _blend(self, smoke, target, size, values):
+        """Blend puffs over the solids of a view, the farthest first. The order of objects does not matter."""
+        ctx = self.ctx
+        puffs, index, centres = smoke
+        depth = centres @ values[:3, 3] + values[3, 3]
+        _set(puffs.program, "targetSize", size)
+        index.write((np.argsort(-depth, kind="stable")[:, None] * PUFF + np.arange(PUFF)).astype("u4").tobytes())
+        ctx.enable(gl.DEPTH_TEST | gl.BLEND | gl.CULL_FACE)
+        # A puff counts once per pixel, by its near side. A mirror image turns the corners around.
+        ctx.front_face = "cw" if values[17, 3] < 0 else "ccw"
+        ctx.blend_func = gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA
+        target.depth_mask = False
+        puffs.render()
+        target.depth_mask = True
+        ctx.disable(gl.BLEND | gl.CULL_FACE)
+
+    def _draw(self, surface, smoke, main, mirrored):
         """Draw one subframe into self.color, after the mirror view it may reflect."""
         ctx, programs = self.ctx, self.programs
+        # Hundreds of puffs that each add a hundredth of their colour need more than 8 bits. Frames
+        # without smoke keep the target they always had.
+        kind = "f2" if smoke else self._kind
+        self.color, self.camera_target, self.resolved = self._camera(kind)
         self.shadow.use(0)
         self.slopes.use(1)
 
@@ -450,14 +495,16 @@ class Renderer:
                 _set(programs[name], "targetSize", size)
             ctx.disable(gl.DEPTH_TEST)
             self.empty.render(vertices=3)
+            mirror.use(2)
             if surface is not None:
                 ctx.enable(gl.DEPTH_TEST)
-                mirror.use(2)
                 surface.render()
+            if smoke:
+                self._blend(smoke, target, size, values)
 
         reflection = self.dummy
         if mirrored is not None:
-            reflection, target = self._mirror_target()
+            reflection, target = self._mirror_target(kind)
             draw_view(target, reflection.size, mirrored, self.dummy)
         draw_view(self.camera_target, self._size, main, reflection)
         if self.resolved is not None:

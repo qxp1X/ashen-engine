@@ -47,13 +47,14 @@ def _swarm(chunk, item, pick):
     copies[..., 6:9], copies[..., 9:12], copies[..., 12:15] = r[:, None, 24:27], r[:, None, 28:31], normal[:, None, :, 3]
 
 
-def flatten(scene, shadows=True, local=False):
+def flatten(scene, shadows=True, local=False, *, smoke=False):
     """Return (vertices, casters). Smoke needs a translucent pass, so it is left out.
 
     local adds three columns with each corner's position in its own mesh.
+    smoke returns the puffs of smoke for that pass, and nothing else.
     """
     width = 18 if local else 15
-    items = [item for item in scene.objects if not hasattr(item.mesh, "smoke")]
+    items = [item for item in scene.objects if hasattr(item.mesh, "smoke") == smoke]
     if not items:
         return np.empty((0, width), "f4"), None
     corners = [getattr(item.mesh, "corners", None) for item in items]
@@ -73,6 +74,8 @@ def flatten(scene, shadows=True, local=False):
         (_swarm if hasattr(item, "records") else _single)(chunk, item, pick)
         if hasattr(mesh, "surface"):
             chunk[:, 6:12] = np.tile(_figure(mesh.surface)[pick], (count, 1))
+        if smoke:
+            chunk[:, 11] = 0  # No grain. The Mac keeps the seed of its dither in this place.
         if local:
             chunk[:, 15:] = np.tile(mesh.positions[pick], (count, 1))
     normals = vertices[:, 3:6]

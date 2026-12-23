@@ -5,6 +5,7 @@
 // Modified 2026-12-23 by qxp1X, unofficial Linux work: the view block has all the fields of the Mac's.
 // Features sit in blocks of #if ASHEN_NAME and #endif, with 0 as the picture without them.
 // Modified 2026-12-23 by qxp1X: film, which averages subframes in linear light before the Mac's film curve.
+// Modified 2026-12-23 by qxp1X: smoke, which blends the puffs that the Mac dithers.
 //
 // Sections start with "//// name". The prelude goes into every stage and the
 // fragment section into every fragment stage. The host keeps the Metal layout:
@@ -285,6 +286,13 @@ void main() {
                     * (base * nl + spec * nl * 2.8);
     radiance += vFinish.y * (.08 + .28 * rim) * sky * base;
     radiance += vEmission * base;
+#if ASHEN_SMOKE == 2
+    // The program for puffs of smoke. The Mac keeps this share of a puff's pixels at random and
+    // lets film average them. Blending the puffs from back to front gives that average at once.
+    float share = .065 * pow(saturate(dot(n, v)), 2.0);
+    radiance = base * (.82 * view.sunlightAndAmbient.w
+                       + .23 * view.directionAndPower.w * view.sunlightAndAmbient.xyz + vEmission);
+#endif
 #if ASHEN_QUALITY
     vec3 rgb = pow(max(radiance, vec3(0.0)), vec3(1.0 / 2.2));
 #else
@@ -310,7 +318,11 @@ void main() {
 #if ASHEN_QUALITY
     rgb = pow(max(rgb, vec3(0.0)), vec3(2.2));
 #endif
+#if ASHEN_SMOKE == 2
+    fragColor = vec4(rgb, share);
+#else
     fragColor = vec4(rgb, 1.0);
+#endif
 }
 
 //// integrate.frag
