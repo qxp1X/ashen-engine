@@ -41,6 +41,8 @@ MP4 movies are encoded on the CPU unless you choose otherwise:
 
 Bridge movies and `./run.sh encode` also take `--encoder`, which wins over the variable. The FFmpeg that Ashen installs has no NVENC. Install your distribution's FFmpeg as well and Ashen finds it. To find it, `auto` and the NVENC encoders start each `ffmpeg` on your `PATH` in turn until one works, so every folder there must be one you trust. `ASHEN_FFMPEG` limits Ashen to one program. ProRes and WebM have their own encoders. The receipt records `encoder`, `encoder_requested` and `ffmpeg_version`.
 
+The test cannot tell whether the card will last. If it fails later in the movie, Ashen does not start again on the CPU: it stops, names the encoder and keeps no movie file. Render again with `ASHEN_ENCODER=libx264`. Bridge keeps its pictures, so `./run.sh encode takes/NAME --encoder libx264` is enough there.
+
 NVENC was tested on one GeForce RTX 5060 under WSL2, not on native Linux.
 
 ## Bridge
