@@ -177,7 +177,7 @@ class Studio(unittest.TestCase):
         self.assertEqual(caps["backend"], "OpenGL")
         self.assertEqual(caps["presets"], ["standard", "film"])
         options = agent.inputs("render", backend=backend)["properties"]
-        self.assertEqual(options["codec"]["enum"], ["h264", "prores"])
+        self.assertEqual(options["codec"]["enum"], ["h264", "prores", "hevc10", "hdr"])
         self.assertNotIn("scale", options)
         for option in ({"quality": "cinema"}, {"codec": "hdr"}, {"scale": "performance"}):
             args = {"scene": "start", "dry_run": True, **option}
