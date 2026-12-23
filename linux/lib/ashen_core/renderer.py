@@ -1,7 +1,8 @@
 """Headless OpenGL port of the Ashen Core Metal renderer (mac/ashen_core/renderer.py).
 
 Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
-Modified 2026-12-23 by qxp1X, unofficial Linux work: the view block has all the fields of the Mac's.
+Modified 2026-12-23 by qxp1X, unofficial Linux work: the view block has all the fields of the Mac's,
+and features switch parts of the shaders on when they compile.
 
 Draws the same passes as the Mac: a sun shadow map with caster slopes, an
 optional half-size mirror view, the multisampled camera view and a final
@@ -23,6 +24,7 @@ from .scene import Camera, Scene, unit, vector, view_matrix
 SOURCE = Path(__file__).resolve().parents[2] / "core.glsl"
 PROGRAMS = {"caster": ("caster.vert", "caster.frag"), "sky": ("screen.vert", "sky.frag"),
             "surface": ("surface.vert", "surface.frag"), "post": ("screen.vert", "post.frag")}
+SAMPLERS = {"shadowMap": 0, "slopeMap": 1, "mirrorMap": 2, "coreImage": 3}
 VERTEX = "3f 3f 3f 3f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
@@ -51,11 +53,22 @@ def sections(source):
     return parts
 
 
-def stage_source(parts, stage):
+def switches(source):
+    """Names that `#if ASHEN_NAME` lines in a shader test, in lower case."""
+    tests = re.findall(r"^[ \t]*#[ \t]*(?:el)?if\b.*", source, re.M)
+    return sorted({name.lower() for line in tests for name in re.findall(r"\bASHEN_(\w+)", line)})
+
+
+def stage_source(parts, stage, features=None):
+    """Join the text of a stage and define its feature switches right below #version."""
     text = parts["prelude"]
     if stage.endswith(".frag"):
         text += parts["fragment"]
-    return text + parts[stage]
+    text += parts[stage]
+    if features:
+        defines = "".join(f"\n#define ASHEN_{name.upper()} {value}" for name, value in sorted(features.items()))
+        text = re.sub(r"^#version.*", lambda line: line[0] + defines, text, count=1, flags=re.M)
+    return text
 
 
 def _explain(error, text, stage):
@@ -107,9 +120,13 @@ def capabilities():
 
 
 class Renderer:
-    """Offscreen OpenGL renderer. A render returns a top-down RGB8 NumPy array."""
+    """Offscreen OpenGL renderer. A render returns a top-down RGB8 NumPy array.
 
-    def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None):
+    features maps switch names to whole numbers. {"name": 1} compiles the shaders
+    with ASHEN_NAME as 1. Switches left out are 0, the picture without the feature.
+    """
+
+    def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None, features=None):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Dimensions and shadow size must be integers from 1 to 16384")
         if not isinstance(samples, int) or samples not in (1, 2, 4):
@@ -122,6 +139,14 @@ class Renderer:
         if source is None:
             source = SOURCE.read_bytes()
         self.shader_sha256 = sha256(source.encode() if isinstance(source, str) else source).hexdigest()
+        self._parts = sections(source)
+        known = switches("".join(self._parts.values()))
+        self.features = {**dict.fromkeys(known, 0), **(features or {})}
+        for name, value in self.features.items():
+            if type(value) is not int or value < 0:
+                raise ValueError(f"Set feature {name} to a whole number from 0")
+            if value and name not in known:
+                raise ValueError(f"No #if in this shader tests ASHEN_{name.upper()}")
         try:
             self.ctx = self._keep(gl.create_standalone_context(require=410))
             ctx = self.ctx
@@ -130,26 +155,12 @@ class Renderer:
                 raise ValueError(f"This OpenGL device allows targets up to {limit} pixels")
             if samples > 1 and samples > ctx.max_samples:
                 raise ValueError(f"This OpenGL device allows at most {ctx.max_samples} samples")
-            parts = sections(source)
-            self.programs = {}
-            for name, (vertex, fragment) in PROGRAMS.items():
-                texts = stage_source(parts, vertex), stage_source(parts, fragment)
-                try:
-                    program = ctx.program(vertex_shader=texts[0], fragment_shader=texts[1])
-                except gl.Error as exc:
-                    stage = fragment if "FRAGMENT" in str(exc).upper() else vertex
-                    raise RuntimeError(_explain(exc, texts[1] if stage == fragment else texts[0], stage)) from None
-                self.programs[name] = self._keep(program)
-                if program.get("CoreView", None) is not None:
-                    program["CoreView"].binding = 0
+            self._compiled = {}
+            self.programs = {name: self._program(name) for name in PROGRAMS}
             self._local = self.programs["surface"].get("local", None) is not None
             self.view_buffer = self._keep(ctx.buffer(reserve=VIEW_ROWS * 16))
             self.empty = self._keep(ctx.vertex_array(self.programs["sky"], []))
             self.post_vao = self._keep(ctx.vertex_array(self.programs["post"], []))
-            surface = self.programs["surface"]
-            for name, unit_ in (("shadowMap", 0), ("slopeMap", 1), ("mirrorMap", 2)):
-                _set(surface, name, unit_)
-            _set(self.programs["post"], "coreImage", 3)
             # Shadow depth plus the caster slope of the winning triangle.
             self.shadow = self._keep(ctx.depth_texture((shadow_size, shadow_size)))
             self.shadow.compare_func = ""
@@ -175,12 +186,32 @@ class Renderer:
             raise
         info = ctx.info
         self._device = dict(backend="OpenGL", name=info["GL_RENDERER"], samples=samples, shadow_size=shadow_size,
+                            features=dict(self.features),
                             **{k: info[k] for k in ("GL_VENDOR", "GL_RENDERER", "GL_VERSION",
                                                     "GL_MAX_TEXTURE_SIZE", "GL_MAX_SAMPLES")})
 
     def _keep(self, resource):
         self._resources.callback(resource.release)
         return resource
+
+    def _program(self, name, **changes):
+        """Compile a program once per set of switches. changes replace this renderer's own."""
+        features = {**self.features, **changes}
+        key = name, *sorted(features.items())
+        if key not in self._compiled:
+            stages = PROGRAMS[name]
+            texts = [stage_source(self._parts, stage, features) for stage in stages]
+            try:
+                program = self._keep(self.ctx.program(vertex_shader=texts[0], fragment_shader=texts[1]))
+            except gl.Error as exc:
+                failed = int("FRAGMENT" in str(exc).upper())
+                raise RuntimeError(_explain(exc, texts[failed], stages[failed])) from None
+            if program.get("CoreView", None) is not None:
+                program["CoreView"].binding = 0
+            for sampler, slot in SAMPLERS.items():
+                _set(program, sampler, slot)
+            self._compiled[key] = program
+        return self._compiled[key]
 
     @property
     def width(self):

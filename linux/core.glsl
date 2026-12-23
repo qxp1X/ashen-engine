@@ -3,10 +3,14 @@
 // themselves a port of Ashen Core 0.1.0rc6 surface, sky and depth shaders.
 // Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
 // Modified 2026-12-23 by qxp1X, unofficial Linux work: the view block has all the fields of the Mac's.
+// Features sit in blocks of #if ASHEN_NAME and #endif, with 0 as the picture without them.
 //
 // Sections start with "//// name". The prelude goes into every stage and the
 // fragment section into every fragment stage. The host keeps the Metal layout:
 // three column-major matrices then ten vec4 values per view.
+//
+// The host defines every ASHEN_NAME that an #if line tests, right below #version.
+// Test the value with #if, not #ifdef. Leave "// ASHEN_" comments to the hooks.
 #version 410 core
 
 layout(std140) uniform CoreView {
