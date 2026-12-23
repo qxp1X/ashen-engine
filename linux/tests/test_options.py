@@ -1,7 +1,12 @@
 """Checks for the view block, feature switches and Studio options on Linux."""
+from contextlib import redirect_stdout
+from io import StringIO
+import json
 from pathlib import Path
 import re
+import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -89,6 +94,119 @@ class FeatureSwitches(unittest.TestCase):
         source = shader({"GLSL_SKY": "sky = undefinedThing;", "GLSL_SURFACE": PROBE})
         with self.assertRaisesRegex(RuntimeError, r"sky\.frag:\d+: .*sky = undefinedThing;"):
             Renderer(8, 8, 8, 1, source=source)
+
+
+SHOT = f"""
+DURATION = 2
+GLSL_COMMON = "uniform float ashen_gain;"
+GLSL_SURFACE = '''{PROBE}rgb *= ashen_gain;'''
+
+def build(s, t):
+    s.camera((0, -5, 2), (0, 0, .5), 45)
+    s.add("box", "#cc7722", (0, 0, .2), .8, roughness=.3)
+    s.water(0, 20)
+"""
+
+
+class Options(unittest.TestCase):
+    """Follow two options that only these tests register from the request to the pixels."""
+
+    def setUp(self):
+        from studio import opengl, render
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.takes = Path(folder.name)
+        self.shot = self.takes / "probe.py"
+        self.shot.write_text(SHOT)
+        tests_only = {"probe": opengl.switch("off", "on", help="Paint 100% of the surfaces red."),
+                      "gain": opengl.level(0, 4, default=1, help="Multiply surface colour.")}
+        for change in (patch.dict(opengl.FEATURES, tests_only), patch.object(render, "TAKES", self.takes)):
+            change.start()
+            self.addCleanup(change.stop)
+        self.backend = opengl.OpenGLStudio()
+
+    def command(self, *argv, script=True):
+        """Run the command line. Returns (exit code, reply)."""
+        from studio import agent
+        out = StringIO()
+        with redirect_stdout(out):
+            status = agent.main([str(self.shot), *argv] if script else list(argv), script=script, backend=self.backend)
+        self.assertEqual(out.getvalue().count("\n"), 1)
+        return status, json.loads(out.getvalue())
+
+    def still(self, *argv):
+        """Returns (pixels, receipt)."""
+        from PIL import Image
+        status, reply = self.command("preview", *argv)
+        self.assertEqual(status, 0, reply)
+        with Image.open(reply["file"]) as image:
+            return np.array(image), json.loads(Path(reply["receipt"]).read_text())
+
+    def test_options_reach_the_shader_and_the_receipt(self):
+        plain, before = self.still()
+        same, explicit = self.still("--probe", "off", "--gain", "1")
+        np.testing.assert_array_equal(plain, same)
+        self.assertEqual(before["plan"], explicit["plan"])
+        self.assertEqual(before["device"], explicit["device"])
+        self.assertEqual((before["plan"]["probe"], before["plan"]["gain"]), ("off", 1))
+        red, after = self.still("--probe", "on", "--gain", ".5")
+        self.assertGreater((red != plain).any(axis=2).mean(), .2)
+        self.assertEqual((after["plan"]["probe"], after["plan"]["gain"]), ("on", .5))
+        self.assertEqual((after["device"]["features"], after["device"]["values"]), ({"probe": 1}, {"gain": .5}))
+        self.assertEqual(after["options"], {"probe": "on", "gain": .5})
+
+    def test_unknown_values_stop_with_one_line(self):
+        for bad in (["--probe", "maybe"], ["--gain", "9"], ["--gain", "nan"], ["--gain", "much"], ["--prob3", "on"]):
+            for script, scene in ((True, []), (False, ["start"])):
+                status, reply = self.command("preview", *scene, *bad, script=script)
+                self.assertEqual(status, 1)
+                self.assertIn("error", reply)
+        self.assertEqual([p.name for p in self.takes.iterdir()], ["probe.py"])
+
+    def test_json_and_mcp_requests_take_the_same_options(self):
+        from studio import agent
+        for action in ("preview", "board", "render"):
+            fields = agent.inputs(action, backend=self.backend)["properties"]
+            self.assertEqual((fields["probe"]["enum"], fields["probe"]["default"]), (["off", "on"], "off"))
+            self.assertEqual((fields["gain"]["maximum"], fields["gain"]["default"]), (4, 1))
+        self.assertNotIn("probe", agent.inputs("inspect", backend=self.backend)["properties"])
+        ask = lambda **options: agent.tool_result("ashen_preview", {"scene": "start", "dry_run": True, **options},
+                                                  backend=self.backend)
+        plan = json.loads(ask(probe="on")["content"][0]["text"])["plan"]
+        self.assertEqual((plan["probe"], plan["gain"], plan["quality"]), ("on", 1, "standard"))
+        for bad in ({"probe": "maybe"}, {"probe": 1}, {"gain": 9}, {"gain": "1"}):
+            self.assertTrue(ask(**bad)["isError"])
+
+
+class Registry(unittest.TestCase):
+    """These follow the real registry, so they cover a new option without an edit here."""
+
+    def test_entries_are_complete(self):
+        from ashen_core.renderer import SOURCE, switches
+        from studio import agent, sound
+        from studio.opengl import FEATURES
+        taken = {"action", "file", "film", "scene", "patch", "subject", "fill", "at", "size", "fps", "codec",
+                 "geometry", "samples", "dry_run", "reuse", "footsteps", "impacts", "cue", "clip", "mix",
+                 *sound.OPTIONS, *sound.LOCAL}
+        for name, spec in FEATURES.items():
+            with self.subTest(name):
+                self.assertRegex(name, r"^[a-z][a-z0-9_]*$")
+                self.assertNotIn(name, taken)
+                self.assertTrue(spec["description"])
+                agent.validate(spec.get("default", spec.get("minimum")), spec, name)
+        named = {name for name, spec in FEATURES.items() if "enum" in spec}
+        self.assertEqual(set(switches(SOURCE.read_text())), named)
+
+    def test_defaults_are_the_picture_without_arguments(self):
+        from studio.opengl import OpenGLStudio, FEATURES
+        backend = OpenGLStudio()
+        explicit = {name: spec["default"] for name, spec in FEATURES.items() if "default" in spec}
+        shape = "preview", "draft", 64, 36, 1, 60
+        plan, settings = backend.resolve({}, *shape)
+        self.assertEqual(backend.resolve(explicit, *shape), (plan, settings))
+        self.assertFalse(any(settings["features"].values()))
+        settings.pop("samples")
+        np.testing.assert_array_equal(small(**settings), small())
 
 
 if __name__ == "__main__":

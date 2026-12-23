@@ -394,7 +394,10 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
     parser.add_argument("--codec", choices=list(backend.codecs if backend else CODECS))
     parser.add_argument("--geometry", choices=OPTIONS["geometry"]["enum"], help=OPTIONS["geometry"]["description"])
     if backend:
-        parser.add_argument("--quality", choices=backend.options["quality"]["enum"])
+        for key, spec in backend.options.items():
+            if key not in ("geometry", "samples", "dry_run"):  # every backend has these
+                parser.add_argument("--"+key.replace("_","-"), type={"integer":int,"number":float}.get(spec["type"]),
+                                    choices=spec.get("enum"), help=spec.get("description","").replace("%","%%"))
     else:
         parser.add_argument("--quality", choices=list(PRESETS), help=OPTIONS["quality"]["description"])
         for key in ("subframes","shutter","aperture","focus","bloom","detail"):

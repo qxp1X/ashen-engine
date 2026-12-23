@@ -124,9 +124,12 @@ class Renderer:
 
     features maps switch names to whole numbers. {"name": 1} compiles the shaders
     with ASHEN_NAME as 1. Switches left out are 0, the picture without the feature.
+    values maps option names to numbers. A shader reads {"name": .5} from a uniform
+    called ashen_name, and Python from self.values.
     """
 
-    def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None, features=None):
+    def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None, features=None,
+                 values=None):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Dimensions and shadow size must be integers from 1 to 16384")
         if not isinstance(samples, int) or samples not in (1, 2, 4):
@@ -147,6 +150,9 @@ class Renderer:
                 raise ValueError(f"Set feature {name} to a whole number from 0")
             if value and name not in known:
                 raise ValueError(f"No #if in this shader tests ASHEN_{name.upper()}")
+        self.values = dict(values or {})
+        if not all(np.isfinite(value) for value in self.values.values()):
+            raise ValueError("Option values must be finite numbers")
         try:
             self.ctx = self._keep(gl.create_standalone_context(require=410))
             ctx = self.ctx
@@ -186,7 +192,7 @@ class Renderer:
             raise
         info = ctx.info
         self._device = dict(backend="OpenGL", name=info["GL_RENDERER"], samples=samples, shadow_size=shadow_size,
-                            features=dict(self.features),
+                            features=dict(self.features), values=dict(self.values),
                             **{k: info[k] for k in ("GL_VENDOR", "GL_RENDERER", "GL_VERSION",
                                                     "GL_MAX_TEXTURE_SIZE", "GL_MAX_SAMPLES")})
 
@@ -210,6 +216,8 @@ class Renderer:
                 program["CoreView"].binding = 0
             for sampler, slot in SAMPLERS.items():
                 _set(program, sampler, slot)
+            for option, value in self.values.items():
+                _set(program, "ashen_" + option, value)
             self._compiled[key] = program
         return self._compiled[key]
 
