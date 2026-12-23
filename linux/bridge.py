@@ -196,8 +196,8 @@ def main(argv):
         name, software = gl.describe(r.device)
         if software and args.require_gpu:
             raise SystemExit(f"{name} is a software rasteriser. Drop --require-gpu or check ASHEN_EGL_DEVICE.")
-        note = " (software, expect long renders)" if software else ""
-        print(f"OpenGL · {name}{note} · {len(frames)} frames at {fps} fps", flush=True)
+        note = " · expect long renders" if software else ""
+        print(f"{gl.summary(name)}{note} · {len(frames)} frames at {fps} fps", flush=True)
         audit = RenderAudit(scene, out)
         try:
             trace = render(r, scene, zip(frames, paths))
