@@ -227,7 +227,7 @@ The test cannot tell whether the card will last. If it fails later in the movie,
 
 The chosen encoder is printed, for example `Encoder h264_nvenc · FFmpeg 8.0.1-3ubuntu2`. The receipt records `encoder`, `encoder_requested` and `ffmpeg_version`: in `plan` for Studio, at the top level for Bridge. A dry run does not test the card, so its plan can say `auto`. ProRes and WebM have their own encoders.
 
-The FFmpeg that Ashen installs has no NVENC. Install your distribution's FFmpeg as well and Ashen finds it. The RTX 5060 refused H.264 at 128 × 128 and 4320 × 7680, and accepted 160 × 90 and 3840 × 2160. NVENC was tested under WSL2 only, not on native Linux.
+The FFmpeg that Ashen installs has no NVENC. Install your distribution's FFmpeg as well and Ashen finds it. To find it, `auto` and the NVENC encoders start each `ffmpeg` on your `PATH` in turn until one works, so every folder there must be one you trust. On a computer that you share, set `ASHEN_FFMPEG` to the one program to use, or use `--encoder libx264`, which takes the FFmpeg that Ashen installed. The RTX 5060 refused H.264 at 128 × 128 and 4320 × 7680, and accepted 160 × 90 and 3840 × 2160. NVENC was tested under WSL2 only, not on native Linux.
 
 FFmpeg 7 and 8 both write complete BT.709 colour tags. FFmpeg 8 ignores two of them when they are only given as output options, so Ashen now sets them on the frames.
 
