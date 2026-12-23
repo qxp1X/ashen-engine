@@ -191,7 +191,8 @@ class Studio(unittest.TestCase):
                 receipt = json.loads(Path(reply["receipt"]).read_text())
         plan, device = receipt["plan"], receipt["device"]
         self.assertEqual({k: plan[k] for k in (*self.CHOICES, *numbers)}, {**self.CHOICES, **numbers})
-        self.assertEqual(device["features"], dict.fromkeys(self.CHOICES, 1))
+        # A preview is never HDR, whatever else is on.
+        self.assertEqual(device["features"], {**dict.fromkeys(self.CHOICES, 1), "hdr": 0})
         self.assertEqual(device["values"], numbers)
 
 

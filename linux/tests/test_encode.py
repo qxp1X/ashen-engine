@@ -187,6 +187,87 @@ class TenBits(Fresh):
                 encode.write(self.folder / "film.mov", ramp(kind), FPS, WIDTH, HEIGHT, codec, encoder)
 
 
+class Hdr(Fresh):
+    """Known light goes through the shader, FFmpeg and libx265, and comes back as known PQ codes.
+
+    This proves the numbers and the tags. Nothing here can say how it looks on an HDR display.
+    """
+    # Linear Rec.709, 1 is white. Dark and mid greys, white, highlights and strong colours.
+    PATCHES = ((0, 0, 0), (.0005,)*3, (.01,)*3, (.18,)*3, (1,)*3, (1.8,)*3, (3,)*3, (20,)*3,
+               (1, 0, 0), (0, 1, 0), (0, 0, 1), (.5, .2, .05), (4, 1, .2), (.02, .05, .3), (0, 6, 6), (.6, .6, 0))
+
+    def signal(self):
+        """PQ R'G'B' of the patches from the definitions, without the shader's rounded matrix."""
+        def to_xyz(primaries):
+            columns = np.array([(x/y, 1, (1-x-y)/y) for x, y in primaries]).T
+            white = np.array([.3127/.3290, 1, (1-.3127-.3290)/.3290])
+            return columns * np.linalg.solve(columns, white)
+        wide = np.linalg.solve(to_xyz(((.708, .292), (.170, .797), (.131, .046))),
+                               to_xyz(((.640, .330), (.300, .600), (.150, .060))))
+        nits = 203*np.array(self.PATCHES, float) @ wide.T
+        peak = nits.max(axis=1, keepdims=True)
+        nits *= np.where(peak > 400, (1000-600*np.exp((400-peak)/600))/np.maximum(peak, 1), 1)
+        m1, m2, c1, c2, c3 = 2610/16384, 2523/4096*128, 3424/4096, 2413/4096*32, 2392/4096*32
+        y = np.clip(nits/10000, 0, 1)**m1
+        return ((c1+c2*y)/(1+c3*y))**m2
+
+    def frame(self, subframes=1, samples=1):
+        from ashen_core import Renderer
+        from studio.direct import Stage, shader
+        colours = ", ".join(f"vec3({r}, {g}, {b})" for r, g, b in np.array(self.PATCHES, float)**(1/2.2))
+        count = len(self.PATCHES)
+        hooks = {"GLSL_COMMON": f"const vec3 patches[{count}] = vec3[{count}]({colours});",
+                 "GLSL_SKY": f"sky = patches[min(int((fragIn.ndc.x*.5+.5)*{count}.), {count-1})];"}
+        stage = Stage(0, 1)
+        with Renderer(WIDTH*2, HEIGHT, 8, samples, source=shader(hooks), features={"quality": 1, "hdr": 1},
+                      values={"subframes": subframes}, depth=16) as r:
+            return r.render(stage.scene, stage.view)
+
+    def test_reference_points(self):
+        """The published anchors: 203 nits is 58 percent PQ, and the roll-off stays under 1000 nits, 75.2 percent."""
+        signal = self.signal()
+        self.assertAlmostEqual(signal[4, 0], .5807, 4)
+        self.assertLess(signal.max(), .7519)
+        self.assertGreater(signal[7, 0], .75)
+
+    def test_light_becomes_the_right_codes(self):
+        signal = self.signal()
+        middle = (np.arange(len(signal))*2+1)*WIDTH//len(signal)
+        for subframes, samples in ((1, 1), (4, 4)):
+            picture = self.frame(subframes, samples)
+            self.assertEqual(picture.dtype, np.uint16)
+            self.assertLess(np.abs(picture[HEIGHT//2, middle]/65535-signal).max()*1023, .5)
+
+    @unittest.skipUnless(shutil.which("ffprobe"), "needs ffprobe")
+    def test_the_movie_holds_those_codes_and_says_so(self):
+        signal, picture = self.signal(), self.frame()
+        light = signal @ (.2627, .6780, .0593)
+        wanted = np.column_stack((64+876*light, 512+896*(signal[:, 2]-light)/1.8814, 512+896*(signal[:, 0]-light)/1.4746))
+        middle = (np.arange(len(signal))*2+1)*WIDTH//len(signal)
+        for exe in builds():
+            with self.subTest(ffmpeg=exe):
+                os.environ["ASHEN_FFMPEG"] = exe
+                self.forget()
+                try:
+                    encoder = encode.select("hdr", None, WIDTH*2, HEIGHT, FPS, True)
+                except RuntimeError as reason:
+                    self.skipTest(str(reason))
+                path = encode.write(Path(tempfile.mkdtemp(dir=self.folder)) / "film.mp4", [picture]*6, FPS, WIDTH*2,
+                                    HEIGHT, "hdr", encoder)
+                video = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path)],
+                                                  check=True, capture_output=True).stdout)["streams"][0]
+                self.assertEqual([video[k] for k in ("codec_name", "profile", "codec_tag_string", "pix_fmt", "color_range",
+                                                     "color_space", "color_transfer", "color_primaries")],
+                                 ["hevc", "Main 10", "hvc1", "yuv420p10le", "tv", "bt2020nc", "smpte2084", "bt2020"])
+                raw = subprocess.run([exe, "-nostdin", "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt",
+                                      "yuv420p10le", "-"], check=True, capture_output=True).stdout
+                last = np.frombuffer(raw, "<u2").reshape(6, -1)[-1].astype(int)
+                size = WIDTH*2*HEIGHT
+                y, u, v = last[:size].reshape(HEIGHT, -1), *last[size:].reshape(2, HEIGHT//2, -1)
+                found = np.column_stack((y[HEIGHT//2, middle], u[HEIGHT//4, middle//2], v[HEIGHT//4, middle//2]))
+                self.assertLessEqual(np.abs(found-wanted).max(), 1, f"\n{np.round(wanted, 1)}\n{found}")
+
+
 class Fakes(Fresh):
     """FFmpeg stand-ins on a PATH of their own."""
 
@@ -417,6 +498,9 @@ class Commands(unittest.TestCase):
         self.check("libx265", "yuv420p10le -c:v libx265 -profile:v main10 -tag:v hvc1 -preset medium "
                    f"-x265-params log-level=error:open-gop=0 {self.RATE}", 10)
         self.check("hevc_nvenc", f"p010le -c:v hevc_nvenc -profile:v main10 -tag:v hvc1 {self.NVENC} {self.RATE}", 10)
+        words = " ".join(encode.command("/x/ffmpeg", "libx265", "out", 30, 1920, 1080, 10, True))
+        self.assertIn("scale=out_color_matrix=bt2020:out_range=tv:flags=accurate_rnd+full_chroma_int,setparams=range=tv:"
+                      "colorspace=bt2020nc:color_primaries=bt2020:color_trc=smpte2084,format=yuv420p10le", words)
         for encoder in ("libx264", "h264_nvenc"):
             with self.assertRaises(KeyError):
                 encode.command("/x/ffmpeg", encoder, "out", 30, 1920, 1080, 10)
@@ -468,6 +552,22 @@ class Movies(Fakes):
                          dict(codec="hevc10", format="HEVC Main 10 SDR MP4", bit_depth=10, encoder="hevc_nvenc"))
         self.assertEqual(receipt["codec"], "hevc10")
         self.assertIn("-pix_fmt rgb48le", self.encodes(nvenc)[-1])
+
+    def test_hdr_is_asked_for_by_name(self):
+        from studio import opengl
+        exe = self.fake("a", "7.0", "libx264 libx265")
+        self.install(exe)
+        result, _ = self.render(codec="hdr")
+        self.assertIn("quality=film", result["content"][0]["text"])
+        os.environ["ASHEN_ENCODER"] = "libx264"
+        _, receipt = self.render(codec="hdr", quality="film", subframes=1)
+        self.assertEqual({k: receipt["plan"][k] for k in ("codec", "format", "bit_depth", "encoder")},
+                         dict(codec="hdr", format="HEVC Main 10 PQ BT.2020 MP4", bit_depth=10, encoder="libx265"))
+        self.assertEqual(receipt["device"]["features"]["hdr"], 1)
+        self.assertIn("color_trc=smpte2084", self.encodes(exe)[-1])
+        shot = type("Shot", (), {"source": b"// POST from the shot"})()
+        with self.assertRaisesRegex(Exception, "POST hook"):
+            opengl.OpenGLStudio().render(shot, "render", {"codec": "hdr", "quality": "film"}, "")
 
     def test_the_receipt_tells_what_prores_carries(self):
         exe = self.fake("a", "7.0", "libx264 prores_ks")

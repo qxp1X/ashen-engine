@@ -8,7 +8,7 @@ and features switch parts of the shaders on when they compile. Film averages sev
 of a frame in linear light, with a pose for each, and finishes them with the Mac's film curve.
 An aperture moves the eye of each subframe across a lens, which blurs everything off the focal plane.
 Smoke is blended from back to front over the solids of each view.
-Film can be read back with 16 bits per channel for 10-bit movies.
+Film can be read back with 16 bits per channel for 10-bit movies, also as Rec.2020 PQ for HDR.
 
 Draws the same passes as the Mac: a sun shadow map with caster slopes, an
 optional half-size mirror view, the multisampled camera view and a final
@@ -166,6 +166,7 @@ class Renderer:
     {"quality": 1} is film. It reads the values subframes (1 to 32), exposure (-6 to 6 stops),
     aperture (0 to 150 mm) and focus (metres). Without focus it uses scene.focus_m, then the camera target.
     Only film can use depth=16, because without it the scene itself is drawn in 8 bits.
+    {"hdr": 1} needs both and returns Rec.2020 PQ instead of display colour.
     """
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None, features=None,
@@ -201,6 +202,8 @@ class Renderer:
             raise ValueError("Subframes and exposure need the film feature, {'quality': 1}")
         if depth not in (8, 16) or (depth == 16 and not film):
             raise ValueError("Use a depth of 8 bits, or 16 with the film feature, {'quality': 1}")
+        if self.features.get("hdr") and depth != 16:
+            raise ValueError("HDR needs a depth of 16 bits")
         aperture, self._focus = self.values.get("aperture", 0), self.values.get("focus")
         if not 0 <= aperture <= 150 or (aperture and self._subframes < 2):
             raise ValueError("Use a lens opening from 0 to 150 mm, and at least 2 subframes to open it")

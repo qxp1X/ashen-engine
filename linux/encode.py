@@ -9,7 +9,7 @@ ASHEN_ENCODER or --encoder picks the encoder. auto uses an NVIDIA card (NVENC) i
 short test encode works and libx264 otherwise.
 
 Modified 2026-12-23 by qxp1X, unofficial Linux work: the encoder choice, colour tags for FFmpeg 8,
-and movies with 10 bits per channel from RGB16 frames, HEVC Main 10 and ProRes.
+and movies with 10 bits per channel from RGB16 frames, HEVC Main 10 (SDR and PQ) and ProRes.
 """
 import argparse
 from contextlib import suppress
@@ -31,7 +31,8 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / ".build" / "linux-bin"
 ENCODERS = ("auto", "libx264", "h264_nvenc", "hevc_nvenc")
-TEN_BIT = ("auto", "libx265", "hevc_nvenc")  # for the codec hevc10
+MAIN10 = ("hevc10", "hdr")  # codecs that are 10-bit HEVC, hdr with Rec.2020 PQ instead of BT.709
+TEN_BIT = ("auto", "libx265", "hevc_nvenc")  # their encoders
 # ASHEN_ENCODER may name an H.264 encoder. HEVC then comes from the same place, the CPU or the card.
 HEVC_TWIN = {"libx264": "libx265", "h264_nvenc": "hevc_nvenc"}
 # What each encoder takes when a movie has 10 bits.
@@ -49,6 +50,7 @@ class Encoder:
     version: str
     note: str = ""
     depth: int = 8  # bits per channel, from the frames to the file
+    hdr: bool = False
 
     def report(self):
         """For plans and receipts. Holds no paths."""
@@ -90,16 +92,18 @@ def bitrate(width, height, fps):
 
 def bit_depth(codec, film):
     """Bits per channel that a movie really carries. Only film draws more than 8."""
-    return 10 if codec == "hevc10" or (codec == "prores" and film) else 8
+    return 10 if codec in MAIN10 or (codec == "prores" and film) else 8
 
 
-def command(exe, encoder, destination, fps, width, height, depth=8):
+def command(exe, encoder, destination, fps, width, height, depth=8, hdr=False):
     base = [exe, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
             "-f", "rawvideo", "-pix_fmt", "rgb24" if depth == 8 else "rgb48le", "-s", f"{width}x{height}", "-framerate", str(fps),
             "-i", "pipe:0", "-an", "-map_metadata", "-1"]
     # Tag the frames themselves. FFmpeg 8 ignores -color_primaries and -color_trc on the output.
-    scale = ("scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,"
-             "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709")
+    matrix, space, primaries, transfer = (("bt2020", "bt2020nc", "bt2020", "smpte2084") if hdr
+                                          else ("bt709",) * 4)
+    scale = (f"scale=out_color_matrix={matrix}:out_range=tv:flags=accurate_rnd+full_chroma_int,"
+             f"setparams=range=tv:colorspace={space}:color_primaries={primaries}:color_trc={transfer}")
     if depth == 10:
         # FFmpeg reads 16-bit RGB as if white were 255*256 and not 65535, up to 3 codes too bright.
         scale = ",".join(("lutrgb=" + ":".join(f"{c}=val*256/257" for c in "rgb"), scale))
@@ -211,14 +215,14 @@ def requested(codec="h264", encoder=None):
             raise ValueError("ProRes has its own encoder. Choose one only for MP4 movies.")
         return "prores_ks"
     name = os.environ.get("ASHEN_ENCODER")
-    if codec == "hevc10":
+    if codec in MAIN10:
         name = encoder or HEVC_TWIN.get(name, name) or DEFAULT
         if name not in TEN_BIT:
             raise ValueError(f"{name} makes no 10-bit HEVC. Choose {', '.join(TEN_BIT)}.")
         return name
     name = encoder or name or DEFAULT
     if name == "libx265":
-        raise ValueError("libx265 makes 10-bit HEVC here. Choose codec=hevc10 to use it.")
+        raise ValueError("libx265 makes 10-bit HEVC here. Choose codec=hevc10 or hdr to use it.")
     if name not in ENCODERS:
         raise ValueError(f"Unknown encoder {name}. Choose {', '.join(ENCODERS)}.")
     return name
@@ -227,14 +231,15 @@ def requested(codec="h264", encoder=None):
 def select(codec, encoder, width, height, fps, film=False):
     """Find a working encoder before any frame is drawn. auto falls back to the CPU, a named one stops."""
     wanted, depth = requested(codec, encoder), bit_depth(codec, film)
-    card, cpu = ("hevc_nvenc", "libx265") if codec == "hevc10" else ("h264_nvenc", "libx264")
+    card, cpu = ("hevc_nvenc", "libx265") if codec in MAIN10 else ("h264_nvenc", "libx264")
     problems = []
     for name in (card, cpu) if wanted == "auto" else (wanted,):
         for exe in candidates():
             problem = _problem(exe, name, width, height, fps, depth)
             if not problem:
                 fallback = wanted == "auto" and name == cpu
-                return Encoder(name, wanted, exe, _build(exe)[0], "; ".join(problems) if fallback else "", depth)
+                return Encoder(name, wanted, exe, _build(exe)[0], "; ".join(problems) if fallback else "", depth,
+                               codec == "hdr")
             problems.append(problem)
     hint = ""
     if wanted.endswith("_nvenc") and all(" has no " in p for p in problems):
@@ -258,7 +263,8 @@ def write(destination, frames, fps, width, height, codec="h264", encoder=None):
     kind = np.uint8 if encoder.depth == 8 else np.uint16
     with tempfile.TemporaryDirectory(prefix=".movie-", dir=destination.parent) as staging:
         temp = Path(staging) / destination.name
-        process = subprocess.Popen(command(encoder.ffmpeg, encoder.name, temp, fps, width, height, encoder.depth),
+        process = subprocess.Popen(command(encoder.ffmpeg, encoder.name, temp, fps, width, height,
+                                           encoder.depth, encoder.hdr),
                                    stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         count = 0
         try:

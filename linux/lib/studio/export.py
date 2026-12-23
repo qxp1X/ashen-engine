@@ -2,14 +2,15 @@
 import sys
 
 import encode
+from .quality import CODECS
 from .schema import Problem, choice
 
-CODEC = {"hevc10": "HEVC Main 10 SDR MP4"}  # a backend with film adds this to its codecs
+CODEC = {"hevc10": "HEVC Main 10 SDR MP4", "hdr": CODECS["hdr"]}  # a backend with film adds this to its codecs
 
 # A backend adds this to its options for --encoder and an encoder field in requests.
 OPTION = {"encoder": {**choice(*encode.ENCODERS, "libx265"), "description":
                       "H.264 or HEVC encoder. auto uses an NVIDIA card if a test encode works. libx265 is for "
-                      "codec hevc10. Overrides ASHEN_ENCODER."}}
+                      "codecs hevc10 and hdr. Overrides ASHEN_ENCODER."}}
 
 
 class Export:

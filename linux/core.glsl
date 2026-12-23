@@ -9,6 +9,7 @@
 // Features sit in blocks of #if ASHEN_NAME and #endif, with 0 as the picture without them.
 // Modified 2026-12-23 by qxp1X: film, which averages subframes in linear light before the Mac's film curve.
 // Modified 2026-12-23 by qxp1X: smoke, which blends the puffs that the Mac dithers.
+// Modified 2026-12-23 by qxp1X: ASHEN_HDR writes film as Rec.2020 PQ with the Mac's numbers.
 //
 // Sections start with "//// name". The prelude goes into every stage and the
 // fragment section into every fragment stage. The host keeps the Metal layout:
@@ -574,6 +575,7 @@ vec4 imageRead(uvec2 at) {
 #if ASHEN_QUALITY
 vec3 filmFinish(vec3 c) {
     c = clamp(c * view.weather.w, 0.0, 4096.0);
+#if !ASHEN_HDR
     // Keep shadow levels and compress bright colors toward white gradually.
     float peak = max(c.r, max(c.g, c.b));
     vec3 over = max(c - .34, vec3(0.0));
@@ -581,7 +583,23 @@ vec3 filmFinish(vec3 c) {
     float x = max(0.0, peak - .34);
     vec3 hue = c * ((.34 + .66 * x / (x + .66)) / max(peak, .34));
     c = mix(shoulder, hue, .35 * (1.0 - smoothstep(1.5, 6.0, peak)));
+#endif
     return pow(c, vec3(1.0 / 2.2));
+}
+#endif
+
+#if ASHEN_HDR
+// Linear Rec.709 -> Rec.2020 -> ST 2084, as in corePQ on the Mac. White is 203 nits, and light
+// above 400 nits rolls off toward 1000. FFmpeg makes video-range 10-bit 4:2:0 out of it.
+vec3 corePQ(vec3 color) {
+    vec3 rgb = pow(max(color, vec3(0.0)), vec3(2.2));
+    vec3 nits = 203.0 * vec3(dot(rgb, vec3(.627404, .329283, .043313)),
+                             dot(rgb, vec3(.069097, .919540, .011363)),
+                             dot(rgb, vec3(.016391, .088013, .895596)));
+    float peak = max(nits.r, max(nits.g, nits.b));
+    if (peak > 400.0) nits *= (1000.0 - 600.0 * exp((400.0 - peak) / 600.0)) / peak;
+    vec3 m = pow(nits * .0001, vec3(2610.0 / 16384.0));
+    return pow((3424.0 / 4096.0 + (2413.0 / 128.0) * m) / (1.0 + (2392.0 / 128.0) * m), vec3(2523.0 / 32.0));
 }
 #endif
 
@@ -593,5 +611,8 @@ void main() {
     color = filmFinish(color);
 #endif
     // ASHEN_POST
+#if ASHEN_HDR
+    color = corePQ(color);
+#endif
     fragColor = vec4(saturate(color), 1.0);
 }
