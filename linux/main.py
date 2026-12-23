@@ -31,9 +31,13 @@ def doctor():
     """Report the OpenGL device and render a small lit, shadowed test scene."""
     import json
     import encode
+    import gl
     from ashen_core.cli import main as core
+    from ashen_core.renderer import capabilities
     print(f"Linux {platform.machine()} · CPython {sys.version.split()[0]}", flush=True)
     status = core(["doctor"])
+    if not status:
+        print(gl.summary(capabilities()["device"]))
     try:
         print(f"FFmpeg {encode.ffmpeg()}")
     except RuntimeError as exc:
