@@ -161,6 +161,7 @@ class Selection(Fakes):
         self.install(bundled, system)
         choice = self.select("auto")
         self.assertEqual((choice.name, choice.ffmpeg), ("h264_nvenc", system))
+        self.assertEqual(str(choice), "Encoder h264_nvenc · FFmpeg 8.0", "nothing to explain when the card works")
         self.assertEqual(choice.report(),
                          dict(encoder="h264_nvenc", encoder_requested="auto", ffmpeg_version="8.0"))
         self.select("auto")
@@ -184,6 +185,18 @@ class Selection(Fakes):
                 ("old", "libx264 h264_nvenc",
                  "echo '[h264_nvenc @ 0x1] Driver does not support the required nvenc API version. Required: 13.0' >&2; exit 1",
                  "the NVIDIA driver is too old for it"),
+                # These two were copied from FFmpeg 8.0.1 on an RTX 5060 under WSL 2.
+                ("hidden", "libx264 h264_nvenc",
+                 "echo '[h264_nvenc @ 0x1] dl_fn->cuda_dl->cuInit(0) failed -> CUDA_ERROR_NO_DEVICE: no CUDA-capable device"
+                 " is detected' >&2; echo '[out#0/mp4 @ 0x1] Nothing was written into output file' >&2; exit 171",
+                 "no NVIDIA card is visible"),
+                ("small", "libx264 h264_nvenc",
+                 "echo '[h264_nvenc @ 0x1] InitializeEncoder failed: invalid param (8): Frame Dimension less than the"
+                 " minimum supported value.' >&2; echo '[out#0/mp4 @ 0x1] Nothing was written' >&2; exit 234",
+                 "it does not take pictures this small"),
+                ("other", "libx264 h264_nvenc",
+                 "echo '[h264_nvenc @ 0x1] The real cause.' >&2; echo '[out#0/mp4 @ 0x1] Nothing was written' >&2; exit 1",
+                 "failed a test encode, The real cause"),
                 ("empty", "libx264 h264_nvenc", "/bin/cat >/dev/null", "exit code 0 and no movie")):
             with self.subTest(name):
                 self.forget()
@@ -208,6 +221,13 @@ class Selection(Fakes):
         self.install(bundled, system)
         encode.ffmpeg()
         self.assertEqual(shutil.which("ffmpeg"), str(encode.BIN / "ffmpeg"))
+        self.assertEqual(encode.candidates(), [bundled, system])
+        # Started from another checkout: its link to the bundled build comes first on PATH.
+        other = self.folder / "other-bin"
+        other.mkdir()
+        (other / "ffmpeg").symlink_to(bundled)
+        os.environ["PATH"] = f"{other}{os.pathsep}{Path(system).parent}"
+        self.forget()
         self.assertEqual(encode.candidates(), [bundled, system])
 
     def test_own_ffmpeg_is_the_only_one_asked(self):
