@@ -39,7 +39,43 @@ For a trusted local [Python shot](../STUDIO.md#python-shots), use `python -I -B 
 2. Warp builds a triangle acceleration structure on the selected device. The ray kernel evaluates direct light, shadow visibility, material highlights, procedural sky, fog and one planar reflection. Choose 1, 2 or 4 spatial samples per pixel. Ray shadows ignore the Metal shadow-map resolution.
 3. The renderer returns RGB8 to Studio for image output or streaming through FFmpeg. A higher sample count can soften jagged edges. Detail and realism still depend on geometry, animation, lighting and the shader.
 
-Use the standard SDR preset at all sizes, including 4K. The CLI and MCP expose samples and geometry options for this backend. Use the Mac launcher for Film, Cinema, Master, MetalFX and HDR. This backend implements its own shading. Metal-specific `COMMON`, `SKY`, `MOVE`, `SURFACE` and `POST` hooks require the Mac launcher. The two renderers can produce different images. Characters, glass, area lights, smoke and focus draw as in the [Linux OpenGL renderer](../LINUX.md#image-options) with its image options off. Bridge is outside the CUDA port.
+Use the standard SDR preset at all sizes, including 4K. The CLI and MCP expose samples and geometry options for this backend. Use the Mac launcher for Film, Cinema, Master, MetalFX and HDR. This backend has its own copy of the [OpenGL renderer's](../linux/core.glsl) formulas, and [a test](#parity-with-opengl) holds the two together. Metal-specific `COMMON`, `SKY`, `MOVE`, `SURFACE` and `POST` hooks require the Mac launcher. Characters, glass, area lights, smoke and focus draw as in the [Linux OpenGL renderer](../LINUX.md#image-options) with its image options off. Bridge is outside the CUDA port.
+
+## Parity with OpenGL
+
+`gpu/test_parity.py` draws four stills and compares them with pictures that the Linux OpenGL renderer drew. Without CUDA it takes under half a minute:
+
+```sh
+python -I -B gpu/test_parity.py --device cpu
+```
+
+Rays through the scene first sort the pixels into classes, so that a difference in shading cannot pass for a soft shadow or an outline. These are mean differences in steps of 1/255 at 320 x 180, measured on Warp's CPU device against Mesa's software OpenGL:
+
+| Still, samples | Interior | Outlines | Near a shadow edge | Reflective surface |
+| --- | --- | --- | --- | --- |
+| Meridian, 1 | 0.003 | 0.67 | 1.89 | 1.72 |
+| Halo, 1 | 0.001 | 1.39 | 2.87 | |
+| Portrait without shadows, 1 | 0.000 | 0.000 | | |
+| Meridian without shadows, sharp OpenGL reflection, 1 | 0.002 | 0.13 | | 0.36 |
+| Meridian, 4 | 0.38 | 1.90 | 5.92 | 1.47 |
+
+What stays different, by design:
+
+- **Shadow edges.** OpenGL looks shadows up in a map and blurs them over a few texels. Warp casts one ray per sample, so its edges are sharp at any distance. A larger OpenGL map moves its picture toward Warp's.
+- **Shadows on distant ground.** Warp, like the Mac, shades ground that lies behind every caster as seen from the sun. OpenGL leaves such ground lit.
+- **Reflections.** OpenGL reads them from a picture of half the size. Warp traces them at full size.
+- **Fine grain.** With 2 or 4 samples OpenGL shades each surface once per pixel. Warp shades every sample, so distant grain is smoother.
+
+After a deliberate change to `linux/core.glsl`, make the same change in `gpu/kernels.py` and draw the pictures again with the OpenGL environment from `./run.sh setup`:
+
+```sh
+for scene in meridian halo portrait water; do
+    LIBGL_ALWAYS_SOFTWARE=1 .venv-linux/bin/python -I -B gpu/reference.py $scene gpu/references/$scene-1.png --samples 1
+done
+LIBGL_ALWAYS_SOFTWARE=1 .venv-linux/bin/python -I -B gpu/reference.py meridian gpu/references/meridian-4.png
+```
+
+To look at one still, `python -I -B gpu/parity.py halo gpu/references/halo-1.png --samples 1 --save FOLDER` prints the numbers and writes the picture, the differences and the classes.
 
 ## Validation scope
 
