@@ -3,7 +3,7 @@
 Real encodes use libx264 on the CPU. Everything about NVENC runs against small shell
 scripts that answer like FFmpeg, so no test needs or touches a graphics card.
 """
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
@@ -318,6 +318,29 @@ class Movies(Fakes):
         self.assertTrue(result["isError"])
         self.assertEqual(json.loads(result["content"][0]["text"])["path"], "encoder")
         self.assertEqual(list((self.folder / "takes").glob("shot-*")), [])
+
+    def test_the_studio_option_overrides_the_environment(self):
+        nvenc = self.fake("a", "8.0", "libx264 h264_nvenc")
+        self.install(nvenc)
+        os.environ["ASHEN_ENCODER"] = "h264_nvenc"
+        _, receipt = self.render(encoder="libx264")
+        self.assertEqual((receipt["plan"]["encoder"], receipt["plan"]["encoder_requested"]), ("libx264", "libx264"))
+        self.assertEqual(len(self.encodes(nvenc)), 1, "the movie, and no test of a card")
+
+    def test_the_studio_command_line_knows_encoders(self):
+        from studio import agent
+        from studio.opengl import OpenGLStudio
+        backend = OpenGLStudio()
+        self.install(self.fake("a", "8.0", "libx264 h264_nvenc"))
+        for argv, status, text in (
+                (["render", "start", "--encoder", "hevc_nvenc", "--dry-run"], 0, '"encoder":"hevc_nvenc"'),
+                (["preview", "start", "--encoder", "libx264", "--dry-run"], 1, "PNG"),
+                # A wrong option stops before the test encode.
+                (["render", "start", "--encoder", "hevc_nvenc", "--quality", "standard", "--subframes", "4"], 1, "film")):
+            with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()), \
+                    patch.object(agent, "STORE", self.folder / "scenes"):
+                self.assertEqual(agent.main(argv, backend=backend), status, out.getvalue())
+            self.assertIn(text, out.getvalue())
 
     def test_dry_run_starts_nothing(self):
         exe = self.fake("a", "8.0", "libx264 h264_nvenc")

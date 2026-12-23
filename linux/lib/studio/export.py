@@ -4,7 +4,7 @@ import sys
 import encode
 from .schema import Problem, choice
 
-# Add OPTION to a backend's options to offer --encoder and an encoder field in requests.
+# A backend adds this to its options for --encoder and an encoder field in requests.
 OPTION = {"encoder": {**choice(*encode.ENCODERS), "description":
                       "H.264 or HEVC encoder. auto uses an NVIDIA card if a test encode works. Overrides ASHEN_ENCODER."}}
 
@@ -19,6 +19,8 @@ class Export:
     def resolve(self, args, action, size, w, h, frames, fps):
         plan, settings = super().resolve(args, action, size, w, h, frames, fps)
         if action != "render":
+            if "encoder" in args:
+                raise Problem("encoder", "Choose an encoder with render. Previews and boards are PNG files")
             return plan, settings
         try:
             if args.get("dry_run"):

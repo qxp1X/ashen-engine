@@ -5,7 +5,7 @@ the Mac's subframes, shutter, exposure, aperture and focus.
 """
 from ashen_core.renderer import Renderer, capabilities
 from encode import write
-from .export import Export
+from .export import OPTION, Export
 from .headless import HeadlessStudio
 from .quality import PRESETS
 from .schema import Problem, choice, number
@@ -101,11 +101,11 @@ class OpenGLStudio(Export, HeadlessStudio):
 
     @property
     def options(self):
-        return {**HeadlessStudio.options, **FEATURES}
+        return {**HeadlessStudio.options, **FEATURES, **OPTION}
 
     def resolve(self, args, action, size, w, h, frames, fps):
+        args = film(args)  # first, so a mistake here does not wait for a test encode
         plan, settings = super().resolve(args, action, size, w, h, frames, fps)
-        args = film(args)
         chosen = {name: args.get(name, spec.get("default")) for name, spec in FEATURES.items()}
         chosen = {name: value for name, value in chosen.items() if value is not None}
         plan.update(chosen)
