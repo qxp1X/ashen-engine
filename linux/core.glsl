@@ -2,6 +2,7 @@
 // OpenGL 4.1 port of the Ashen Core Metal shaders in mac/metal/Core.metal,
 // themselves a port of Ashen Core 0.1.0rc6 surface, sky and depth shaders.
 // Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
+// Modified 2026-12-23 by qxp1X, unofficial Linux work: ASHEN_GLASS 2 bends the view through glass.
 // Modified 2026-12-23 by qxp1X, unofficial Linux work: ASHEN_FIGURES shades characters like the Mac,
 // ASHEN_AREA_LIGHT lights surfaces from the lamp of a scene, and ASHEN_GLASS tints glass and
 // brushes metal.
@@ -68,6 +69,16 @@ float coreGrain(vec3 p) {
     }
     return result;
 }
+
+#if ASHEN_GLASS
+// Three unsigned bytes packed as one exactly representable float: transmission,
+// brush and thickness in millimetres. Objects that cast no shadow are negative.
+vec3 coreOptics(float encoded) {
+    uint bits = uint(encoded < 0.0 ? -1.0 - encoded : encoded);
+    return vec3(float(bits & 255u) / 255.0, float((bits >> 8) & 255u) / 255.0, float(bits >> 16) * .001);
+}
+
+#endif
 
 // ASHEN_COMMON
 
@@ -175,8 +186,14 @@ in vec3 local;
 in float optics;
 flat out float vOptics;
 #endif
+#if ASHEN_GLASS == 3
+// Shade glass once per sample. Lines seen through a curve can be thinner than a pixel.
+sample out vec3 vWorldPoint;
+sample out vec3 vNormal;
+#else
 out vec3 vWorldPoint;
 out vec3 vNormal;
+#endif
 out vec3 vAlbedo;
 out vec3 vFinish;
 out float vReflection;
@@ -215,8 +232,13 @@ void main() {
 }
 
 //// surface.frag
+#if ASHEN_GLASS == 3
+sample in vec3 vWorldPoint;
+sample in vec3 vNormal;
+#else
 in vec3 vWorldPoint;
 in vec3 vNormal;
+#endif
 in vec3 vAlbedo;
 in vec3 vFinish;
 in float vReflection;
@@ -232,6 +254,10 @@ uniform sampler2D shadowMap;
 uniform sampler2D slopeMap;
 uniform sampler2D mirrorMap;
 uniform vec2 targetSize;
+#if ASHEN_GLASS == 2 && ASHEN_SMOKE == 2
+uniform sampler2D layerFront; // depth of the nearest glass
+uniform int smokeSide; // 1 draws what is not before glass, 2 the rest, 0 all
+#endif
 
 // The fields Metal hooks read as in.name. position is top-down like Metal.
 struct CoreIn {
@@ -299,13 +325,6 @@ vec3 brushAxis(vec3 n) {
 #endif
 
 #if ASHEN_GLASS
-// Three unsigned bytes packed as one exactly representable float: transmission,
-// brush and thickness in millimetres. Objects that cast no shadow are negative.
-vec3 coreOptics(float encoded) {
-    uint bits = uint(encoded < 0.0 ? -1.0 - encoded : encoded);
-    return vec3(float(bits & 255u) / 255.0, float((bits >> 8) & 255u) / 255.0, float(bits >> 16) * .001);
-}
-
 // Gaussian approximation to the pixel integral of sin(phase). Fades waves out
 // before their period falls below a pixel.
 float filteredWave(float phase, vec2 gradient, float samples) {
@@ -315,6 +334,259 @@ float filteredWave(float phase, vec2 gradient, float samples) {
 // Nominal RGB is the transmission after travelling 10 cm in the medium.
 vec3 glassFilter(vec3 tint, float metres) {
     return pow(clamp(tint, .001, 1.0), vec3(10.0 * metres));
+}
+#endif
+
+#if ASHEN_GLASS >= 2 && ASHEN_SMOKE != 2
+// Refraction in screen space. Metal traces a ray through the glass and into the
+// scene. Here the host first draws the view without glass, and the surfaces of
+// glass behind the nearest one as three more layers from front to back. That is
+// enough for a solid, or for both walls of a hollow vessel.
+uniform sampler2D solidImage;
+uniform sampler2D solidDepth;
+uniform sampler2D layerDepth[3];
+uniform sampler2D layerImage[3]; // from layer.frag
+
+vec3 toWindow(vec3 point) {
+    vec4 clip = view.camera * vec4(point, 1.0);
+    return clip.xyz / clip.w * .5 + .5;
+}
+
+vec3 toWorld(vec3 window) {
+    vec4 point = view.inverseCamera * vec4(window * 2.0 - 1.0, 1.0);
+    return point.xyz / point.w;
+}
+
+vec3 layerNormal(vec2 packed_) {
+    vec3 n = vec3(packed_ * 2.0 - 1.0, 0.0);
+    n.z = 1.0 - abs(n.x) - abs(n.y);
+    vec2 fold = vec2(max(-n.z, 0.0));
+    n.xy += mix(fold, -fold, greaterThanEqual(n.xy, vec2(0.0)));
+    return normalize(n);
+}
+
+// Light that the curve at the end of main() turns back into this colour.
+vec3 pictureLight(vec3 color) {
+#if ASHEN_QUALITY
+    return color;
+#else
+    return -log(1.0 - pow(clamp(color, 0.0, .998), vec3(2.2)));
+#endif
+}
+
+// The plain sky, for light from places that the picture does not show.
+vec3 skyLight(vec3 ray) {
+    vec3 sky = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(max(0.0, ray.z), .58));
+#if ASHEN_QUALITY
+    return pow(max(sky, vec3(0.0)), vec3(2.2));
+#else
+    return pictureLight(sky);
+#endif
+}
+
+float layerAt(int index, vec2 window) {
+    vec2 inside = step(vec2(0.0), window) * step(window, vec2(1.0));
+    return inside.x * inside.y > 0.0 ? textureLod(layerDepth[index], window, 0.0).r : 1.0;
+}
+
+// Read a layer between its pixels, but never across an edge of the glass.
+bool readLayer(int index, vec2 window, out vec3 point, out vec3 normal, out vec4 matter) {
+    ivec2 size = textureSize(layerDepth[index], 0);
+    vec2 xy = window * vec2(size);
+    ivec2 nearest = ivec2(floor(xy));
+    if (any(lessThan(nearest, ivec2(0))) || any(greaterThanEqual(nearest, size))) return false;
+    float depth = texelFetch(layerDepth[index], nearest, 0).r;
+    if (depth >= 1.0) return false;
+    vec4 texel = texelFetch(layerImage[index], nearest, 0);
+    vec3 facing = layerNormal(texel.xy);
+    uvec2 bytes = uvec2(texel.zw * 65535.0 + .5);
+    matter = vec4(bytes.x >> 8, bytes.x & 255u, bytes.y >> 8, bytes.y & 255u) / 255.0;
+    matter = vec4(matter.rgb * matter.rgb, matter.a * .255);
+    vec2 f = fract(xy - .5);
+    vec4 sum = vec4(0.0);
+    float total = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 corner = ivec2(i & 1, i >> 1);
+        ivec2 at = clamp(ivec2(floor(xy - .5)) + corner, ivec2(0), size - 1);
+        float z = texelFetch(layerDepth[index], at, 0).r;
+        vec3 n = layerNormal(texelFetch(layerImage[index], at, 0).xy);
+        if (z >= 1.0 || dot(n, facing) < .9) continue;
+        vec2 near = mix(1.0 - f, f, vec2(corner));
+        sum += near.x * near.y * vec4(n, z);
+        total += near.x * near.y;
+    }
+    if (total > .001) {
+        facing = normalize(sum.xyz);
+        depth = sum.w / total;
+    }
+    point = toWorld(vec3(window, depth));
+    normal = facing;
+    return true;
+}
+
+// Where a ray meets a layer. Longer and longer steps find the first place where the
+// ray is behind the layer or past its edge, halving closes in on it, and the plane of
+// the surface there gives the exact point.
+bool meetLayer(int index, vec3 from, vec3 ray, bool leaving, out vec3 point, out vec3 normal, out vec4 matter) {
+    vec3 window = toWindow(from);
+    float pixel = distance(from, toWorld(window + vec3(1.0 / view.viewportAndFlags.x, 0.0, 0.0)));
+    float low = 0.0, high = -1.0;
+    for (float t = pixel * .25; t < pixel * 4096.0; t *= 1.5) {
+        window = toWindow(from + ray * t);
+        float depth = layerAt(index, window.xy);
+        if (depth >= 1.0 || window.z >= depth) {
+            high = t;
+            break;
+        }
+        low = t;
+    }
+    if (high < 0.0) return false;
+    for (int i = 0; i < 6; ++i) {
+        float t = .5 * (low + high);
+        window = toWindow(from + ray * t);
+        float depth = layerAt(index, window.xy);
+        if (depth >= 1.0 || window.z >= depth) high = t;
+        else low = t;
+    }
+    bool met = false;
+    window = toWindow(from + ray * high);
+    for (int i = 0; i < 3; ++i) {
+        vec3 place, facing;
+        vec4 found;
+        // The far end may be just past the edge of the glass. The near end is on it.
+        if (!readLayer(index, window.xy, place, facing, found)
+            && (met || !readLayer(index, toWindow(from + ray * low).xy, place, facing, found))) break;
+        float slope = dot(ray, facing);
+        if (leaving ? slope < .02 : slope > -.02) break;
+        float t = max(0.0, dot(place - from, facing) / slope);
+        if (t > 2.0 * high + pixel) break;
+        point = from + ray * t;
+        normal = facing;
+        matter = found;
+        met = true;
+        window = toWindow(point);
+    }
+    return met;
+}
+
+// A colour of the picture without glass, between its pixels but without those that show something
+// before the glass.
+vec3 pictureAt(vec2 window, float front) {
+    ivec2 size = textureSize(solidDepth, 0);
+    vec2 xy = window * vec2(size) - .5, f = fract(xy);
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < 4; ++i) {
+        ivec2 corner = ivec2(i & 1, i >> 1), at = clamp(ivec2(floor(xy)) + corner, ivec2(0), size - 1);
+        vec2 near = mix(1.0 - f, f, vec2(corner));
+        if (texelFetch(solidDepth, at, 0).r >= front)
+            sum += near.x * near.y * vec4(texelFetch(solidImage, at, 0).rgb, 1.0);
+    }
+    return pictureLight(sum.a > .001 ? sum.rgb / sum.a : textureLod(solidImage, window, 0.0).rgb);
+}
+
+// Follow a ray over the picture without glass until it meets something. A line in
+// space is a line on the screen, and window depth is linear along it. from is on
+// the glass, and front is the depth of the glass where the viewer looks at it.
+vec3 lookBehind(vec3 from, vec3 ray, float front) {
+    vec3 start = toWindow(from);
+    vec4 vanishing = view.camera * vec4(ray, 0.0);
+    vec3 open = skyLight(ray);
+    if (vanishing.w < .01) return open; // back toward the viewer
+    vec3 way = vanishing.xyz / vanishing.w * .5 + .5 - start;
+    vec2 run = mix(vec2(1e-6), way.xy, greaterThan(abs(way.xy), vec2(1e-6)));
+    vec2 room = (step(0.0, run) - start.xy) / run;
+    float reach = clamp(min(room.x, room.y), 0.0, 1.0);
+    float pixels = max(length(way.xy * vec2(textureSize(solidDepth, 0))), 1e-3);
+    int count = int(clamp(pixels * reach * .5, 8.0, 48.0));
+    float low = 0.0, cover = 0.0;
+    bool seen = false;
+    for (int i = 0; i <= count; ++i) {
+        float s = reach * float(i) / float(count);
+        vec3 at = start + way * s;
+        float z = textureLod(solidDepth, at.xy, 0.0).r;
+        if (z < front) {
+            cover = z; // something before the glass hides this place
+            continue;
+        }
+        if (at.z < z) {
+            low = s;
+            seen = true;
+            cover = 0.0;
+            continue;
+        }
+        // Distances go with 1/(1-z). The ray is well behind what it went under before.
+        if (cover > 0.0 && 1.0 - z > .97 * (1.0 - cover)) continue;
+        if (cover == 0.0 && i > 0) {
+            float near = low, far = s;
+            for (int j = 0; j < 6; ++j) {
+                float between = .5 * (near + far);
+                at = start + way * between;
+                float there = textureLod(solidDepth, at.xy, 0.0).r;
+                if (there >= front && at.z >= there) {
+                    far = between;
+                    z = there;
+                } else {
+                    near = between;
+                }
+            }
+            at = start + way * far;
+            if (1.0 - at.z < .97 * (1.0 - z)) {
+                // It meets nothing here. It passes behind an edge.
+                cover = z;
+                continue;
+            }
+        }
+        return pictureAt(at.xy, front);
+    }
+    if (!seen) return open;
+    // Stay clear of the edge that hides the rest, or its colour bleeds in.
+    vec2 last = (start + way * (cover > 0.0 ? max(0.0, low - 1.0 / pixels) : low)).xy;
+    if (reach < 1.0) {
+        // The ray leaves the picture. Hold the last colour of a solid. Continue a sky by its mirror
+        // image, because holding it would draw streaks. Fade to the plain sky with the distance.
+        vec2 turned = (start + way * max(0.0, 2.0 * low - 1.0)).xy;
+        if (min(textureLod(solidDepth, last, 0.0).r, textureLod(solidDepth, turned, 0.0).r) >= 1.0) last = turned;
+        return mix(pictureAt(last, front), open,
+                   smoothstep(0.0, .5, (1.0 - low) * length(way.xy)));
+    }
+    return pictureAt(last, front);
+}
+
+// The light that reaches the viewer through glass, with the constants of traceGlass in Metal.
+vec3 seeThrough(vec3 point, vec3 incoming, vec3 normal, vec3 tint, float wall) {
+    vec3 ray = refract(incoming, normal, 1.0 / 1.5), before = incoming, passed = vec3(1.0);
+    vec3 light = vec3(0.0);
+    float front = toWindow(point).z - 1e-5;
+    bool inside = true;
+    for (int i = 0; i < 3; ++i) {
+        vec3 next, facing;
+        vec4 matter;
+        bool met = meetLayer(i, point, ray, inside, next, facing, matter);
+        if (inside) {
+            float path = met ? distance(point, next) : .006;
+            if (wall > 0.0) path = min(wall / max(.12, abs(dot(normal, ray))), met ? path : 1e3);
+            passed *= glassFilter(tint, path);
+        }
+        if (!met) break;
+        normal = inside ? -facing : facing;
+        point = next;
+        vec3 bent = refract(ray, normal, inside ? 1.5 : 1.0 / 1.5);
+        // The rest is reflected inside the glass. Its share grows to everything at the critical angle,
+        // so the picture has no edge there. Look where it goes as if it left the glass at once.
+        float share = dot(bent, bent) < .1 ? 0.0 : 1.0 - pow(1.0 - saturate(abs(dot(bent, normal))), 5.0);
+        if (share < .98) light += passed * (.98 - share) / .98 * lookBehind(point, reflect(ray, normal), front);
+        if (share <= 0.0) return light;
+        inside = !inside;
+        if (inside) {
+            before = ray;
+            tint = matter.rgb;
+            wall = matter.a;
+        }
+        ray = bent;
+        passed *= .96 * share;
+    }
+    // Light leaves a sheet without a back the way it came.
+    return light + passed * lookBehind(point, inside ? before : ray, front);
 }
 #endif
 
@@ -500,19 +772,31 @@ void main() {
                                  view.sunlightAndAmbient.w * sky, spread);
 #endif
 #if ASHEN_GLASS
+    float clear = 0.0;
     if (transmission > 0.0) {
+        float fresnel = .04 + .96 * pow(1.0 - saturate(abs(dot(n, v))), 5.0);
+#if ASHEN_GLASS >= 2 && ASHEN_SMOKE != 2
+        vec3 through = seeThrough(p, -v, dot(n, v) < 0.0 ? -n : n, base, optics.z);
+        clear = transmission * (1.0 - fresnel);
+#else
         // Nothing behind the glass is drawn through it. Tint the sky along the
         // refracted ray instead, and keep the silhouette and the bright rim.
-        float fresnel = .04 + .96 * pow(1.0 - saturate(abs(dot(n, v))), 5.0);
         vec3 dir = refract(-v, dot(n, v) < 0.0 ? -n : n, 1.0 / 1.5);
         vec3 env = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, saturate(dir.z));
         vec3 through = pow(max(env, vec3(0.0)), vec3(2.2)) * glassFilter(base, optics.z > 0.0 ? optics.z : .006);
+#endif
         through = mix(through, sky, fresnel);
         radiance = mix(radiance, through + spec * nl * lit * strength * view.sunlightAndAmbient.xyz, transmission);
     }
 #endif
     radiance += vEmission * base;
 #if ASHEN_SMOKE == 2
+#if ASHEN_GLASS == 2
+    // Smoke behind glass goes into the picture that the glass bends, the rest over the glass.
+    float glassAt = texelFetch(layerFront, ivec2(gl_FragCoord.xy), 0).r;
+    bool before = glassAt < 1.0 && gl_FragCoord.z < glassAt;
+    if (smokeSide == 1 && before || smokeSide == 2 && !before) discard;
+#endif
     // The program for puffs of smoke. The Mac keeps this share of a puff's pixels at random and
     // lets film average them. Blending the puffs from back to front gives that average at once.
     float share = .065 * pow(saturate(dot(n, v)), 2.0);
@@ -524,7 +808,11 @@ void main() {
 #else
     vec3 rgb = pow(1.0 - exp(-max(radiance, vec3(0.0))), vec3(1.0 / 2.2));
 #endif
-    rgb = mix(view.horizonAndFog.xyz, rgb, exp(-view.horizonAndFog.w * length(eyeVector)));
+    float air = exp(-view.horizonAndFog.w * length(eyeVector));
+#if ASHEN_GLASS >= 2
+    air = mix(air, 1.0, clear); // The view through the glass already has its fog.
+#endif
+    rgb = mix(view.horizonAndFog.xyz, rgb, air);
     if (mirrorMode > 0.0 && vReflection > 0.0) {
         float t = view.zenithAndTime.w;
         float w1 = sin(p.y * 4.3 + p.x * .69 + t * 1.4);
@@ -550,6 +838,29 @@ void main() {
     fragColor = vec4(rgb, 1.0);
 #endif
 }
+
+//// layer.frag
+// One layer of glass for refraction: the nearest surface behind the layer before.
+out vec4 fragColor;
+#if ASHEN_GLASS == 2
+in vec3 vNormal;
+in vec3 vAlbedo;
+flat in float vOptics;
+uniform sampler2D lastLayer;
+uniform int layerIndex;
+void main() {
+    if (layerIndex > 0 && gl_FragCoord.z <= texelFetch(lastLayer, ivec2(gl_FragCoord.xy), 0).r) discard;
+    // An octahedral normal, then the colour and thickness as four bytes.
+    vec3 n = vNormal / (abs(vNormal.x) + abs(vNormal.y) + abs(vNormal.z));
+    vec2 fold = (1.0 - abs(n.yx)) * mix(vec2(-1.0), vec2(1.0), greaterThanEqual(n.xy, vec2(0.0)));
+    uvec4 bytes = uvec4(vec4(sqrt(saturate(vAlbedo)), coreOptics(vOptics).z / .255) * 255.0 + .5);
+    fragColor = vec4((n.z >= 0.0 ? n.xy : fold) * .5 + .5, vec2(bytes.xz * 256u + bytes.yw) / 65535.0);
+}
+#else
+void main() {
+    fragColor = vec4(0.0);
+}
+#endif
 
 //// integrate.frag
 // Film adds each subframe to the frame's mean. The host blends the shares together.

@@ -1,6 +1,7 @@
 """Headless OpenGL port of the Ashen Core Metal renderer (mac/ashen_core/renderer.py).
 
 Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
+Modified 2026-12-23 by qxp1X, unofficial Linux work: glass that refracts is drawn after the view behind it.
 Modified 2026-12-23 by qxp1X, unofficial Linux work: characters can keep their own surface kinds,
 and the lamp of a scene and its glass and brushed metal reach the shaders.
 Modified 2026-12-23 by qxp1X, unofficial Linux work: the view block has all the fields of the Mac's,
@@ -29,8 +30,9 @@ from .scene import Camera, Scene, unit, vector, view_matrix
 SOURCE = Path(__file__).resolve().parents[2] / "core.glsl"
 PROGRAMS = {"caster": ("caster.vert", "caster.frag"), "sky": ("screen.vert", "sky.frag"),
             "surface": ("surface.vert", "surface.frag"), "integrate": ("screen.vert", "integrate.frag"),
-            "post": ("screen.vert", "post.frag")}
-SAMPLERS = {"shadowMap": 0, "slopeMap": 1, "mirrorMap": 2, "coreImage": 3}
+            "post": ("screen.vert", "post.frag"), "layer": ("surface.vert", "layer.frag")}
+SAMPLERS = {"shadowMap": 0, "slopeMap": 1, "mirrorMap": 2, "coreImage": 3, "solidImage": 4, "solidDepth": 5,
+            "layerFront": 6, "lastLayer": 7, "layerDepth": (8, 9, 10), "layerImage": (11, 12, 13)}
 VERTEX = "3f 3f 3f 3f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
@@ -176,7 +178,7 @@ class Renderer:
         self._samples = samples
         self._lock = Lock()
         self._resources = ExitStack()
-        self._cameras, self._mirrors = {}, {}
+        self._cameras, self._mirrors, self._behind, self._layers = {}, {}, {}, []
         if source is None:
             source = SOURCE.read_bytes()
         self.shader_sha256 = sha256(source.encode() if isinstance(source, str) else source).hexdigest()
@@ -320,6 +322,40 @@ class Renderer:
             self._mirrors[kind] = texture, self._keep(self.ctx.framebuffer([texture], depth))
         return self._mirrors[kind]
 
+    def _solid_target(self, kind):
+        """The camera view without glass, which refraction bends."""
+        if kind not in self._behind:
+            color = self._keep(self.ctx.texture(self._size, 4, dtype=kind))
+            color.repeat_x = color.repeat_y = False
+            depth = self._depth_picture()
+            self._behind[kind] = color, depth, self._keep(self.ctx.framebuffer([color], depth))
+        return self._behind[kind]
+
+    def _depth_picture(self):
+        depth = self._keep(self.ctx.depth_texture(self._size))
+        depth.compare_func = ""
+        depth.filter = gl.NEAREST, gl.NEAREST
+        depth.repeat_x = depth.repeat_y = False
+        return depth
+
+    def _peel(self, layers):
+        """Draw the surfaces of glass one behind the other: the nearest, then three more."""
+        ctx = self.ctx
+        if not self._layers:
+            for index in range(4):
+                depth = self._depth_picture()
+                # Normal, colour and thickness. The camera view shades the nearest surface itself.
+                image = self._keep(ctx.texture(self._size, 4, dtype="nu2")) if index else None
+                self._layers.append((depth, image, self._keep(ctx.framebuffer([image] if index else [], depth))))
+        ctx.enable_only(gl.DEPTH_TEST)
+        for index, (depth, _, target) in enumerate(self._layers):
+            target.use()
+            target.clear(depth=1)
+            _set(layers.program, "layerIndex", index)
+            if index:
+                self._layers[index-1][0].use(SAMPLERS["lastLayer"])
+            layers.render()
+
     def _idle(self, scene):
         """Switches that nothing in this scene uses. With them off it draws exactly as without the feature."""
         used = {"figures": any(hasattr(item.mesh, "surface") for item in scene.objects),
@@ -355,7 +391,7 @@ class Renderer:
         with self._lock, ExitStack() as pose:
             if self.ctx is None:
                 raise RuntimeError("Renderer has been closed")
-            held = surface = smoke = None
+            held = surface = smoke = glass = None
             columns = dict(figures=bool(self.features.get("figures")), optics=bool(self.features.get("glass")))
             # A frozen pose visits the lens in the Mac's order. A moving one must not start at its centre
             # and end at its rim, or the blur leans toward the end of the motion.
@@ -372,14 +408,18 @@ class Renderer:
                     pose.close()  # Free the last pose first. Large scenes fill the memory otherwise.
                     vertices, casters = flatten(scene, shadows, self._local, **columns)
                     light = _sun_matrix(casters, unit(scene.sun.direction, "sun direction"))
+                    vertices, panes = self._part(vertices, idle)
                 main, mirrored = self._views(scene, camera, light, casters is not None, index, frame_time,
                                              None if self._lens is None else self._lens[order[index]])
                 if fresh:
-                    self.programs["surface"] = self._program("surface", **idle)
+                    # Solids do not refract. Level 2 is for the glass itself and smoke around it.
+                    level = {"glass": 1} if self.features.get("glass") == 2 else {}
+                    self.programs["surface"] = self._program("surface", **{**level, **idle})
                     surface = self._place(vertices, casters, main, pose)
                     smoke = self._puffs(scene, pose, columns, idle)
+                    glass = self._panes(panes, pose, idle)
                     held = stamp
-                self._draw(surface, smoke, main, mirrored)
+                self._draw(surface, smoke, glass, main, mirrored)
                 if self.mean is not None:
                     self._integrate(index)
             return self._finish(main, frame_time)
@@ -472,6 +512,30 @@ class Renderer:
                                            skip_errors=True))
         return surface
 
+    def _part(self, vertices, idle):
+        """Split rows into solids and glass that refracts. The glass is None without any."""
+        if self.features.get("glass") != 2 or "glass" in idle or not len(vertices):
+            return vertices, None
+        packed = vertices[:, -1]
+        clear = np.where(packed < 0, -1-packed, packed).astype(np.int64) & 255 > 0
+        return (vertices[~clear], vertices[clear]) if clear.any() else (vertices, None)
+
+    def _panes(self, vertices, pose, idle):
+        """Upload glass that refracts. Returns it as drawn in the camera view, in a mirror and as layers, or None."""
+        if vertices is None:
+            return None
+        buffer = self.ctx.buffer(vertices.tobytes())
+        pose.callback(buffer.release)
+        layout, names = self._layout()
+        views = []
+        # Level 3 also smooths what is seen in the glass, sample by sample. Subframes do that for less.
+        # A mirror image has no layers of its own. Its glass has the colour of the sky.
+        for name, level in (("surface", 3 if self._subframes == 1 else 2), ("surface", 1), ("layer", 2)):
+            program = self._program(name, **{**idle, "glass": level})
+            views.append(self.ctx.vertex_array(program, [(buffer, layout, *names)], skip_errors=True))
+            pose.callback(views[-1].release)
+        return views
+
     def _puffs(self, scene, pose, columns, idle):
         """Upload the puffs of all smoke in a pose. Returns their triangles, draw order and centres, or None."""
         if not self.features.get("smoke"):
@@ -488,12 +552,16 @@ class Renderer:
             pose.callback(resource.release)
         return puffs, index, vertices[:, :3].reshape(-1, PUFF, 3).mean(axis=1)
 
-    def _blend(self, smoke, target, size, values):
-        """Blend puffs over the solids of a view, the farthest first. The order of objects does not matter."""
+    def _blend(self, smoke, target, size, values, side=0):
+        """Blend puffs over the solids of a view, the farthest first. The order of objects does not matter.
+
+        With glass that refracts, side 1 draws the smoke that is not in front of it, and side 2 the rest.
+        """
         ctx = self.ctx
         puffs, index, centres = smoke
         depth = centres @ values[:3, 3] + values[3, 3]
         _set(puffs.program, "targetSize", size)
+        _set(puffs.program, "smokeSide", side)
         index.write((np.argsort(-depth, kind="stable")[:, None] * PUFF + np.arange(PUFF)).astype("u4").tobytes())
         ctx.enable(gl.DEPTH_TEST | gl.BLEND | gl.CULL_FACE)
         # A puff counts once per pixel, by its near side. A mirror image turns the corners around.
@@ -504,7 +572,7 @@ class Renderer:
         target.depth_mask = True
         ctx.disable(gl.BLEND | gl.CULL_FACE)
 
-    def _draw(self, surface, smoke, main, mirrored):
+    def _draw(self, surface, smoke, glass, main, mirrored):
         """Draw one subframe into self.color, after the mirror view it may reflect."""
         ctx, programs = self.ctx, self.programs
         # Hundreds of puffs that each add a hundredth of their colour need more than 8 bits. Frames
@@ -526,13 +594,42 @@ class Renderer:
             if surface is not None:
                 ctx.enable(gl.DEPTH_TEST)
                 surface.render()
+            if glass and target is self.camera_target:
+                refract(target, size, values)
+                return
+            if glass:
+                ctx.enable(gl.DEPTH_TEST)
+                _set(glass[1].program, "targetSize", size)
+                glass[1].render()
             if smoke:
                 self._blend(smoke, target, size, values)
+
+        def refract(target, size, values):
+            """Copy the view so far with the smoke behind the glass, then draw the glass that bends it."""
+            if smoke:
+                self._layers[0][0].use(SAMPLERS["layerFront"])
+                self._blend(smoke, target, size, values, 1)
+            color, depth, copy = self._solid_target(kind)
+            ctx.copy_framebuffer(copy, target)
+            target.use()
+            color.use(SAMPLERS["solidImage"])
+            depth.use(SAMPLERS["solidDepth"])
+            for (layer, image, _), *slots in zip(self._layers[1:], SAMPLERS["layerDepth"], SAMPLERS["layerImage"]):
+                layer.use(slots[0])
+                image.use(slots[1])
+            ctx.enable(gl.DEPTH_TEST)
+            _set(glass[0].program, "targetSize", size)
+            glass[0].render()
+            if smoke:
+                self._blend(smoke, target, size, values, 2)
 
         reflection = self.dummy
         if mirrored is not None:
             reflection, target = self._mirror_target(kind)
             draw_view(target, reflection.size, mirrored, self.dummy)
+        if glass:
+            self.view_buffer.write(main.tobytes())
+            self._peel(glass[2])
         draw_view(self.camera_target, self._size, main, reflection)
         if self.resolved is not None:
             ctx.copy_framebuffer(self.resolved, self.camera_target)
