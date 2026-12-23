@@ -46,6 +46,14 @@ The groundwork for these options:
 - Colour tags with FFmpeg 8: *Keep colour tags in movies written by FFmpeg 8*
 - NVIDIA encoding: *Encode movies on an NVIDIA card when asked*, *Use an NVIDIA card for movies by default when one works*, *Say why NVENC did not work, in the words of a real card* and *Offer --encoder in Studio renders on Linux*
 
+- 10 bits per channel and HDR: *Read film frames back with 16 bits per channel on Linux*, *Export film as 10-bit HEVC and ProRes on Linux* and *Export film as HDR on Linux with codec=hdr, Rec.2020 PQ by the Mac's numbers*
+
+The HDR conversion was ported from embwl0x's Metal shader.
+
+### Sound
+
+- Speech in English and Czech: *Speak English and Czech lines on Linux with Piper or eSpeak NG when asked* and *Let another module speak dialogue lines without changing the Mac*
+
 ### Devices
 
 - X11: *Open the X display when ASHEN_GL_BACKEND is x11*
@@ -60,20 +68,23 @@ The groundwork for these options:
 | `linux/core.glsl` | Shaders for all image options |
 | `linux/lib/ashen_core/renderer.py` | Subframes, lens, smoke, and the values the new shaders read |
 | `linux/lib/studio/opengl.py` | The image options and film settings |
-| `linux/lib/studio/export.py` | New. Settles the encoder before the first frame |
-| `linux/encode.py` | Encoder choice, test encode, colour tags |
+| `linux/lib/studio/export.py` | New. Settles the encoder and the bit depth before the first frame |
+| `linux/lib/studio/speech.py` | New. Speech engines, approved voices and messages |
+| `linux/encode.py` | Encoder choice, test encode, colour tags, 10-bit and HDR movies |
 | `linux/gl.py`, `linux/main.py` | Device choice and messages |
 | `linux/bridge.py` | `--encoder` and the device line |
 | `linux/run.sh` | Help text |
-| `linux/tests/` | New: `test_area_light.py`, `test_combined.py`, `test_encode.py`, `test_figures.py`, `test_film.py`, `test_gl.py`, `test_glass.py`, `test_lens.py`, `test_options.py`, `test_refraction.py`, `test_smoke.py`. Changed: `test_linux.py` |
+| `linux/tests/` | New: `test_area_light.py`, `test_combined.py`, `test_encode.py`, `test_figures.py`, `test_film.py`, `test_gl.py`, `test_glass.py`, `test_lens.py`, `test_options.py`, `test_refraction.py`, `test_smoke.py`, `test_speech.py`. Changed: `test_linux.py` |
 | `gpu/kernels.py`, `gpu/backend.py` | Water reflections, sample positions and painted figures |
 | `gpu/parity.py`, `gpu/reference.py`, `gpu/test_parity.py`, `gpu/references/` | New. Comparison with OpenGL |
-| `mac/studio/agent.py` | Command-line flags for the options of a backend |
+| `mac/studio/agent.py` | Command-line flags and help for the options of a backend |
+| `mac/studio/speech.py` | New. The macOS `say` call, moved from the next two files |
+| `mac/studio/dialogue.py`, `mac/studio/sound.py` | Ask `speech.py` for the voice |
 | `mac/studio/flatten.py` | Optional data for characters, glass and smoke |
 | `LINUX.md`, `gpu/README.md`, `README.md` | Guides |
 | `LINUX-PORT.md` | New. This page |
 
-Nothing in `Ashen Core/` or `Ashen Bridge/` was changed. The Metal renderers were not changed.
+Nothing in `Ashen Core/` or `Ashen Bridge/` was changed. The Metal renderers were not changed. The changes to files that the Mac uses were not tested on a Mac.
 
 ## Licences
 
@@ -81,3 +92,4 @@ Nothing in `Ashen Core/` or `Ashen Bridge/` was changed. The Metal renderers wer
 - **embwl0x's and nirzaf's work.** Some of their files are adapted from Nick's and name him and Apache-2.0. The others, among them `mac/studio/`, `examples/`, the guides and most of `linux/` and `gpu/`, carry no licence statement in the source. Ask the authors before you reuse them.
 - **This fork's additions.** Offered under the [Apache License 2.0](Ashen%20Core/LICENSE.txt), without warranty. This covers only what this fork added, not the files of others that it changed.
 - **FFmpeg.** `./run.sh setup` downloads the `imageio-ffmpeg` package, which contains an FFmpeg program under the GPL, version 3 or later. This repository does not contain it.
+- **Speech.** Piper and eSpeak NG are separate programs under the GPL, version 3 or later. You install them yourself. This repository contains neither them nor any voice.

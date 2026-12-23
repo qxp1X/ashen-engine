@@ -155,7 +155,7 @@ More to try:
 
 ## Movies
 
-Movies are H.264 MP4 (High profile, BT.709), or ProRes 422 with `--codec prores`, written by FFmpeg. H.264 gets about 26 Mbit/s at 1080p30 and 52 at 1080p60, by the Mac's formula. The limit here is 80 Mbit/s and on the Mac 150, so 4K and 1080p120 movies get fewer bits than there.
+Movies are H.264 MP4 (High profile, BT.709), or ProRes 422 with `--codec prores`, written by FFmpeg. Film can also become a [10-bit or HDR movie](#10-bit-movies). H.264 gets about 26 Mbit/s at 1080p30 and 52 at 1080p60, by the Mac's formula. The limit here is 80 Mbit/s and on the Mac 150, so 4K and 1080p120 movies get fewer bits than there.
 
 MP4 can be encoded on an NVIDIA card (NVENC) or on the CPU (libx264). By default Ashen tries the card: before the first frame it encodes four test frames at the size and rate of your movie. If that fails, it uses libx264 and prints why.
 
@@ -165,6 +165,7 @@ MP4 can be encoded on an NVIDIA card (NVENC) or on the CPU (libx264). By default
 | `libx264` | H.264 on the CPU |
 | `h264_nvenc` | H.264 on an NVIDIA card. Stops before the first frame if that does not work |
 | `hevc_nvenc` | HEVC on an NVIDIA card. Stops in the same way. Not every player opens HEVC |
+| `libx265` | 10-bit HEVC on the CPU. Only for `--codec hevc10` and `hdr`, and only as `--encoder` |
 
 `--encoder` wins over the variable. It works for `agent render`, `shot FILE render`, `./run.sh encode` and the Bridge movies `preview`, `crossing` and `full`.
 
@@ -187,6 +188,79 @@ One clip of 120 frames at 1280 × 720 with the same target bit rate, on the [des
 | `hevc_nvenc` | 3.3 s | 51.8 dB | 0.996 |
 
 Higher PSNR and SSIM mean closer to the source. The NVENC files were 1 to 9 % larger, so call the quality equal. Drawing usually takes much longer than encoding.
+
+### 10-bit movies
+
+Dark skies and soft light can show bands in an 8-bit movie. Film can carry more than 8 bits from the scene to the file:
+
+```sh
+./run.sh agent render start --quality film --codec hevc10
+```
+
+| `--codec` | File | Bits per channel |
+| --- | --- | --- |
+| `h264` (default) | H.264 MP4 | 8 |
+| `hevc10` | HEVC Main 10 MP4, BT.709 | 10, needs film |
+| `prores` | ProRes 422 MOV, BT.709 | 10 with film. Otherwise the 8 bits of Standard in a 10-bit file |
+| `hdr` | HEVC Main 10 MP4, Rec.2020 PQ | 10, needs film |
+
+Standard draws in 8 bits, so `hevc10` and `hdr` stop with a message there. Previews, boards and Bridge movies stay 8-bit. The receipt records `bit_depth`.
+
+With `auto`, HEVC comes from an NVIDIA card if a test encode works and from libx265 otherwise. `ASHEN_ENCODER` applies too: `libx264` stands for the CPU and `h264_nvenc` for the card. Not every player opens HEVC.
+
+To check that the extra bits arrive, a dark ramp from 4 to 14 percent brightness was drawn at 1280 × 720, encoded, decoded and counted:
+
+| Movie | Brightness levels across the ramp | Widest band |
+| --- | ---: | ---: |
+| H.264, 8 bits | 23 | 101 pixels |
+| HEVC, 10 bits | 88 | 18 pixels |
+| ProRes from film, 10 bits | 89 | 16 pixels |
+
+A perfect 10-bit ramp has 88 or 89. Not tested: 10-bit movies above 720p or longer than 48 frames, and playback in any player.
+
+### HDR
+
+`--codec hdr` uses the Mac's conversion: white is 203 nits, and brighter light rolls off toward 1,000 nits. The brightness and colour codes and the file's tags were checked against the published PQ and Rec.2020 formulas. **Nobody has viewed it on an HDR display yet.**
+
+Like the Mac's files, these carry no mastering metadata. Previews show the SDR picture. Shots with a `POST` hook are refused, because the hook grades the SDR picture. Use `hevc10` for them.
+
+## Spoken lines
+
+Dialogue lines can be spoken by [Piper](https://github.com/OHF-Voice/piper1-gpl) or [eSpeak NG](https://github.com/espeak-ng/espeak-ng). Speech is off until you choose an engine:
+
+```sh
+ASHEN_SPEECH=piper ./run.sh agent render examples/dialogue.json --mix @examples/dialogue.mix.json --size draft --fps 24
+```
+
+Both are separate programs under the GPL, version 3 or later. Ashen starts them, but does not contain, import or download them or any voice. If something is missing, it stops before the first frame and prints the commands, sizes, sources and licences. Piper takes about 79 MB to download and 180 MB on disk, and each voice 63 MB. eSpeak NG is about 12 MB from your distribution. After that no internet is needed.
+
+| `ASHEN_SPEECH` | English | Czech |
+| --- | --- | --- |
+| `off` (default) | Lines are refused | Lines are refused |
+| `piper` | Piper, `en_US-joe-medium` | eSpeak NG, `espeak-cs` |
+| `espeak` | eSpeak NG, `espeak-en` | eSpeak NG, `espeak-cs` |
+
+On Linux a line can also have a `language` (`en` or `cs`, default `en`) and a `voice`. The Mac refuses these two fields.
+
+```json
+{"dialogue":[
+  {"at":0.3,"duration":3,"text":"The morning fog lifts slowly from the quiet harbour."},
+  {"at":4,"duration":3,"language":"cs","text":"Mlha se pomalu zvedá."}
+]}
+```
+
+`cs_CZ-jirka-medium` is a Czech Piper voice that speaks only when a line names it. Its card and the maintainer of Piper call the recordings CC0, but no published statement by the speaker was found. Weak r and ř have been reported. Credit the Hi-Fi TTS dataset (NVIDIA, CC BY 4.0) when you publish with it.
+
+Only the four voices named here can speak, and voice files must match a list of SHA-256 hashes. Voice cloning and voices of your own are not supported, so that nobody is imitated without their consent. The speech is computer generated: say so where your audience could take it for a person.
+
+The receipt records the voices, their licences and hashes, and the version of the engine under `sound.speech`. A dry run checks the files and asks the engine for its version, but speaks nothing.
+
+| Setting | Effect |
+| --- | --- |
+| `ASHEN_SPEECH_HOME` | Folder for the engine and voices. Default `~/.cache/ashen-engine/speech`, or under `XDG_CACHE_HOME` |
+| `ASHEN_PIPER`, `ASHEN_ESPEAK` | Use this `piper-tts` or `espeak-ng` program |
+
+Piper 1.9.2 was tested under WSL2, where the same line gave the same sound file twice. eSpeak NG was only tested with a stand-in program. How the voices sound has not been judged by ear.
 
 ## Render times
 
@@ -223,8 +297,9 @@ On the GPU most of each frame goes into preparing triangles on the CPU. Bridge h
 - Export uses FFmpeg instead of VideoToolbox. H.264 files carry the same profile, colour tags and keyframe interval.
 - Film, lens blur, character shading, lamps, glass and smoke are [options](#image-options) here and off by default. The table there says how each one differs.
 - Lamps cast sharp shadows from `light.direction`, and glass casts a full shadow. Ray-traced reflections, bounced light and shadows that let light through glass need the Mac.
+- Dialogue uses [Piper or eSpeak NG](#spoken-lines) instead of the macOS voice, and is off by default.
 - Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
-- The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with `--geometry auto` or `--geometry original`. The Mac's Quick, Cinema and Master presets, HDR and MetalFX are unavailable.
+- The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders at native resolution with `--geometry auto` or `--geometry original`. The Mac's Quick, Cinema and Master presets and MetalFX are unavailable. HDR needs film.
 - Plan a movie without rendering frames with `./run.sh agent render start --size 4k --fps 60 --dry-run`.
 - For Core scenes and shots on an NVIDIA CUDA worker there is also the separate Warp backend in [gpu/README.md](gpu/README.md). Its pictures follow the OpenGL renderer with the image options off, and [a test](gpu/README.md#parity-with-opengl) compares four stills. It does not render Bridge or shader hooks.
 - Windows keeps the original guide in [WINDOWS.md](WINDOWS.md).

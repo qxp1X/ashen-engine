@@ -1,6 +1,6 @@
 > **Unofficial Linux and WSL fork.** This is [qxp1X/ashen-engine-linux](https://github.com/qxp1X/ashen-engine-linux), a community fork of [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine), the Mac fork. That one is an independent fork of [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine), the original. This fork is not affiliated with either of them or endorsed by them.
 >
-> It adds to the Linux renderer: film with motion blur, lens blur and focus pulls, shaded characters, light from lamps, glass you can see through, and smoke. Movies can be encoded on an NVIDIA card, and under WSL2 pictures can be drawn on the Windows GPU. All image options are off by default.
+> It adds to the Linux renderer: film with motion blur, lens blur and focus pulls, shaded characters, light from lamps, glass you can see through, and smoke. Movies can be encoded on an NVIDIA card, film can be saved with 10 bits per channel, and under WSL2 pictures can be drawn on the Windows GPU. Dialogue can be spoken by Piper or eSpeak NG. All image options and speech are off by default.
 >
 > [**Set up Linux or WSL**](LINUX.md) · [Image options](LINUX.md#image-options) · [Who made what, and licences](LINUX-PORT.md)
 >
@@ -98,7 +98,7 @@ Add `--soundtrack auto` to a render for orchestral music and accents timed to li
 ./run.sh agent score /path/to/movie.mp4 --soundtrack cinematic --cue 2:reveal
 ```
 
-The engine synthesizes stereo WAVs locally. Movies with audio, imported clips and dialogue use FFmpeg. Dialogue uses the installed macOS voice. [Sound guide](SOUND.md) · [Editable theme](examples/ashen_theme.json) · [Bridge cue sheet](examples/bridge_sound.json)
+The engine synthesizes stereo WAVs locally. Movies with audio, imported clips and dialogue use FFmpeg. Dialogue uses the installed macOS voice, or on Linux [an engine you choose](LINUX.md#spoken-lines). [Sound guide](SOUND.md) · [Editable theme](examples/ashen_theme.json) · [Bridge cue sheet](examples/bridge_sound.json)
 
 ## Film on Metal
 
