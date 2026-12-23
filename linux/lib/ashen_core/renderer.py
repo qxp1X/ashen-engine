@@ -1,6 +1,8 @@
 """Headless OpenGL port of the Ashen Core Metal renderer (mac/ashen_core/renderer.py).
 
 Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
+Modified 2026-12-23 by qxp1X, unofficial Linux work: the view block has all the fields of the Mac's.
+
 Draws the same passes as the Mac: a sun shadow map with caster slopes, an
 optional half-size mirror view, the multisampled camera view and a final
 per-pixel pass that runs the shot's POST hook. Geometry is rebuilt per frame.
@@ -24,6 +26,7 @@ PROGRAMS = {"caster": ("caster.vert", "caster.frag"), "sky": ("screen.vert", "sk
 VERTEX = "3f 3f 3f 3f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
+VIEW_ROWS = 22  # CoreView in vec4 rows: three matrices, then ten values
 
 
 def sections(source):
@@ -140,7 +143,7 @@ class Renderer:
                 if program.get("CoreView", None) is not None:
                     program["CoreView"].binding = 0
             self._local = self.programs["surface"].get("local", None) is not None
-            self.view_buffer = self._keep(ctx.buffer(reserve=76 * 4))
+            self.view_buffer = self._keep(ctx.buffer(reserve=VIEW_ROWS * 16))
             self.empty = self._keep(ctx.vertex_array(self.programs["sky"], []))
             self.post_vao = self._keep(ctx.vertex_array(self.programs["post"], []))
             surface = self.programs["surface"]
@@ -211,6 +214,10 @@ class Renderer:
             self._mirror = texture, self._keep(self.ctx.framebuffer([texture], depth))
         return self._mirror
 
+    def _lamp(self, scene):
+        """Centre and radius of the area light in metres. A zero radius keeps the sun."""
+        return 0, 0, 0, 0
+
     def render(self, scene: Scene, camera: Camera, *, shadows=True):
         if not np.isfinite([scene.ambient, scene.fog]).all() or min(scene.ambient, scene.fog) < 0:
             raise ValueError("ambient and fog must be finite and nonnegative")
@@ -229,7 +236,7 @@ class Renderer:
 
         def view(matrix, position, mirror_mode):
             # Same layout as CoreView in Core.metal and core.glsl, column-major matrices.
-            values = np.empty((19, 4), "f4")
+            values = np.empty((VIEW_ROWS, 4), "f4")
             values[:4] = matrix.T
             values[4:8] = np.linalg.inv(matrix).T
             values[8:12] = light.T
@@ -237,7 +244,10 @@ class Renderer:
                 (*position, plane), (*direction, scene.sun.power), (*color, scene.ambient),
                 (*horizon, scene.fog), (*zenith, scene.surface_time),
                 (self.width, self.height, casters is not None, mirror_mode),
-                (getattr(scene, "clouds", 0), getattr(scene, "stars", 0), 0, 0),
+                (getattr(scene, "clouds", 0), getattr(scene, "stars", 0), 0, 1),
+                (0, 0, 0, 1),  # one sample in the pixel centre
+                (0, 0, scene.surface_time, 0),
+                self._lamp(scene),
             ]
             return values
 

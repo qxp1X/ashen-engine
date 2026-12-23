@@ -2,10 +2,11 @@
 // OpenGL 4.1 port of the Ashen Core Metal shaders in mac/metal/Core.metal,
 // themselves a port of Ashen Core 0.1.0rc6 surface, sky and depth shaders.
 // Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
+// Modified 2026-12-23 by qxp1X, unofficial Linux work: the view block has all the fields of the Mac's.
 //
 // Sections start with "//// name". The prelude goes into every stage and the
 // fragment section into every fragment stage. The host keeps the Metal layout:
-// three column-major matrices then seven vec4 values per view.
+// three column-major matrices then ten vec4 values per view.
 #version 410 core
 
 layout(std140) uniform CoreView {
@@ -18,8 +19,11 @@ layout(std140) uniform CoreView {
     vec4 horizonAndFog;
     vec4 zenithAndTime;
     vec4 viewportAndFlags; // width, height, shadows, mirror (-1 render, 0 off, 1 sample)
-    vec4 weather;          // clouds, stars, reserved, reserved
-} view;
+    vec4 weather;          // clouds, stars, diffuse sample count, exposure multiplier
+    vec4 shutter;          // NDC jitter XY, zero-based sample index, sample count
+    vec4 finish;           // highlight diffusion, detail, nominal frame time, place within the shutter
+    vec4 lamp;             // area light center and radius in metres, zero radius = sun
+} view; // Nothing here reads weather.zw, shutter, finish or lamp yet. They hold neutral values.
 
 //// fragment
 // Helpers that Python shots written for Metal may call from their hooks.
