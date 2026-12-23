@@ -1,6 +1,7 @@
 """Headless OpenGL port of the Ashen Core Metal renderer (mac/ashen_core/renderer.py).
 
 Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
+Modified 2026-12-23 by qxp1X, unofficial Linux work: every subframe can cast shadows from its own point of a lamp.
 Modified 2026-12-23 by qxp1X, unofficial Linux work: glass that refracts is drawn after the view behind it.
 Modified 2026-12-23 by qxp1X, unofficial Linux work: characters can keep their own surface kinds,
 and the lamp of a scene and its glass and brushed metal reach the shaders.
@@ -140,9 +141,29 @@ def _pupil(total, diameter):
     return radius[:, None] * np.column_stack((np.cos(angle), np.sin(angle)))
 
 
-def _scattered(total):
+def _lamp_points(total):
+    """Where each subframe looks from a lamp of radius 1, and the radius of the part that it stands for.
+
+    The points fill a ball so that it looks like an evenly lit disk from every side.
+    """
+    part = min(1, 1.4 / np.sqrt(total))
+    half = (total + 1) // 2
+    at = np.arange(half)
+    reach = np.linspace(0, 1, 1025)
+    share = 2 / np.pi * (np.arcsin(reach) - reach * np.sqrt(1 - reach**2))
+    radius = np.interp((at * .45 + .5 / half) % 1, share, reach)
+    up, angle = 1 - (at + .5) / half, 2 * np.pi * (at * .64 + .5)
+    out = np.sqrt(1 - up**2)
+    points = radius[:, None] * np.column_stack((np.cos(angle) * out, np.sin(angle) * out, up))
+    # Blurred by the parts around them, the points spread the light as widely as the whole lamp.
+    points = np.stack((points, -points), axis=1).reshape(-1, 3)[:total] * np.sqrt(1 - part**2)
+    # Mix the order, or the shadow would lean with the shutter and the lens.
+    return points[(_scattered(total, .86) + round(total * .72)) % total], part
+
+
+def _scattered(total, share=.382):
     """An order for the lens positions that keeps the lens from opening in step with the shutter."""
-    stride = next((n for n in range(max(1, round(total * .382)), total) if np.gcd(n, total) == 1), 1)
+    stride = next((n for n in range(max(1, round(total * share)), total) if np.gcd(n, total) == 1), 1)
     return np.arange(total) * stride % total
 
 
@@ -205,6 +226,9 @@ class Renderer:
         if self._focus is not None and not (aperture and .001 <= self._focus <= 10000):
             raise ValueError("Lens focus needs a positive aperture and a distance from 0.001 to 10000 metres")
         self._lens = _pupil(self._subframes, aperture * .001) if aperture else None
+        self._soft = _lamp_points(self._subframes) if self.features.get("area_light") == 2 else None
+        if self._soft and not film:
+            raise ValueError("Soft lamp shadows need the film feature, {'quality': 1}")
         self._exposure = 2.0 ** stops
         self._offsets = _pixel_offsets(self._subframes)
         try:
@@ -228,6 +252,13 @@ class Renderer:
             self.slopes = self._keep(ctx.texture((shadow_size, shadow_size), 2, dtype="f2"))
             self.slopes.filter = gl.NEAREST, gl.NEAREST
             self.shadow_target = self._keep(ctx.framebuffer([self.slopes], self.shadow))
+            if self._soft:
+                # Six views from the lamp, three beside each other and two above each other.
+                side = min(shadow_size // 2, limit // 3)
+                self.lamp_map = self._keep(ctx.depth_texture((3 * side, 2 * side)))
+                self.lamp_map.compare_func = ""
+                self.lamp_map.filter = gl.NEAREST, gl.NEAREST
+                self.lamp_target = self._keep(ctx.framebuffer([], self.lamp_map))
             self._kind = "f2" if film else "f1"
             self.color, self.camera_target, self.resolved = self._camera(self._kind)
             self.mean = None
@@ -391,7 +422,7 @@ class Renderer:
         with self._lock, ExitStack() as pose:
             if self.ctx is None:
                 raise RuntimeError("Renderer has been closed")
-            held = surface = smoke = glass = None
+            held = surface = smoke = glass = caster = None
             columns = dict(figures=bool(self.features.get("figures")), optics=bool(self.features.get("glass")))
             # A frozen pose visits the lens in the Mac's order. A moving one must not start at its centre
             # and end at its rim, or the blur leans toward the end of the motion.
@@ -415,10 +446,13 @@ class Renderer:
                     # Solids do not refract. Level 2 is for the glass itself and smoke around it.
                     level = {"glass": 1} if self.features.get("glass") == 2 else {}
                     self.programs["surface"] = self._program("surface", **{**level, **idle})
-                    surface = self._place(vertices, casters, main, pose)
+                    soft = self._soft and "area_light" not in idle
+                    surface, caster = self._place(vertices, casters, main, pose, not soft)
                     smoke = self._puffs(scene, pose, columns, idle)
                     glass = self._panes(panes, pose, idle)
                     held = stamp
+                if soft:
+                    self._look_from_lamp(caster, self._lamp(scene), index)
                 self._draw(surface, smoke, glass, main, mirrored)
                 if self.mean is not None:
                     self._integrate(index)
@@ -485,8 +519,8 @@ class Renderer:
             layout, names = layout+OPTICS[0], names+OPTICS[1]
         return layout, names
 
-    def _place(self, vertices, casters, main, pose):
-        """Upload a pose and draw its shadow map. pose releases the buffers. Returns the surface or None."""
+    def _place(self, vertices, casters, main, pose, sun):
+        """Upload a pose and draw its shadow map. pose releases the buffers. Returns the surface and casters or None."""
         ctx, programs = self.ctx, self.programs
 
         def own(obj):
@@ -499,10 +533,13 @@ class Renderer:
         ctx.depth_func = "<"
         self.shadow_target.use()
         self.shadow_target.clear(0, 0, 0, 0, depth=1)
+        surface = caster = None
         if casters is not None:
             buffer = own(ctx.buffer(casters.tobytes()))
-            own(ctx.vertex_array(programs["caster"], [(buffer, "3f", "point")])).render()
-        surface = None
+            caster = own(ctx.vertex_array(programs["caster"], [(buffer, "3f", "point")]))
+            if sun:
+                _set(programs["caster"], "lampBody", (0, 0, 0, 0))
+                caster.render()
         if len(vertices):
             buffer = own(ctx.buffer(vertices.tobytes()))
             # GLSL can optimise out any input unused by the shot (e.g. tag
@@ -510,7 +547,35 @@ class Renderer:
             layout, names = self._layout()
             surface = own(ctx.vertex_array(programs["surface"], [(buffer, layout, *names)],
                                            skip_errors=True))
-        return surface
+        self.shade = self.shadow
+        return surface, caster
+
+    def _look_from_lamp(self, caster, lamp, index):
+        """Draw what a point of the lamp sees in six directions. Its shadows belong to one subframe."""
+        points, part = self._soft
+        point, near = np.array(lamp[:3]) + points[index] * lamp[3], max(.002, .05 * lamp[3])
+        target = self.lamp_target
+        target.viewport = 0, 0, *target.size
+        target.use()
+        target.clear(depth=1)
+        if caster is not None:
+            side = target.size[1] // 2
+            self.ctx.enable_only(gl.DEPTH_TEST)
+            _set(caster.program, "lampBody", (*lamp[:3], 1.01 * lamp[3]))
+            for face in range(6):
+                axis, sign = face % 3, 1 - face // 3 * 2
+                matrix = np.zeros((4, 4))
+                matrix[0, (axis + 1) % 3] = matrix[1, (axis + 2) % 3] = 1
+                matrix[2, axis] = matrix[3, axis] = sign
+                matrix[:, 3] = -matrix[:, :3] @ point
+                matrix[2, 3] -= 2 * near  # nothing is too far away
+                self.view_buffer.write(matrix.T.astype("f4").tobytes(), offset=128)
+                target.viewport = axis * side, face // 3 * side, side, side
+                caster.render()
+        for program in self._compiled.values():
+            _set(program, "lampPoint", (*point, part * lamp[3]))
+            _set(program, "lampNear", near)
+        self.shade = self.lamp_map
 
     def _part(self, vertices, idle):
         """Split rows into solids and glass that refracts. The glass is None without any."""
@@ -579,7 +644,7 @@ class Renderer:
         # without smoke keep the target they always had.
         kind = "f2" if smoke else self._kind
         self.color, self.camera_target, self.resolved = self._camera(kind)
-        self.shadow.use(0)
+        self.shade.use(0)
         self.slopes.use(1)
 
         def draw_view(target, size, values, mirror):

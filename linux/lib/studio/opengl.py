@@ -44,7 +44,8 @@ FEATURES = {
 
     # Materials and light
     "figures": switch("matte", "shaded", help="Shade the skin, hair, eyes and clothes of generated characters."),
-    "area_light": switch("sun", "disk", help="Light surfaces from the lamp of a scene (area_position, area_radius)."),
+    "area_light": switch("sun", "disk", "soft", help="Light surfaces from the lamp of a scene (area_position, "
+                         "area_radius). Soft also casts its soft shadows, in film quality only."),
     "glass": switch("solid", "tint", "refract", help="Tint draws glass by its thickness in the colour of the sky, and "
                     "brushes metal. Refract also shows what is behind the glass, bent, if it is in the picture."),
 
@@ -53,6 +54,7 @@ FEATURES = {
 FILM = "subframes", "shutter", "exposure", "aperture"  # any of these above or below zero needs the film path
 
 LENS = 16  # subframes for lens blur. The Mac's 8 leaves steps in edges blurred over more than about 6 pixels.
+           # Soft shadows of the lamp start with as many.
 
 
 def film(args):
@@ -60,14 +62,16 @@ def film(args):
     aperture = args.get("aperture", 0)
     if "focus" in args and not aperture:
         raise Problem("focus", "Choose a positive aperture in mm to use a focus distance")
-    used = [name for name in FILM if args.get(name)]
+    used, soft = [name for name in FILM if args.get(name)], args.get("area_light") == "soft"
     quality = args.get("quality", "film" if used else "standard")
     if quality == "standard":
         if used:
             raise Problem("quality", f"Choose film, or leave quality out, to use {' and '.join(used)}")
+        if soft:
+            raise Problem("area_light", "Soft shadows need film quality. Add quality=film, or choose disk")
         return args
     preset = PRESETS["film"] if "quality" in args else {}
-    subframes = args.get("subframes", LENS if aperture else
+    subframes = args.get("subframes", LENS if aperture or soft else
                          preset.get("subframes", 4 if args.get("shutter") else 1))
     if subframes == 1 and (aperture or args.get("shutter")):
         raise Problem("subframes", "Choose at least 2 subframes for shutter motion or lens blur")
