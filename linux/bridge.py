@@ -4,6 +4,8 @@ Linux adaptation of Bridge 0.1.0rc6 bridge.py by Nick (Copyright 2026 Nick, Apac
 Runs the original, unmodified Reach passes and GLSL shaders through the original
 Ashen Core renderer on an EGL context. Adds the Mac fork's 60 fps frame plan,
 take folders, receipts and MP4 export.
+Modified 2026-12-23 by qxp1X, unofficial Linux work: a choice of movie encoder and a device line with
+the rendering mode.
 """
 import argparse
 import hashlib
