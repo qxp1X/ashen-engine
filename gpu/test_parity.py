@@ -1,0 +1,58 @@
+"""Hold the Warp renderer to the OpenGL renderer's picture.
+
+  python -I -B gpu/test_parity.py --device cpu
+
+The pictures in gpu/references came from the OpenGL renderer on Mesa's software
+device. gpu/README.md has the commands. A change to linux/core.glsl that moves
+them needs new ones, and the same change in gpu/kernels.py.
+"""
+import argparse
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "gpu"), str(ROOT / "mac")]
+
+import parity
+
+# Largest mean difference in 8-bit steps, and largest share of pixels more than two steps off.
+# One sample puts both renderers on the pixel centre, so interiors have to agree to rounding.
+# The other limits sit a quarter to a third above what the shadow map (edge, shadow) and the
+# half-size reflection (mirror) cost when the references were drawn.
+FORMULA = (.02, .001)
+
+
+class Parity(unittest.TestCase):
+    def check(self, name, samples, **limits):
+        reference = ROOT / f"gpu/references/{name}-{samples}.png"
+        report = parity.compare(name, reference, self.device, samples)
+        for kind, (mean, over2) in limits.items():
+            with self.subTest(kind=kind, **report[kind]):
+                self.assertGreater(report[kind]["share"], .01)
+                self.assertLess(report[kind]["mean"], mean)
+                self.assertLess(report[kind]["over2"], over2)
+
+    def test_painted_colour_matches_everywhere(self):
+        self.check("portrait", 1, interior=FORMULA, edge=FORMULA)
+
+    def test_stone_shadow_and_sky(self):
+        self.check("meridian", 1, interior=FORMULA, edge=(.9, .05), shadow=(2.5, .14), mirror=(2.2, .31))
+
+    def test_metal_and_emission(self):
+        self.check("halo", 1, interior=FORMULA, edge=(1.8, .19), shadow=(3.7, .29))
+
+    def test_mirror_image_and_ripples(self):
+        self.check("water", 1, interior=FORMULA, edge=(.2, .01), mirror=(.5, .035))
+
+    def test_sample_pattern(self):
+        """Warp shades every sample, OpenGL each surface once per pixel. Outlines still line up."""
+        self.check("meridian", 4, interior=(.5, .06), edge=(2.5, .28))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--device", default="cuda:0")
+    args, rest = parser.parse_known_args()
+    Parity.device = args.device
+    unittest.main(argv=[sys.argv[0], *rest], verbosity=2)

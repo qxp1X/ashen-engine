@@ -77,15 +77,16 @@ def spread(values):
     return blocks.max(axis=(1, 3)) - blocks.min(axis=(1, 3))
 
 
-def classify(renderer, scene, camera):
+def classify(renderer, scene, camera, shadows=True):
     """Return {class: mask}. Each pixel belongs to exactly one class."""
-    vertices, casters = flatten(scene)
+    vertices, casters = flatten(scene, shadows)
     view = view_for(scene, camera, renderer.width/renderer.height)
     items = [o for o in scene.objects if not hasattr(o.mesh, "smoke")]
     owner = np.repeat(np.arange(len(items)), [triangle_count(o.mesh)*getattr(o, "count", 1) for o in items])
     device, shape = renderer._device, (renderer.height*GRID, renderer.width*GRID)
     # The shadow map covers the casters' box along the sun with this margin (linux/lib/ashen_core/renderer.py).
-    low, high = casters.min(axis=0), casters.max(axis=0)
+    solid = vertices[:, :3] if casters is None else casters
+    low, high = solid.min(axis=0), solid.max(axis=0)
     axes = view_matrix((low+high)/2 + unit(scene.sun.direction, "sun"), (low+high)/2)[:3, :3]
     span = np.linalg.norm(high - low)
     corners = np.array(np.meshgrid(*zip(low, high))).reshape(3, -1).T @ axes.T
@@ -131,9 +132,10 @@ def compare(name, reference, device, samples=4, save=None):
     reference = np.asarray(Image.open(reference).convert("RGB"))
     height, width = reference.shape[:2]
     scene, camera = frame(name)
+    shadows = SCENES[name].get("shadows", True)
     with Renderer(width, height, samples=samples, device=device) as renderer:
-        ours = renderer.render(scene, camera)
-        masks = classify(renderer, scene, camera)
+        ours = renderer.render(scene, camera, shadows=shadows)
+        masks = classify(renderer, scene, camera, shadows)
     if save:
         gap = np.abs(ours.astype(int) - reference.astype(int))
         colours = {"interior": (0, 0, 0), "edge": (255, 255, 255), "shadow": (255, 160, 0), "mirror": (0, 120, 255)}

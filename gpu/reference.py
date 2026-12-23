@@ -11,19 +11,30 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-SCENES = {"meridian": 2.5}  # seconds into each scene
+# at      seconds into the scene
+# source  the built-in Core scene or example, if it is not the name itself
+# subject an object of an example to fill the picture with
+# shadows a shadow map draws a face mostly in its own blur, which would hide the paint
+# mirror  size of OpenGL's reflected picture. It normally draws half of each side
+SCENES = {"meridian": dict(at=2.5), "halo": dict(at=1.0),
+          "portrait": dict(source="person", at=.8, subject="hero.head", shadows=False),
+          "water": dict(source="meridian", at=2.5, shadows=False, mirror=8)}
 SHADOW = 1536  # texels along one side of the OpenGL shadow map
 
 
-def frame(name, time=None):
+def frame(name):
     """A built-in Core scene or a data-only example, posed at one time."""
-    time = SCENES[name] if time is None else time
-    path = ROOT / "examples" / f"{name}.json"
-    if path.is_file():
-        from studio.scene import Shot
-        return Shot(json.loads(path.read_text())).frame(time)
-    from ashen_core.examples import SCENES as core
-    return core[name](time)
+    options = SCENES[name]
+    source, time, subject = options.get("source", name), options["at"], options.get("subject")
+    path = ROOT / "examples" / f"{source}.json"
+    if not path.is_file():
+        from ashen_core.examples import SCENES as core
+        return core[source](time)
+    from studio.scene import Shot, reframe
+    shot = Shot(json.loads(path.read_text()))
+    if subject:
+        shot = Shot(reframe(shot, subject, time, .8, 16/9))
+    return shot.frame(time)
 
 
 def main():
@@ -34,12 +45,25 @@ def main():
     parser.add_argument("--samples", type=int, default=4)
     parser.add_argument("--shadow-size", type=int, default=SHADOW)
     args = parser.parse_args()
+    options = SCENES[args.scene]
+    mirror = options.get("mirror", .5)
     sys.path[:0] = [str(ROOT / "linux"), str(ROOT / "linux/lib"), str(ROOT / "mac")]
     import gl
     gl.install()
     from ashen_core import Renderer, save_png
-    with Renderer(args.width, args.width*9//16, args.shadow_size, args.samples) as renderer:
-        save_png(args.output, renderer.render(*frame(args.scene)))
+
+    class Reference(Renderer):
+        def _mirror_target(self, *kind):
+            # The renderer halves its own size here. Let a scene ask for a sharper reflection.
+            size = self._size
+            self._size = tuple(round(2*mirror*n) for n in size)
+            try:
+                return super()._mirror_target(*kind)
+            finally:
+                self._size = size
+
+    with Reference(args.width, args.width*9//16, args.shadow_size, args.samples) as renderer:
+        save_png(args.output, renderer.render(*frame(args.scene), shadows=options.get("shadows", True)))
         print(json.dumps(renderer.device))
 
 
