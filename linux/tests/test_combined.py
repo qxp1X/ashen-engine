@@ -212,6 +212,26 @@ class Light(unittest.TestCase):
                 kept, fresh = (r.submit(poses(token), 0)() for token in (lambda: still, object))
             np.testing.assert_array_equal(kept, fresh)
 
+    def test_the_sun_may_move_while_geometry_stays(self):
+        """Its shadow map is drawn again although the triangles are the same."""
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        def poses(token, *suns):
+            for sun in suns:
+                s = Stage(0, 1)
+                s.camera((0, -4, 3), (0, 0, .3), 45)
+                s.light(sun, 3, ambient=.2, fog=0)
+                s.add("box", "#bbbbbb", (0, 0, -.1), (6, 6, .1), roughness=1)
+                s.add("box", "#cc7722", (0, 0, 0), (.4, .4, 1))
+                s.scene._static_token = token()
+                yield s.scene, s.view
+        still, east, west = object(), (.8, -.2, .6), (-.8, -.2, .6)
+        with Renderer(*SIZE, 256, 1, features={"quality": 1}, values={"subframes": 2}) as r:
+            kept, fresh, before = (r.submit(poses(token, east, sun), 0)().astype(int)
+                                   for token, sun in ((lambda: still, west), (object, west), (lambda: still, east)))
+        np.testing.assert_array_equal(kept, fresh)
+        self.assertGreater((gap(kept, before) > 20).mean(), .01)  # the second shadow
+
     def test_glass_and_metal_settle_with_subframes(self):
         """More subframes smooth edges. They do not shift the brightness of glass or its rim."""
         make = lambda: stage(person=False, smoke=False, water=False)
