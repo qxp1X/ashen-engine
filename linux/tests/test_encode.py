@@ -1,0 +1,349 @@
+"""Checks for movie export. Run with ./run.sh test.
+
+Real encodes use libx264 on the CPU. Everything about NVENC runs against small shell
+scripts that answer like FFmpeg, so no test needs or touches a graphics card.
+"""
+from contextlib import redirect_stderr
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from time import monotonic, sleep
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+for folder in ("mac", "linux/lib", "linux"):
+    if str(ROOT / folder) not in sys.path:
+        sys.path.insert(0, str(ROOT / folder))
+
+import encode
+
+WIDTH, HEIGHT, FPS, FRAMES = 320, 180, 12, 30
+
+
+def moving():
+    """Frames in which every pixel changes."""
+    y, x = np.mgrid[:HEIGHT, :WIDTH]
+    for i in range(FRAMES):
+        yield np.dstack(((x + i*5) % 256, (y + i*3) % 256, (x + y + i*7) % 256)).astype(np.uint8)
+
+
+def builds():
+    """The bundled FFmpeg and the system's, if it is another one."""
+    import imageio_ffmpeg
+    return {str(Path(p).resolve()) for p in (imageio_ffmpeg.get_ffmpeg_exe(), shutil.which("ffmpeg", path=os.defpath))
+            if p}
+
+
+class Fresh(unittest.TestCase):
+    """Every test gets its own folder and its own link folder, and leaves .build alone."""
+
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.folder = Path(holder.name)
+        for change in (patch.dict(os.environ), patch.object(encode, "BIN", self.folder / "linux-bin")):
+            change.start()
+            self.addCleanup(change.stop)
+        for name in ("ASHEN_FFMPEG", "ASHEN_ENCODER"):
+            os.environ.pop(name, None)
+        # A test that means NVENC says so. Nothing here may reach a real card.
+        os.environ["ASHEN_ENCODER"] = "libx264"
+        self.forget()
+        self.addCleanup(self.forget)
+
+    def forget(self):
+        for cached in (encode.ffmpeg, encode._build, encode._problem):
+            cached.cache_clear()
+
+
+class RealMovies(Fresh):
+    def test_every_ffmpeg_keeps_the_colour_tags(self):
+        """FFmpeg 8 drops primaries and transfer that are only given as output options."""
+        for exe in builds():
+            os.environ["ASHEN_FFMPEG"] = exe
+            self.forget()
+            for codec, name, pixels in (("h264", "film.mp4", "yuv420p(tv, bt709, progressive)"),
+                                        ("prores", "film.mov", "yuv422p10le(bt709, progressive)")):
+                with self.subTest(ffmpeg=exe, codec=codec), tempfile.TemporaryDirectory(dir=self.folder) as out:
+                    path = encode.write(Path(out) / name, moving(), FPS, WIDTH, HEIGHT, codec)
+                    # Naming bt709 once means matrix, primaries and transfer all carry it.
+                    shown = subprocess.run([exe, "-nostdin", "-hide_banner", "-i", str(path)],
+                                           capture_output=True, text=True).stderr
+                    self.assertIn(pixels, shown)
+
+
+    @unittest.skipUnless(shutil.which("ffprobe"), "needs ffprobe")
+    def test_libx264_movie(self):
+        for exe in builds():
+            os.environ["ASHEN_FFMPEG"] = exe
+            self.forget()
+            with self.subTest(ffmpeg=exe), tempfile.TemporaryDirectory(dir=self.folder) as out:
+                path = encode.write(Path(out) / "film.mp4", moving(), FPS, WIDTH, HEIGHT)
+                data = json.loads(subprocess.run(
+                    ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-show_entries",
+                     "frame=pict_type,key_frame", "-of", "json", str(path)],
+                    check=True, capture_output=True).stdout)
+                video = data["streams"][0]
+                self.assertEqual({k: video[k] for k in (
+                    "codec_name", "profile", "pix_fmt", "color_range", "color_space", "color_transfer",
+                    "color_primaries", "width", "height", "has_b_frames", "r_frame_rate")},
+                    dict(codec_name="h264", profile="High", pix_fmt="yuv420p", color_range="tv", color_space="bt709",
+                         color_transfer="bt709", color_primaries="bt709", width=WIDTH, height=HEIGHT,
+                         has_b_frames=0, r_frame_rate=f"{FPS}/1"))
+                kinds = [frame["pict_type"] for frame in data["frames"]]
+                self.assertEqual(len(kinds), FRAMES)
+                self.assertNotIn("B", kinds)
+                self.assertEqual([i for i, f in enumerate(data["frames"]) if f["key_frame"]], [0, 2*FPS])
+                tags = {**video["tags"], **data["format"]["tags"]}
+                self.assertNotIn("creation_time", tags)
+                self.assertNotIn("/", "".join(tags.values()))
+
+
+class Fakes(Fresh):
+    """FFmpeg stand-ins on a PATH of their own."""
+
+    MOVIE = '/bin/cat >/dev/null; for last; do :; done; echo movie >"$last"'
+
+    def setUp(self):
+        super().setUp()
+        os.environ["PATH"] = str(self.folder / "nothing")
+        os.environ["ASHEN_ENCODER"] = ""
+
+    def fake(self, name, version, encoders, body=MOVIE):
+        exe = self.folder / name / "ffmpeg"
+        exe.parent.mkdir()
+        listing = "".join(f" V....D {e:20} words\n" for e in encoders.split())
+        exe.write_text(f"""#!/bin/sh
+echo "$*" >>"{exe.parent}/log"
+case "$*" in
+-version) echo "ffmpeg version {version} Copyright (c) the FFmpeg developers";;
+*-encoders) echo "{listing}";;
+*) {body};;
+esac
+""")
+        exe.chmod(0o755)
+        return str(exe)
+
+    def install(self, bundled, system=None):
+        """Offer one script as the pinned build and maybe another on PATH."""
+        change = patch("imageio_ffmpeg.get_ffmpeg_exe", return_value=bundled)
+        change.start()
+        self.addCleanup(change.stop)
+        if system:
+            os.environ["PATH"] = str(Path(system).parent)
+
+    def calls(self, exe):
+        log = Path(exe).parent / "log"
+        return log.read_text().splitlines() if log.exists() else []
+
+    def encodes(self, exe):
+        return [line for line in self.calls(exe) if "pipe:0" in line]
+
+    def select(self, encoder=None, codec="h264", size=(64, 36), fps=30):
+        return encode.select(codec, encoder, *size, fps)
+
+
+class Selection(Fakes):
+    def test_default(self):
+        self.assertEqual(encode.requested(), encode.DEFAULT)
+        self.assertIn(encode.DEFAULT, encode.ENCODERS)
+
+    def test_auto_finds_the_ffmpeg_that_has_nvenc(self):
+        bundled, system = self.fake("a", "7.0", "libx264"), self.fake("b", "8.0", "libx264 h264_nvenc")
+        self.install(bundled, system)
+        choice = self.select("auto")
+        self.assertEqual((choice.name, choice.ffmpeg), ("h264_nvenc", system))
+        self.assertEqual(choice.report(),
+                         dict(encoder="h264_nvenc", encoder_requested="auto", ffmpeg_version="8.0"))
+        self.select("auto")
+        self.assertEqual(len(self.encodes(system)), 1, "one test encode per process and format")
+        self.select("auto", size=(128, 72))
+        self.assertIn("-s 128x72", self.encodes(system)[1], "the test uses the size of the movie")
+
+    def test_auto_never_picks_hevc(self):
+        self.install(self.fake("a", "8.0", "libx264 hevc_nvenc"))
+        self.assertEqual(self.select("auto").name, "libx264")
+
+    def test_auto_falls_back_and_says_why(self):
+        for name, encoders, body, words in (
+                ("none", "libx264", self.MOVIE, "FFmpeg 8.0 has no h264_nvenc"),
+                ("driver", "libx264 h264_nvenc",
+                 "echo '[h264_nvenc @ 0x1] Cannot load libnvidia-encode.so.1' >&2; exit 1",
+                 "the driver library libnvidia-encode.so.1 is missing"),
+                ("session", "libx264 h264_nvenc",
+                 "echo '[h264_nvenc @ 0x1] OpenEncodeSessionEx failed: out of memory (10): (no details)' >&2; exit 1",
+                 "the card opened no encoder session (out of memory)"),
+                ("old", "libx264 h264_nvenc",
+                 "echo '[h264_nvenc @ 0x1] Driver does not support the required nvenc API version. Required: 13.0' >&2; exit 1",
+                 "the NVIDIA driver is too old for it"),
+                ("empty", "libx264 h264_nvenc", "/bin/cat >/dev/null", "exit code 0 and no movie")):
+            with self.subTest(name):
+                self.forget()
+                self.install(self.fake(name, "8.0", encoders, body))
+                choice = self.select("auto")
+                self.assertEqual((choice.name, choice.requested), ("libx264", "auto"))
+                self.assertIn(words, str(choice))
+                self.assertNotIn("\n", str(choice))
+
+    def test_named_encoder_stops_when_it_does_not_work(self):
+        bundled = self.fake("a", "7.0", "libx264")
+        self.install(bundled)
+        with self.assertRaisesRegex(RuntimeError, "FFmpeg 7.0 has no h264_nvenc.*bundled FFmpeg comes without NVENC"):
+            self.select("h264_nvenc")
+        self.forget()
+        self.install(bundled, self.fake("b", "8.0", "hevc_nvenc", "echo 'No capable devices found' >&2; exit 1"))
+        with self.assertRaisesRegex(RuntimeError, "Cannot use hevc_nvenc.*no card here"):
+            self.select("hevc_nvenc")
+
+    def test_link_folder_is_not_the_system_ffmpeg(self):
+        bundled, system = self.fake("a", "7.0", "libx264"), self.fake("b", "8.0", "libx264")
+        self.install(bundled, system)
+        encode.ffmpeg()
+        self.assertEqual(shutil.which("ffmpeg"), str(encode.BIN / "ffmpeg"))
+        self.assertEqual(encode.candidates(), [bundled, system])
+
+    def test_own_ffmpeg_is_the_only_one_asked(self):
+        mine, other = self.fake("a", "7.0", "libx264"), self.fake("b", "8.0", "libx264 h264_nvenc")
+        self.install(other, other)
+        os.environ["ASHEN_FFMPEG"] = mine
+        self.assertEqual(self.select("auto").ffmpeg, mine)
+        self.assertEqual(self.calls(other), [])
+
+    def test_argument_beats_environment(self):
+        self.install(self.fake("a", "8.0", "libx264 h264_nvenc"))
+        os.environ["ASHEN_ENCODER"] = "h264_nvenc"
+        self.assertEqual(self.select().name, "h264_nvenc")
+        self.assertEqual(self.select("libx264").name, "libx264")
+        os.environ["ASHEN_ENCODER"] = "nvenc"
+        with self.assertRaisesRegex(ValueError, "Choose auto, libx264"):
+            self.select()
+
+    def test_prores_has_its_own_encoder(self):
+        self.install(self.fake("a", "7.0", "libx264 prores_ks"))
+        os.environ["ASHEN_ENCODER"] = "h264_nvenc"
+        self.assertEqual(self.select(codec="prores").name, "prores_ks")
+        with self.assertRaisesRegex(ValueError, "ProRes"):
+            self.select("libx264", codec="prores")
+
+    def test_hanging_test_encode_is_stopped_with_its_children(self):
+        self.install(self.fake("a", "8.0", "libx264 h264_nvenc",
+                               f'/bin/sleep 60 & echo $! >"{self.folder}/child"; wait'))
+        start = monotonic()
+        with patch.object(encode, "PATIENCE", 1):
+            choice = self.select("auto")
+        self.assertLess(monotonic()-start, 10)
+        self.assertEqual(choice.name, "libx264")
+        self.assertIn("no answer within 1 seconds", choice.note)
+        child = Path("/proc", (self.folder / "child").read_text().strip(), "stat")
+        for _ in range(50):
+            # Killed children stay listed as zombies until init collects them.
+            if not child.exists() or child.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                return
+            sleep(.1)
+        self.fail("The hanging process is still running")
+
+
+class Commands(unittest.TestCase):
+    """The complete argument lists, so a change to one is a decision."""
+    maxDiff = None
+    START = ("/x/ffmpeg -nostdin -hide_banner -loglevel error -y -f rawvideo -pix_fmt rgb24 -s 1920x1080 "
+             "-framerate 30 -i pipe:0 -an -map_metadata -1 -vf scale=out_color_matrix=bt709:out_range=tv:"
+             "flags=accurate_rnd+full_chroma_int,setparams=range=tv:colorspace=bt709:color_primaries=bt709:"
+             "color_trc=bt709,format=")
+    RATE = ("-b:v 26391272 -maxrate 39586908 -bufsize 52782544 -g 60 -bf 0 -movflags +faststart -f mp4 out")
+    NVENC = "-preset p6 -tune hq -rc vbr -multipass fullres -spatial-aq 1"
+
+    def check(self, encoder, words):
+        self.assertEqual(" ".join(encode.command("/x/ffmpeg", encoder, "out", 30, 1920, 1080)), self.START+words)
+
+    def test_libx264(self):
+        self.check("libx264", f"yuv420p -c:v libx264 -profile:v high -preset medium {self.RATE}")
+
+    def test_h264_nvenc(self):
+        self.check("h264_nvenc", f"yuv420p -c:v h264_nvenc -profile:v high {self.NVENC} {self.RATE}")
+
+    def test_hevc_nvenc(self):
+        self.check("hevc_nvenc", f"yuv420p -c:v hevc_nvenc -profile:v main -tag:v hvc1 {self.NVENC} {self.RATE}")
+
+    def test_prores(self):
+        self.check("prores_ks", "yuv422p10le -c:v prores_ks -profile:v 2 -vendor apl0 -f mov out")
+
+
+class Movies(Fakes):
+    SCENE = {"version": "1", "duration": .25, "camera": {"eye": [0, -4, 1], "target": [0, 0, 0]},
+             "materials": {"red": {"color": "#cc2211"}}, "objects": {"ball": {"shape": "sphere", "material": "red"}}}
+
+    def render(self, **args):
+        """A six-frame Studio movie. Returns the tool result and the receipt, if there is one."""
+        from studio import agent, render
+        from studio.opengl import OpenGLStudio
+        takes = self.folder / "takes"
+        takes.mkdir(exist_ok=True)
+        with patch.object(render, "TAKES", takes), patch.object(agent, "STORE", takes / "scenes"), \
+                patch.dict(render.SIZES, draft=(64, 36)), redirect_stderr(io.StringIO()) as self.said:
+            result = agent.tool_result("ashen_render", {"scene": self.SCENE, "size": "draft", "fps": 24, **args},
+                                       backend=OpenGLStudio())
+        receipts = list(takes.glob("shot-*/receipt.json"))
+        return result, json.loads(receipts[0].read_text()) if receipts else None
+
+    def test_receipt_names_the_encoder(self):
+        nvenc = self.fake("a", "8.0", "libx264 h264_nvenc hevc_nvenc")
+        self.install(nvenc)
+        os.environ["ASHEN_ENCODER"] = "auto"
+        result, receipt = self.render()
+        self.assertFalse(result["isError"], result)
+        facts = {k: receipt["plan"][k] for k in ("codec", "encoder", "encoder_requested", "ffmpeg_version")}
+        self.assertEqual(facts, dict(codec="h264", encoder="h264_nvenc", encoder_requested="auto", ffmpeg_version="8.0"))
+        self.assertEqual(self.said.getvalue().strip(), "Encoder h264_nvenc · FFmpeg 8.0")
+        self.assertEqual(len(self.encodes(nvenc)), 2, "one test and one movie")
+
+    def test_hevc_receipt(self):
+        self.install(self.fake("a", "8.0", "libx264 hevc_nvenc"))
+        os.environ["ASHEN_ENCODER"] = "hevc_nvenc"
+        _, receipt = self.render()
+        self.assertEqual((receipt["codec"], receipt["plan"]["format"]), ("hevc", "HEVC SDR MP4"))
+
+    def test_studio_stops_before_the_first_frame(self):
+        self.install(self.fake("a", "7.0", "libx264"))
+        os.environ["ASHEN_ENCODER"] = "h264_nvenc"
+        result, receipt = self.render()
+        self.assertTrue(result["isError"])
+        self.assertEqual(json.loads(result["content"][0]["text"])["path"], "encoder")
+        self.assertEqual(list((self.folder / "takes").glob("shot-*")), [])
+
+    def test_dry_run_starts_nothing(self):
+        exe = self.fake("a", "8.0", "libx264 h264_nvenc")
+        self.install(exe)
+        os.environ["ASHEN_ENCODER"] = "auto"
+        result, _ = self.render(dry_run=True)
+        self.assertEqual(json.loads(result["content"][0]["text"])["plan"]["encoder"], "auto")
+        self.assertEqual(self.calls(exe), [])
+
+    def test_bridge_stops_before_the_first_frame(self):
+        import bridge
+        self.install(self.fake("a", "7.0", "libx264"))
+        with patch.object(bridge, "verify"), patch.object(bridge, "flight", side_effect=AssertionError), \
+                redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit) as stop:
+            bridge.main(["preview", "--encoder", "h264_nvenc"])
+        self.assertEqual(stop.exception.code, 1)
+        self.assertIn("Cannot use h264_nvenc: FFmpeg 7.0 has no h264_nvenc.", said.getvalue())
+
+    def test_encoder_that_dies_publishes_nothing(self):
+        self.install(self.fake("a", "7.0", "libx264", "/usr/bin/head -c 1000 >/dev/null; echo boom >&2; exit 3"))
+        out = self.folder / "out"
+        out.mkdir()
+        with self.assertRaisesRegex(RuntimeError, "could not write the movie. boom"):
+            encode.write(out / "film.mp4", moving(), FPS, WIDTH, HEIGHT, encoder="libx264")
+        self.assertEqual(list(out.iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

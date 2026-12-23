@@ -4,14 +4,22 @@ Replaces the Mac VideoToolbox writer (mac/metal/Encode.mm) with the same
 settings: High profile H.264, BT.709 colour tags, no B-frames, a keyframe every
 two seconds and about 26 Mbps at 1080p30. FFmpeg comes from ASHEN_FFMPEG, the
 pinned imageio-ffmpeg build installed by ./run.sh, or the system PATH.
+
+ASHEN_ENCODER or --encoder picks the encoder. auto uses an NVIDIA card (NVENC) if a
+short test encode works and libx264 otherwise.
 """
 import argparse
+from contextlib import suppress
+from dataclasses import dataclass
 from functools import cache
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 
 import numpy as np
@@ -19,6 +27,26 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / ".build" / "linux-bin"
+ENCODERS = ("auto", "libx264", "h264_nvenc", "hevc_nvenc")
+DEFAULT = "auto"
+PATIENCE = 20  # seconds for FFmpeg to answer or finish a test encode
+
+
+@dataclass(frozen=True)
+class Encoder:
+    """An encoder that works here, and the FFmpeg that has it."""
+    name: str
+    requested: str
+    ffmpeg: str
+    version: str
+    note: str = ""
+
+    def report(self):
+        """For plans and receipts. Holds no paths."""
+        return dict(encoder=self.name, encoder_requested=self.requested, ffmpeg_version=self.version)
+
+    def __str__(self):
+        return f"Encoder {self.name} · FFmpeg {self.version}" + (f" · {self.note}" if self.note else "")
 
 
 @cache
@@ -32,7 +60,7 @@ def ffmpeg():
         except (ImportError, RuntimeError):
             exe = shutil.which("ffmpeg")
     if not exe or not Path(exe).is_file():
-        raise RuntimeError("FFmpeg is unavailable. Rerun ./run.sh setup or install ffmpeg. The PNGs are safe.")
+        raise RuntimeError("FFmpeg is unavailable. Rerun ./run.sh setup or install ffmpeg.")
     exe = str(Path(exe).resolve())
     # The shared soundtrack helper looks for `ffmpeg` on PATH.
     BIN.mkdir(parents=True, exist_ok=True)
@@ -51,32 +79,140 @@ def bitrate(width, height, fps):
     return min(max(14 * width * height * fps // 33, 2_000_000), 80_000_000)
 
 
-def command(destination, fps, width, height, codec="h264"):
-    base = [ffmpeg(), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+def command(exe, encoder, destination, fps, width, height):
+    base = [exe, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-framerate", str(fps),
-            "-i", "pipe:0", "-an", "-map_metadata", "-1",
-            "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"]
-    scale = "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int"
-    if codec == "prores":
+            "-i", "pipe:0", "-an", "-map_metadata", "-1"]
+    # Tag the frames themselves. FFmpeg 8 ignores -color_primaries and -color_trc on the output.
+    scale = ("scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,"
+             "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709")
+    if encoder == "prores_ks":
         return base + ["-vf", scale + ",format=yuv422p10le", "-c:v", "prores_ks", "-profile:v", "2",
                        "-vendor", "apl0", "-f", "mov", str(destination)]
     rate = bitrate(width, height, fps)
-    return base + ["-vf", scale + ",format=yuv420p", "-c:v", "libx264", "-profile:v", "high",
-                   "-preset", "medium", "-b:v", str(rate), "-maxrate", str(rate * 3 // 2),
-                   "-bufsize", str(rate * 2), "-g", str(fps * 2), "-bf", "0",
+    nvenc = ["-preset", "p6", "-tune", "hq", "-rc", "vbr", "-multipass", "fullres", "-spatial-aq", "1"]
+    style = {"libx264": ["-profile:v", "high", "-preset", "medium"],
+             "h264_nvenc": ["-profile:v", "high", *nvenc],
+             "hevc_nvenc": ["-profile:v", "main", "-tag:v", "hvc1", *nvenc]}[encoder]
+    return base + ["-vf", scale + ",format=yuv420p", "-c:v", encoder, *style, "-b:v", str(rate),
+                   "-maxrate", str(rate * 3 // 2), "-bufsize", str(rate * 2), "-g", str(fps * 2), "-bf", "0",
                    "-movflags", "+faststart", "-f", "mp4", str(destination)]
 
 
-def write(destination, frames, fps, width, height, codec="h264"):
-    """Encode an iterable of top-down RGB8 frames and atomically publish the file."""
+def _run(args, data=None):
+    """Run FFmpeg with a time limit. Returns its exit code (None if it never finished), output and errors."""
+    try:
+        process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   start_new_session=True)
+    except OSError as exc:
+        return None, "", exc.strerror
+    try:
+        out, error = process.communicate(data, timeout=PATIENCE)
+    except BaseException as exc:
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)  # with anything it started
+        process.communicate()
+        if not isinstance(exc, subprocess.TimeoutExpired):
+            raise
+        return None, "", f"no answer within {PATIENCE} seconds"
+    return process.returncode, out.decode(errors="replace"), error.decode(errors="replace")
+
+
+@cache
+def _build(exe):
+    """The version of an FFmpeg and the names of its encoders."""
+    match = re.match(r"ffmpeg version (\S+)", _run([exe, "-version"])[1])
+    listing = _run([exe, "-nostdin", "-hide_banner", "-encoders"])[1]
+    return match[1] if match else "unknown", frozenset(re.findall(r"^ V\S* (\S+)", listing, re.M))
+
+
+def _reason(code, error):
+    """The cause of a failed test encode in a few words."""
+    lines = [re.sub(r"^(\[[^\]]*\] )+", "", line).strip() for line in error.splitlines() if line.strip()]
+    for pattern, meaning in ((r"Cannot load (\S+)", "the driver library {} is missing"),
+                             (r"(nvenc API version|required Nvidia driver)", "the NVIDIA driver is too old for it"),
+                             (r"OpenEncodeSessionEx failed: ([^(]+)", "the card opened no encoder session ({})"),
+                             (r"(No capable devices)", "no card here can encode this size")):
+        for line in lines:
+            if match := re.search(pattern, line):
+                return meaning.format(match[1].strip())
+    return lines[-1] if lines else f"exit code {code} and no movie"
+
+
+@cache
+def _problem(exe, encoder, width, height, fps):
+    """Why this FFmpeg cannot use an encoder, or "" if it can. NVENC has to encode four real frames."""
+    version, names = _build(exe)
+    if encoder not in names:
+        return f"FFmpeg {version} has no {encoder}"
+    if not encoder.endswith("_nvenc"):
+        return ""
+    ramp = np.add.outer(np.arange(height), np.arange(width))
+    frames = b"".join(np.repeat((ramp + 40*i).astype(np.uint8), 3).tobytes() for i in range(4))
+    with tempfile.TemporaryDirectory(prefix="ashen-") as folder:
+        path = Path(folder) / "test.mp4"
+        code, _, error = _run(command(exe, encoder, path, fps, width, height), frames)
+        if code == 0 and path.is_file() and path.stat().st_size:
+            return ""
+    return f"{encoder} in FFmpeg {version} failed a test encode, {_reason(code, error)}"
+
+
+def candidates():
+    """Every FFmpeg worth asking, best first. ASHEN_FFMPEG is the only one if set."""
+    found = [ffmpeg()]
+    if not os.environ.get("ASHEN_FFMPEG"):
+        # ffmpeg() puts its own link folder on PATH. Look past it for the system's build.
+        folders = [p for p in os.environ.get("PATH", "").split(os.pathsep)
+                   if p and os.path.realpath(p) != os.path.realpath(BIN)]
+        system = shutil.which("ffmpeg", path=os.pathsep.join(folders))
+        if system and str(Path(system).resolve()) not in found:
+            found.append(str(Path(system).resolve()))
+    return found
+
+
+def requested(codec="h264", encoder=None):
+    """The encoder someone asked for: the argument, then ASHEN_ENCODER, then the default."""
+    if codec == "prores":
+        if encoder:
+            raise ValueError("ProRes has its own encoder. Choose one only for MP4 movies.")
+        return "prores_ks"
+    name = encoder or os.environ.get("ASHEN_ENCODER") or DEFAULT
+    if name not in ENCODERS:
+        raise ValueError(f"Unknown encoder {name}. Choose {', '.join(ENCODERS)}.")
+    return name
+
+
+def select(codec, encoder, width, height, fps):
+    """Find a working encoder before any frame is drawn. auto falls back to libx264, a named one stops."""
+    wanted = requested(codec, encoder)
+    problems = []
+    for name in ("h264_nvenc", "libx264") if wanted == "auto" else (wanted,):
+        for exe in candidates():
+            problem = _problem(exe, name, width, height, fps)
+            if not problem:
+                return Encoder(name, wanted, exe, _build(exe)[0], "; ".join(problems))
+            problems.append(problem)
+    hint = ""
+    if wanted.endswith("_nvenc") and all(" has no " in p for p in problems):
+        hint = " The bundled FFmpeg comes without NVENC. Install your distribution's or set ASHEN_FFMPEG."
+    raise RuntimeError(f"Cannot use {wanted}: {'; '.join(problems)}.{hint}")
+
+
+def write(destination, frames, fps, width, height, codec="h264", encoder=None):
+    """Encode an iterable of top-down RGB8 frames and atomically publish the file.
+
+    encoder is a name, a result of select() or None for the user's choice.
+    """
     destination = Path(destination)
     if os.path.lexists(destination):
         raise FileExistsError(f"Keeping existing movie at {destination}.")
     if any(type(x) is not int or x <= 0 or x % 2 for x in (width, height)):
         raise ValueError("H.264 requires positive even frame dimensions.")
+    if not isinstance(encoder, Encoder):
+        encoder = select(codec, encoder, width, height, fps)
     with tempfile.TemporaryDirectory(prefix=".movie-", dir=destination.parent) as staging:
         temp = Path(staging) / destination.name
-        process = subprocess.Popen(command(temp, fps, width, height, codec),
+        process = subprocess.Popen(command(encoder.ffmpeg, encoder.name, temp, fps, width, height),
                                    stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         count = 0
         try:
@@ -98,7 +234,8 @@ def write(destination, frames, fps, width, height, codec="h264"):
                     process.stdin.close()
                 except BrokenPipeError:
                     pass
-        error = process.stderr.read().decode(errors="replace").strip()
+        with process.stderr as pipe:
+            error = pipe.read().decode(errors="replace").strip()
         if process.wait() or not count or not temp.is_file() or not temp.stat().st_size:
             raise RuntimeError(f"FFmpeg could not write the movie. {error}".strip())
         # Same filesystem. Never replace a movie that appeared during encoding.
@@ -110,7 +247,7 @@ def _plain(path: Path) -> bool:
     return path.is_file() and not path.is_symlink() and path.stat().st_nlink == 1
 
 
-def movie(directory, ordered_paths, fps, size):
+def movie(directory, ordered_paths, fps, size, encoder=None):
     """Encode the ordered PNGs of one take as Bridge-<fps>fps.mp4."""
     directory = Path(directory).resolve(strict=True)
     if type(fps) is not int or fps not in (6, 30, 60) or not ordered_paths:
@@ -127,10 +264,10 @@ def movie(directory, ordered_paths, fps, size):
             with Image.open(path) as image:
                 yield np.asarray(image.convert("RGB"))
 
-    return write(directory / f"Bridge-{fps}fps.mp4", frames(), fps, *size)
+    return write(directory / f"Bridge-{fps}fps.mp4", frames(), fps, *size, encoder=encoder)
 
 
-def from_take(directory: Path) -> Path:
+def from_take(directory: Path, encoder=None) -> Path:
     """Retry an interrupted encode without repeating the render."""
     directory = directory.resolve(strict=True)
     receipt = directory / "receipt.json"
@@ -156,14 +293,18 @@ def from_take(directory: Path) -> Path:
         if (entry["frame"] != index or entry["png"] != path.name
                 or len(entry["samples"]) != (1 if mode == "preview" else 8)):
             raise ValueError(f"Receipt does not match the frame plan at {path.name}.")
-    return movie(directory, paths, fps, (640, 360) if mode == "preview" else (1920, 1080))
+    size = (640, 360) if mode == "preview" else (1920, 1080)
+    encoder = select("h264", encoder, *size, fps)
+    print(encoder, file=sys.stderr, flush=True)
+    return movie(directory, paths, fps, size, encoder)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("directory", type=Path, help="A completed Bridge take containing receipt.json")
+    parser.add_argument("--encoder", choices=ENCODERS, help="Overrides ASHEN_ENCODER")
     args = parser.parse_args()
     try:
-        print(from_take(args.directory))
+        print(from_take(args.directory, args.encoder))
     except (OSError, TypeError, ValueError, KeyError, RuntimeError) as exc:
         parser.exit(1, f"MP4 export failed: {exc}\n")
