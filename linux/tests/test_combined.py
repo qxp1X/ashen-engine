@@ -230,7 +230,8 @@ class TenBits(unittest.TestCase):
                 frames.append(r.render(s.scene, s.view))
         shallow, deep = frames
         self.assertEqual((shallow.dtype, deep.dtype), (np.uint8, np.uint16))
-        self.assertLessEqual(np.abs(deep/257-shallow).max(), .51)  # the same picture, rounded less
+        # The same picture, rounded less. Direct3D may miss the nearest 8-bit level by .1, see test_film.
+        self.assertLessEqual(np.abs(deep/257-shallow).max(), .6*(1+1/257))
         glass = np.round(draw(stage(), TAGS)[..., 0]/255/.125) == GLASS
         self.assertGreater(len(np.unique(deep[glass])), 1.5*len(np.unique(shallow[glass])))
         try:
