@@ -1,11 +1,11 @@
 """Connect headless OpenGL and FFmpeg to the shared Studio shot loop.
 
 Modified 2026-12-23 by qxp1X, unofficial Linux work: image options of the backend, and film with
-the Mac's subframes, shutter, exposure, aperture and focus.
+the Mac's subframes, shutter, exposure, aperture and focus. Film can be exported with 10 bits.
 """
 from ashen_core.renderer import Renderer, capabilities
 from encode import write
-from .export import OPTION, Export
+from .export import CODEC, OPTION, Export
 from .headless import HeadlessStudio
 from .quality import PRESETS
 from .schema import Problem, choice, number
@@ -84,6 +84,7 @@ def stream(path, draw, frames, fps, width, height, *, hdr, encoder=None):
 class OpenGLStudio(Export, HeadlessStudio):
     name = "ashen-opengl"
     lighting = "raster"
+    codecs = {**HeadlessStudio.codecs, **CODEC}
     custom = "Use ./run.sh shot FILE.py for trusted Python geometry and GLSL hooks. See LINUX.md."
 
     def __init__(self):
@@ -127,7 +128,8 @@ class OpenGLStudio(Export, HeadlessStudio):
     def guide(self, base):
         return {**super().guide(base),
                 "quality": "SDR at native resolution. Use 1, 2 or 4 samples. Standard draws each frame once. "
-                           "Film draws it several times for motion blur. Export H.264 or ProRes.",
+                           "Film draws it several times for motion blur. Export H.264 or ProRes. With film, "
+                           "codec=hevc10 and ProRes carry 10 bits per channel.",
                 "film": "Four jittered subframes and a 180 degree shutter at the chosen fps. "
                         "Use shutter=0 for frozen motion. For lens blur try aperture=6 mm. Focus follows "
                         "camera.focus and its tracks, else the camera target."}

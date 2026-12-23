@@ -35,6 +35,22 @@ def moving():
         yield np.dstack(((x + i*5) % 256, (y + i*3) % 256, (x + y + i*7) % 256)).astype(np.uint8)
 
 
+def ramp(kind, low=.04, high=.14):
+    """Grey frames with a smooth, dark, slowly drifting ramp across the width. Banding shows here first."""
+    for i in range(6):
+        level = low + (high-low)*(np.arange(WIDTH)+.5)/WIDTH + .0005*i
+        row = np.round(level*np.iinfo(kind).max).astype(kind)
+        yield np.broadcast_to(row[None, :, None], (HEIGHT, WIDTH, 3))
+
+
+def luma(exe, path, pixels):
+    """Brightness codes of a movie as they are stored, (frames, height, width)."""
+    raw = subprocess.run([exe, "-nostdin", "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", pixels, "-"],
+                         check=True, capture_output=True).stdout
+    values = np.frombuffer(raw, "<u2" if "10" in pixels else np.uint8)
+    return values.reshape(6, -1)[:, :WIDTH*HEIGHT].reshape(6, HEIGHT, WIDTH).astype(int)
+
+
 def builds():
     """The bundled FFmpeg and the system's, if it is another one."""
     import imageio_ffmpeg
@@ -107,6 +123,70 @@ class RealMovies(Fresh):
                 self.assertNotIn("/", "".join(tags.values()))
 
 
+class TenBits(Fresh):
+    """The ramp goes through real encoders. Steps are counted in the decoded movie."""
+
+    def movie(self, exe, codec, name, kind, film=False):
+        os.environ["ASHEN_FFMPEG"] = exe
+        self.forget()
+        try:
+            encoder = encode.select(codec, None, WIDTH, HEIGHT, FPS, film)
+        except RuntimeError as reason:
+            self.skipTest(str(reason))
+        out = Path(tempfile.mkdtemp(dir=self.folder))
+        return encode.write(out / name, ramp(kind), FPS, WIDTH, HEIGHT, codec, encoder)
+
+    def test_a_dark_ramp_keeps_its_steps(self):
+        for exe in builds():
+            with self.subTest(ffmpeg=exe):
+                plain = luma(exe, self.movie(exe, "h264", "film.mp4", np.uint8), "yuv420p")
+                coarse = len(np.unique(plain[3, 90]))
+                for codec, name, pixels, step in (("hevc10", "film.mp4", "yuv420p10le", 2),
+                                                  ("prores", "film.mov", "yuv422p10le", 1)):
+                    fine = luma(exe, self.movie(exe, codec, name, np.uint16, film=True), pixels)
+                    self.assertGreater(len(np.unique(fine[3, 90])), 3.5*coarse, codec)
+                    # HEVC may move a pixel by a code or two when it compresses. ProRes has bits to spare.
+                    jumps = np.abs(np.diff(fine, axis=2))
+                    self.assertLessEqual(jumps.max(), step, codec)
+                    self.assertLess((jumps > 1).mean(), .001, codec)
+                    wanted = np.stack([64 + f[..., 0]/65535*876 for f in ramp(np.uint16)])
+                    self.assertLess(np.abs(fine-wanted).mean(), .6, codec)
+
+    def test_white_and_grey_keep_their_level(self):
+        """White is code 940. FFmpeg alone makes 943 of 16-bit white."""
+        for exe in builds():
+            for codec, name, pixels in (("hevc10", "film.mp4", "yuv420p10le"), ("prores", "film.mov", "yuv422p10le")):
+                for level in (1, .5, .1, 0):
+                    with self.subTest(ffmpeg=exe, codec=codec, level=level):
+                        flat = lambda kind: [np.full((HEIGHT, WIDTH, 3), round(level*65535), kind)]*6
+                        with patch(f"{__name__}.ramp", flat):
+                            path = self.movie(exe, codec, name, np.uint16, film=True)
+                        codes = luma(exe, path, pixels)
+                        self.assertLessEqual(np.abs(codes-(64+876*level)).max(), 1)
+
+    @unittest.skipUnless(shutil.which("ffprobe"), "needs ffprobe")
+    def test_files_say_what_they_are(self):
+        keys = ("codec_name", "profile", "codec_tag_string", "pix_fmt", "color_space", "color_transfer",
+                "color_primaries", "has_b_frames")
+        for exe in builds():
+            for codec, name, facts in (("hevc10", "film.mp4", ("hevc", "Main 10", "hvc1", "yuv420p10le")),
+                                       ("prores", "film.mov", ("prores", "Standard", "apcn", "yuv422p10le"))):
+                with self.subTest(ffmpeg=exe, codec=codec):
+                    path = self.movie(exe, codec, name, np.uint16, film=True)
+                    video = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path)],
+                                                      check=True, capture_output=True).stdout)["streams"][0]
+                    self.assertEqual(tuple(video[k] for k in keys), (*facts, "bt709", "bt709", "bt709", 0))
+                    if codec == "hevc10":
+                        self.assertEqual(video["color_range"], "tv")
+
+    def test_frames_are_never_padded_or_cut_down(self):
+        os.environ["ASHEN_FFMPEG"] = next(iter(builds()))
+        for codec, depth, kind in (("prores", 10, np.uint8), ("prores", 8, np.uint16), ("h264", 8, np.uint16)):
+            encoder = encode.Encoder("prores_ks" if codec == "prores" else "libx264", "", encode.ffmpeg(), "", "", depth)
+            with self.assertRaisesRegex(ValueError, "Expected uint"):
+                encode.write(self.folder / "film.mov", ramp(kind), FPS, WIDTH, HEIGHT, codec, encoder)
+
+
 class Fakes(Fresh):
     """FFmpeg stand-ins on a PATH of their own."""
 
@@ -117,7 +197,7 @@ class Fakes(Fresh):
         os.environ["PATH"] = str(self.folder / "nothing")
         os.environ["ASHEN_ENCODER"] = ""
 
-    def fake(self, name, version, encoders, body=MOVIE):
+    def fake(self, name, version, encoders, body=MOVIE, pixels="yuv420p yuv420p10le p010le yuv422p10le"):
         exe = self.folder / name / "ffmpeg"
         exe.parent.mkdir()
         listing = "".join(f" V....D {e:20} words\n" for e in encoders.split())
@@ -126,6 +206,7 @@ echo "$*" >>"{exe.parent}/log"
 case "$*" in
 -version) echo "ffmpeg version {version} Copyright (c) the FFmpeg developers";;
 *-encoders) echo "{listing}";;
+*encoder=*) echo "    Supported pixel formats: {pixels}";;
 *) {body};;
 esac
 """)
@@ -271,6 +352,39 @@ class Selection(Fakes):
         self.fail("The hanging process is still running")
 
 
+class TenBitSelection(Fakes):
+    def deep(self, encoder=None, codec="hevc10", film=True):
+        return encode.select(codec, encoder, 64, 36, 30, film)
+
+    def test_auto_tries_the_card_and_then_the_cpu(self):
+        self.install(self.fake("a", "7.0", "libx265"), self.fake("b", "8.0", "libx265 h264_nvenc hevc_nvenc"))
+        choice = self.deep("auto")
+        self.assertEqual((choice.name, choice.version, choice.depth), ("hevc_nvenc", "8.0", 10))
+        self.forget()
+        self.install(self.fake("c", "8.0", "libx264 libx265 hevc_nvenc", "echo 'No capable devices found' >&2; exit 1"))
+        os.environ["PATH"] = ""
+        choice = self.deep()
+        self.assertEqual((choice.name, choice.requested, choice.depth), ("libx265", "auto", 10))
+        self.assertIn("no card here", choice.note)
+
+    def test_the_variable_picks_the_cpu_or_the_card(self):
+        for name, twin in (("libx264", "libx265"), ("h264_nvenc", "hevc_nvenc"), ("hevc_nvenc", "hevc_nvenc"),
+                           ("libx265", "libx265"), ("", "auto")):
+            os.environ["ASHEN_ENCODER"] = name
+            self.assertEqual(encode.requested("hevc10"), twin)
+        for codec, name in (("hevc10", "libx264"), ("hevc10", "h264_nvenc"), ("h264", "libx265")):
+            with self.assertRaisesRegex(ValueError, "10-bit HEVC"):
+                encode.requested(codec, name)
+
+    def test_a_build_for_8_bits_is_refused(self):
+        """FFmpeg would convert the frames to 8 bits and say nothing."""
+        self.install(self.fake("a", "7.0", "libx265 prores_ks", pixels="yuv420p yuv444p"))
+        for encoder, codec in (("libx265", "hevc10"), (None, "prores")):
+            with self.assertRaisesRegex(RuntimeError, "takes no 10-bit pictures"):
+                self.deep(encoder, codec)
+        self.assertEqual(self.deep(None, "prores", film=False).depth, 8)
+
+
 class Commands(unittest.TestCase):
     """The complete argument lists, so a change to one is a decision."""
     maxDiff = None
@@ -281,8 +395,10 @@ class Commands(unittest.TestCase):
     RATE = ("-b:v 26391272 -maxrate 39586908 -bufsize 52782544 -g 60 -bf 0 -movflags +faststart -f mp4 out")
     NVENC = "-preset p6 -tune hq -rc vbr -multipass fullres -spatial-aq 1"
 
-    def check(self, encoder, words):
-        self.assertEqual(" ".join(encode.command("/x/ffmpeg", encoder, "out", 30, 1920, 1080)), self.START+words)
+    def check(self, encoder, words, depth=8):
+        start = self.START if depth == 8 else self.START.replace("rgb24", "rgb48le").replace(
+            "-vf ", "-vf lutrgb=r=val*256/257:g=val*256/257:b=val*256/257,")
+        self.assertEqual(" ".join(encode.command("/x/ffmpeg", encoder, "out", 30, 1920, 1080, depth)), start+words)
 
     def test_libx264(self):
         self.check("libx264", f"yuv420p -c:v libx264 -profile:v high -preset medium {self.RATE}")
@@ -294,7 +410,16 @@ class Commands(unittest.TestCase):
         self.check("hevc_nvenc", f"yuv420p -c:v hevc_nvenc -profile:v main -tag:v hvc1 {self.NVENC} {self.RATE}")
 
     def test_prores(self):
-        self.check("prores_ks", "yuv422p10le -c:v prores_ks -profile:v 2 -vendor apl0 -f mov out")
+        for depth in (8, 10):
+            self.check("prores_ks", "yuv422p10le -c:v prores_ks -profile:v 2 -vendor apl0 -f mov out", depth)
+
+    def test_ten_bit_hevc(self):
+        self.check("libx265", "yuv420p10le -c:v libx265 -profile:v main10 -tag:v hvc1 -preset medium "
+                   f"-x265-params log-level=error:open-gop=0 {self.RATE}", 10)
+        self.check("hevc_nvenc", f"p010le -c:v hevc_nvenc -profile:v main10 -tag:v hvc1 {self.NVENC} {self.RATE}", 10)
+        for encoder in ("libx264", "h264_nvenc"):
+            with self.assertRaises(KeyError):
+                encode.command("/x/ffmpeg", encoder, "out", 30, 1920, 1080, 10)
 
 
 class Movies(Fakes):
@@ -330,6 +455,28 @@ class Movies(Fakes):
         os.environ["ASHEN_ENCODER"] = "hevc_nvenc"
         _, receipt = self.render()
         self.assertEqual((receipt["codec"], receipt["plan"]["format"]), ("hevc", "HEVC SDR MP4"))
+
+    def test_ten_bits_need_film(self):
+        nvenc = self.fake("a", "8.0", "libx264 h264_nvenc hevc_nvenc prores_ks")
+        self.install(nvenc)
+        result, receipt = self.render(codec="hevc10")
+        self.assertEqual(json.loads(result["content"][0]["text"])["path"], "codec")
+        self.assertIsNone(receipt)
+        self.assertEqual(self.encodes(nvenc), [], "no test encode for a request that cannot work")
+        _, receipt = self.render(codec="hevc10", quality="film", subframes=1)
+        self.assertEqual({k: receipt["plan"][k] for k in ("codec", "format", "bit_depth", "encoder")},
+                         dict(codec="hevc10", format="HEVC Main 10 SDR MP4", bit_depth=10, encoder="hevc_nvenc"))
+        self.assertEqual(receipt["codec"], "hevc10")
+        self.assertIn("-pix_fmt rgb48le", self.encodes(nvenc)[-1])
+
+    def test_the_receipt_tells_what_prores_carries(self):
+        exe = self.fake("a", "7.0", "libx264 prores_ks")
+        self.install(exe)
+        for options, depth, pixels in (({}, 8, "rgb24"), ({"quality": "film", "subframes": 1}, 10, "rgb48le")):
+            result, _ = self.render(codec="prores", **options)
+            reply = json.loads(result["content"][0]["text"])
+            self.assertEqual(json.loads(Path(reply["receipt"]).read_text())["plan"]["bit_depth"], depth)
+            self.assertIn(f"-pix_fmt {pixels} ", self.encodes(exe)[-1])
 
     def test_studio_stops_before_the_first_frame(self):
         self.install(self.fake("a", "7.0", "libx264"))
