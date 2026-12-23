@@ -137,7 +137,10 @@ class Picture(unittest.TestCase):
             self.assertLess(np.abs(row/65535-light).max(), .25/1023, "a quarter of a 10-bit step")
             self.assertEqual(len(np.unique(np.round(row/65535*1023))), 103)
             self.assertEqual(len(np.unique(plain[4, :, 1])), 27)
-            self.assertLessEqual(np.abs(deep/257-plain).max(), .52)
+            # An exact store is off by at most half a step. Direct3D, which draws for WSL, may choose the
+            # neighbour until .6 (D3D12_FLOAT32_TO_INTEGER_TOLERANCE_IN_ULP), in steps of either depth.
+            # Cutting off instead of rounding would reach 1.
+            self.assertLessEqual(np.abs(deep/257-plain).max(), .6*(1+1/257))
 
     def test_depth_needs_film(self):
         from ashen_core import Renderer
