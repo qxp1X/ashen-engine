@@ -147,6 +147,7 @@ def flight(settings, fps, draft):
 
 def main(argv):
     from compare import frame_plan
+    import encode
     import gl
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("mode", choices=("still","preview","photo","gate","crossing","full"))
@@ -154,12 +155,17 @@ def main(argv):
                         help="Full-resolution output rate (draft preview is always 6 fps)")
     parser.add_argument("--format", choices=("mp4","webm","both","png"), default="mp4",
                         help="Movie format. Original PNGs are always kept.")
+    parser.add_argument("--encoder", choices=encode.ENCODERS,
+                        help="Movie encoder for MP4. auto tries an NVIDIA card. Overrides ASHEN_ENCODER")
     parser.add_argument("--edit", type=Path, help="Bridge settings JSON, e.g. Lower.json or a prior settings.json")
     parser.add_argument("--require-gpu", action="store_true",
                         help="Stop instead of rendering on a software rasteriser such as llvmpipe")
     args = parser.parse_args(argv)
     if args.edit and args.mode == "gate":
         parser.error("The three reference frames use original settings only.")
+    exports = args.mode in ("preview","full","crossing") and args.format in ("mp4","both")
+    if args.encoder and not exports:
+        parser.error("--encoder is for the MP4 of preview, crossing and full.")
     pins = verify()
     path = args.edit or PACK / "Original.json"
     if path == Path("Lower.json"):
@@ -169,6 +175,13 @@ def main(argv):
     fps = 6 if draft else args.fps
     frames = frame_plan(args.mode, fps)
     size = (640,360) if draft else (1920,1080)
+    if exports:
+        # Find out before hours of drawing. The audit below also bars new processes.
+        try:
+            encoder = encode.select("h264", args.encoder, *size, fps)
+        except (ValueError, RuntimeError) as exc:
+            parser.exit(1, f"{exc}\n")
+        print(encoder, flush=True)
     sys.pycache_prefix = str(BASE / ".build/unused")
     from ashen_core import Renderer
     from ashen_core.ordered_v1 import render
@@ -203,15 +216,16 @@ def main(argv):
                  resources=sorted(scene.paths), denied=audit.denied, elapsed_s=elapsed,
                  draw_frames_s=sum(entry["draw_s"] for entry in trace["frames"]),
                  peak_rss_bytes=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024)
+    if exports:
+        trace.update(encoder.report())
     (out / "settings.json").write_text(json.dumps(settings, indent=2))
     (out / "receipt.json").write_text(json.dumps(trace, indent=2))
     print(f"Rendered in {elapsed:.2f}s including setup and PNGs · {trace['draw_frames_s']:.2f}s drawing frames",
           flush=True)
     if args.mode in ("preview","full","crossing"):
-        if args.format in ("mp4","both"):
-            import encode
+        if exports:
             start = perf_counter()
-            print(encode.movie(out, paths, fps, size), flush=True)
+            print(encode.movie(out, paths, fps, size, encoder), flush=True)
             print(f"MP4 export took {perf_counter()-start:.2f}s", flush=True)
         if args.format in ("webm","both"):
             from watch import movie

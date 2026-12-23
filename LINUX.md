@@ -27,7 +27,21 @@ On aarch64 the launcher builds ModernGL and glcontext from their pinned source r
 | --- | --- |
 | `ASHEN_GL_BACKEND=x11` | Use the X display in `DISPLAY` instead of EGL |
 | `ASHEN_EGL_DEVICE=1` | Pick another EGL device when a machine exposes several |
-| `ASHEN_FFMPEG=/usr/bin/ffmpeg` | Use your own FFmpeg (it needs libx264) |
+| `ASHEN_FFMPEG=/usr/bin/ffmpeg` | Use only this FFmpeg. It needs libx264 for MP4 on the CPU |
+| `ASHEN_ENCODER=auto` | Choose the MP4 encoder, see below |
+
+MP4 movies are encoded on the CPU unless you choose otherwise:
+
+| `ASHEN_ENCODER` | Effect |
+| --- | --- |
+| `libx264` | Default. H.264 on the CPU |
+| `auto` | H.264 on an NVIDIA card (NVENC) if a test encode of four frames works, otherwise libx264 with the reason. Never HEVC |
+| `h264_nvenc` | H.264 on an NVIDIA card. Stops before the first frame if that does not work |
+| `hevc_nvenc` | HEVC on an NVIDIA card. Stops in the same way. Not every player opens HEVC |
+
+Bridge movies and `./run.sh encode` also take `--encoder`, which wins over the variable. The FFmpeg that Ashen installs has no NVENC. Install your distribution's FFmpeg as well and Ashen finds it. To find it, `auto` and the NVENC encoders start each `ffmpeg` on your `PATH` in turn until one works, so every folder there must be one you trust. `ASHEN_FFMPEG` limits Ashen to one program. ProRes and WebM have their own encoders. The receipt records `encoder`, `encoder_requested` and `ffmpeg_version`.
+
+NVENC was tested on one GeForce RTX 5060 under WSL2, not on native Linux.
 
 ## Bridge
 
@@ -67,7 +81,7 @@ Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per ta
 ## What differs from the Mac
 
 - Bridge uses the original OpenGL renderer, not the Mac's Metal port, so lighting and effects follow the original rc6 release.
-- Export uses FFmpeg and libx264 instead of VideoToolbox. Files carry the same codec, profile, colour tags and keyframe interval.
+- Export uses FFmpeg instead of VideoToolbox, with libx264 unless you choose NVENC. H.264 files carry the same codec, profile, colour tags and keyframe interval.
 - Generated characters use plain matte materials. The Mac's skin, hair, fabric and eye shading, and its softer shadows on faces, are Metal only.
 - Glass draws as a solid surface, area lights fall back to the sun direction and smoke is left out. There is no lens blur, so a focus pull keeps everything sharp.
 - Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
