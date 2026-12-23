@@ -154,15 +154,19 @@ class Light(unittest.TestCase):
         make = lambda: stage(smoke=False, water=False)
         standard = draw(make(), dark, **SWITCHES)
         self.assertLessEqual(gap(draw(make(), curve, film=True, **SWITCHES), standard).max(), 1)
-        # Glass that refracts mixes neighbouring pixels of the finished picture: display colours in standard,
-        # light in film. So the edges seen in it may differ, and nothing else. The sky is black here,
-        # because it does not go through the curve.
-        night = lambda: stage(smoke=False, water=False, horizon=(0, 0, 0), zenith=(0, 0, 0))
-        glass = np.round(draw(night(), TAGS)[..., 0]/255/.125) == GLASS
-        bent = gap(draw(night(), curve, film=True, **REFRACT), draw(night(), dark, **REFRACT))
-        self.assertLessEqual(bent[~glass].max(), 1)
-        self.assertLessEqual(np.median(bent[glass]), 1)
-        self.assertLess((bent[glass] > 3).mean(), .1)
+        # Glass that refracts turns the finished picture back into light. A bright wall fills the view, because
+        # at an edge standard mixes display colours and film light.
+        from studio.direct import Stage
+        pane = Stage(0, 1)
+        pane.camera((0, -2, 0), (0, 0, 0), 30)
+        pane.light((0, -1, .3), 3, ambient=.6, fog=0, area_position=(1, -2, 1), area_radius=.3)
+        pane.add("box", "#d8b090", (0, 1, -5), (10, .1, 10), roughness=1, emission=1, shadow=False)
+        bare = draw(pane, dark, **REFRACT)
+        pane.add("box", "#80c0a0", (0, 0, -.3), (.4, .02, .6), rot=(0, 0, 20), transmission=1, shadow=False)
+        glazed = draw(pane, dark, **REFRACT)
+        self.assertGreater(glazed[HEIGHT//2, WIDTH//2].max(), 180)
+        self.assertGreater(gap(glazed, bare)[HEIGHT//2, WIDTH//2], 5)
+        self.assertLessEqual(np.percentile(gap(draw(pane, curve, film=True, **REFRACT), glazed), 99), 2)
         self.assertGreater(gap(draw(make(), dark, film=True, **SWITCHES), standard).max(), 10)  # the Mac's film curve
 
     def test_the_lamp_lights_smoke(self):
