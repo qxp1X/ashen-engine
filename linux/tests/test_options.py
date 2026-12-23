@@ -82,7 +82,7 @@ class FeatureSwitches(unittest.TestCase):
         from ashen_core import Renderer
         from studio.direct import shader
         with Renderer(8, 8, 8, 1, source=shader({"GLSL_SURFACE": PROBE})) as r:
-            self.assertEqual(r.device["features"], {"probe": 0})
+            self.assertEqual(r.device["features"]["probe"], 0)
             self.assertIs(r._program("surface"), r.programs["surface"])
             other = r._program("surface", probe=1)
             self.assertIsNot(other, r.programs["surface"])
@@ -120,7 +120,8 @@ class Options(unittest.TestCase):
         self.shot.write_text(SHOT)
         tests_only = {"probe": opengl.switch("off", "on", help="Paint 100% of the surfaces red."),
                       "gain": opengl.level(0, 4, default=1, help="Multiply surface colour.")}
-        for change in (patch.dict(opengl.FEATURES, tests_only), patch.object(render, "TAKES", self.takes)):
+        for change in (patch.dict(opengl.FEATURES, tests_only), patch.dict(render.SIZES, draft=(64, 36)),
+                       patch.object(render, "TAKES", self.takes)):
             change.start()
             self.addCleanup(change.stop)
         self.backend = opengl.OpenGLStudio()
@@ -152,8 +153,17 @@ class Options(unittest.TestCase):
         red, after = self.still("--probe", "on", "--gain", ".5")
         self.assertGreater((red != plain).any(axis=2).mean(), .2)
         self.assertEqual((after["plan"]["probe"], after["plan"]["gain"]), ("on", .5))
-        self.assertEqual((after["device"]["features"], after["device"]["values"]), ({"probe": 1}, {"gain": .5}))
+        self.assertEqual((after["device"]["features"]["probe"], after["device"]["values"]["gain"]), (1, .5))
         self.assertEqual(after["options"], {"probe": "on", "gain": .5})
+
+    def test_boards_and_movies_list_their_options(self):
+        for argv in (["board"], ["render", "--size", "draft", "--fps", "24"]):
+            status, reply = self.command(*argv, "--probe", "on")
+            self.assertEqual(status, 0, reply)
+            receipt = json.loads(Path(reply["receipt"]).read_text())
+            self.assertEqual((receipt["width"], receipt["plan"]["probe"], receipt["plan"]["gain"]), (64, "on", 1))
+            device = receipt["device"]
+            self.assertEqual((device["features"]["probe"], device["values"]["gain"]), (1, 1))
 
     def test_unknown_values_stop_with_one_line(self):
         for bad in (["--probe", "maybe"], ["--gain", "9"], ["--gain", "nan"], ["--gain", "much"], ["--prob3", "on"]):
@@ -194,7 +204,7 @@ class Registry(unittest.TestCase):
     def test_entries_are_complete(self):
         from ashen_core.renderer import SOURCE, switches
         from studio import agent, sound
-        from studio.opengl import FEATURES
+        from studio.opengl import FEATURES, OpenGLStudio
         taken = {"action", "file", "film", "scene", "patch", "subject", "fill", "at", "size", "fps", "codec",
                  "geometry", "samples", "dry_run", "reuse", "footsteps", "impacts", "cue", "clip", "mix",
                  *sound.OPTIONS, *sound.LOCAL}
@@ -204,8 +214,11 @@ class Registry(unittest.TestCase):
                 self.assertNotIn(name, taken)
                 self.assertTrue(spec["description"])
                 agent.validate(spec.get("default", spec.get("minimum")), spec, name)
-        named = {name for name, spec in FEATURES.items() if "enum" in spec}
-        self.assertEqual(set(switches(SOURCE.read_text())), named)
+        # Every named choice is tested by the shader, and Studio sets every switch in it.
+        in_shader = set(switches(SOURCE.read_text()))
+        settings = OpenGLStudio().resolve({}, "preview", "draft", 64, 36, 1, 60)[1]
+        self.assertLessEqual({name for name, spec in FEATURES.items() if "enum" in spec}, in_shader)
+        self.assertLessEqual(in_shader, set(settings["features"]))
 
     def test_defaults_are_the_picture_without_arguments(self):
         from studio.opengl import OpenGLStudio, FEATURES
