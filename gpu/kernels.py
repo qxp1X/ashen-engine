@@ -216,7 +216,8 @@ def render(world: World, view: View, samples: int, pixels: wp.array3d(dtype=wp.u
     for i in range(samples):
         offset = sample_offset(i, samples)
         sx = 2.0*(float(x)+offset[0])/float(pixels.shape[1]) - 1.0
-        sy = 1.0 - 2.0*(float(y)+offset[1])/float(pixels.shape[0])
+        # OpenGL counts rows from the bottom, and its sample pattern with them.
+        sy = 1.0 - 2.0*(float(y)+1.0-offset[1])/float(pixels.shape[0])
         color = trace(world, view, sx, sy)
         rgb += wp.vec3(saturate(color[0]), saturate(color[1]), saturate(color[2]))
     for channel in range(3):
