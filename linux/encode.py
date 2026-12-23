@@ -28,7 +28,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / ".build" / "linux-bin"
 ENCODERS = ("auto", "libx264", "h264_nvenc", "hevc_nvenc")
-DEFAULT = "libx264"
+DEFAULT = "auto"
 PATIENCE = 20  # seconds for FFmpeg to answer or finish a test encode
 
 
