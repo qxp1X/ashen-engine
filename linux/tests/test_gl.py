@@ -1,4 +1,6 @@
 """Choosing a GPU or software rendering. Mocked, except Headless, which uses Mesa llvmpipe."""
+from contextlib import redirect_stderr
+import io
 import json
 import os
 from pathlib import Path
@@ -17,15 +19,21 @@ def context(name):
     return Mock(info={"GL_RENDERER": name})
 
 
-class Choice(unittest.TestCase):
-    def create(self, result, devices=(True,), found=None, missing=None, require=410, **env):
-        """Make one context with fake EGL devices. result is a context or an exception."""
+class Fake(unittest.TestCase):
+    def create(self, *results, result=None, devices=(True,), found=None, missing=None, require=410,
+               wsl=False, driver=True, **env):
+        """Make one context with fake EGL devices. Results are contexts or exceptions, in order."""
         def load(name, *args):
             if name == missing:
                 raise OSError(f"{name}: cannot open shared object file")
 
-        with patch.dict(os.environ, env, clear=True), \
-                patch.object(gl, "_original", side_effect=[result]) as self.original, \
+        self.forgotten, self.stderr = Mock(), io.StringIO()
+        with patch.dict(os.environ, env, clear=True), redirect_stderr(self.stderr), \
+                patch.object(gl, "_windows", None), patch.object(gl, "quiet", False), \
+                patch.object(gl, "forget_driver", self.forgotten), \
+                patch.object(gl.os.path, "exists", side_effect=lambda path: wsl and path == "/dev/dxg"), \
+                patch.object(gl.glob, "glob", return_value=["d3d12_dri.so"] if driver else []), \
+                patch.object(gl, "_original", side_effect=results or [result]) as self.original, \
                 patch.object(gl, "software_devices", return_value=list(devices)), \
                 patch.object(gl, "offered", return_value=found), \
                 patch.object(gl.ctypes, "CDLL", side_effect=load):
@@ -41,6 +49,8 @@ class Choice(unittest.TestCase):
             self.assertIn(part, str(caught.exception))
         return str(caught.exception)
 
+
+class Choice(Fake):
     def test_modes(self):
         for value, expected in (("", "auto"), (" GPU ", "gpu"), ("software", "software")):
             with patch.dict(os.environ, ASHEN_RENDERER=value):
@@ -78,9 +88,7 @@ class Choice(unittest.TestCase):
 
     def test_gpu_advice_fits_the_machine(self):
         self.fails("Unset it", result=context(CPU), ASHEN_RENDERER="gpu", LIBGL_ALWAYS_SOFTWARE="1")
-        for wsl, text in ((True, "MESA_D3D12_DEFAULT_ADAPTER_NAME"), (False, "/dev/dri")):
-            with patch.object(gl.os.path, "exists", return_value=wsl):
-                self.fails(text, result=context(CPU), ASHEN_RENDERER="gpu")
+        self.fails("/dev/dri", result=context(CPU), ASHEN_RENDERER="gpu")
 
     def test_egl_device(self):
         self.create(context(GPU), ASHEN_RENDERER="gpu", ASHEN_EGL_DEVICE="1")
@@ -113,6 +121,73 @@ class Choice(unittest.TestCase):
             self.assertEqual(gl.summary(CPU), f"OpenGL · {CPU} · software · ASHEN_RENDERER=auto")
             self.assertIn("· hardware ·", gl.summary(GPU))
         self.assertTrue(gl.is_software("D3D12 (Microsoft Basic Render Driver)"))
+
+
+class Windows(Fake):
+    """On WSL the GPU has to be asked for through Mesa's d3d12 driver."""
+
+    def test_auto_and_gpu_ask_for_d3d12(self):
+        for choice in ("auto", "gpu"):
+            probe = context(GPU)
+            got = self.create(probe, context(GPU), wsl=True, devices=(False, True), ASHEN_RENDERER=choice)
+            self.assertEqual(got.info["GL_RENDERER"], GPU)
+            self.assertEqual(self.env["GALLIUM_DRIVER"], "d3d12")
+            probe.release.assert_called_once_with()
+            # Mesa reaches d3d12 through its software device.
+            self.assertEqual([c.kwargs["device_index"] for c in self.original.call_args_list], [1, 1])
+            self.assertIn(f"{GPU} · hardware · ASHEN_RENDERER={choice}", self.stderr.getvalue())
+            self.forgotten.assert_not_called()
+
+    def test_x11_starts_after_the_egl_attempt_is_closed(self):
+        self.create(context(GPU), context(GPU), wsl=True, ASHEN_GL_BACKEND="x11")
+        self.forgotten.assert_called_once_with()
+        self.assertEqual(self.original.call_args.kwargs, {"require": 410})
+        self.assertEqual(self.env["GALLIUM_DRIVER"], "d3d12")
+
+    def test_the_user_decides_first(self):
+        for env in ({"GALLIUM_DRIVER": "llvmpipe"}, {"GALLIUM_DRIVER": "d3d12"}, {"LIBGL_ALWAYS_SOFTWARE": "1"}):
+            self.create(context(CPU), wsl=True, **env)
+            self.assertEqual(self.env, env)
+            self.assertEqual(self.original.call_count, 1)
+        self.create(context(CPU), wsl=True, ASHEN_RENDERER="software")
+        self.assertEqual(self.env["GALLIUM_DRIVER"], "llvmpipe")
+
+    def test_native_linux_is_left_alone(self):
+        for choice, name in (("auto", CPU), ("auto", GPU), ("gpu", GPU)):
+            self.create(context(name), ASHEN_RENDERER=choice)
+            self.assertEqual(self.original.call_count, 1)
+            self.assertNotIn("GALLIUM_DRIVER", self.env)
+            self.assertEqual(self.stderr.getvalue(), "")
+
+    def test_auto_falls_back_and_says_why(self):
+        broken = Exception("eglInitialize failed (0x3001)")
+        for options, reason in (({"driver": False}, "libgl1-mesa-dri"), ({"missing": "libd3d12.so"}, "Update WSL"),
+                                ({}, "0x3001")):
+            for backend in ("egl", "x11"):
+                got = self.create(broken, context(CPU), wsl=True, ASHEN_GL_BACKEND=backend, **options)
+                self.assertEqual(got.info["GL_RENDERER"], CPU)
+                self.assertNotIn("GALLIUM_DRIVER", self.env)
+                # A failed d3d12 attempt over X11 would crash, so the attempt is always EGL.
+                self.assertEqual(self.original.call_args_list[0].kwargs["backend"], "egl")
+                self.assertIn("software · ASHEN_RENDERER=auto · no Windows GPU: ", self.stderr.getvalue())
+                self.assertIn(reason, self.stderr.getvalue())
+            self.fails("Windows GPU is not available", reason, result=broken, wsl=True, ASHEN_RENDERER="gpu", **options)
+
+    def test_a_software_adapter_is_not_the_gpu(self):
+        warp = context("D3D12 (Microsoft Basic Render Driver)")
+        self.assertEqual(self.create(warp, context(CPU), wsl=True).info["GL_RENDERER"], CPU)
+        warp.release.assert_called_once_with()
+        self.forgotten.assert_called_once_with()
+        self.assertIn("Basic Render", self.stderr.getvalue())
+        self.fails("Basic Render", result=warp, wsl=True, ASHEN_RENDERER="gpu")
+
+    def test_one_attempt_per_process(self):
+        with patch.dict(os.environ, {}, clear=True), redirect_stderr(io.StringIO()), \
+                patch.object(gl, "_windows", "no driver"), patch.object(gl.os.path, "exists", return_value=True), \
+                patch.object(gl, "_original", return_value=context(CPU)) as original:
+            gl.create_standalone_context(require=410)
+            self.assertIn("no Windows GPU: no driver", gl.summary(CPU))
+        original.assert_called_once()
 
 
 class Headless(unittest.TestCase):

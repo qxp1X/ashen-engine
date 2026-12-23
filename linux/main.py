@@ -35,6 +35,7 @@ def doctor():
     from ashen_core.cli import main as core
     from ashen_core.renderer import capabilities
     print(f"Linux {platform.machine()} · CPython {sys.version.split()[0]}", flush=True)
+    gl.quiet = True
     status = core(["doctor"])
     if not status:
         print(gl.summary(capabilities()["device"]))
