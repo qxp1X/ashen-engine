@@ -1,5 +1,7 @@
 """Ashen Core lighting adapted from mac/metal/Core.metal (Nick, Apache-2.0).
 Warp compiles these functions for CUDA or the explicit CPU reference device.
+Modified 2026-12-23 by qxp1X, unofficial Linux work: the mirror image, the
+sample pattern and painted figures follow linux/core.glsl.
 """
 import warp as wp
 
@@ -32,7 +34,9 @@ class World:
     casters: wp.uint64
     normals: wp.array(dtype=wp.vec3)
     # Three vectors per triangle: albedo, finish, reflection/emission/tag.
+    # A painted figure has them per corner instead.
     materials: wp.array2d(dtype=wp.vec3)
+    painted: int
 
 
 @wp.func
@@ -112,6 +116,15 @@ def tone(value: float):
 
 
 @wp.func
+def material(world: World, hit: wp.MeshQueryRay, k: int):
+    if world.painted == 0:
+        return world.materials[hit.face, k]
+    i = hit.face * 3
+    return (hit.u * world.materials[i, k] + hit.v * world.materials[i+1, k]
+            + (1.0-hit.u-hit.v) * world.materials[i+2, k])
+
+
+@wp.func
 def sunlit(world: World, view: View, p: wp.vec3, facet: wp.vec3):
     # Bias along the actual facet facing the sun, not its interpolated normal.
     bias = wp.max(0.00001, 0.000001 * wp.length(p))
@@ -126,9 +139,9 @@ def surface(world: World, view: View, hit: wp.MeshQueryRay, ray: wp.vec3, distan
     n = wp.normalize(hit.u * world.normals[i] + hit.v * world.normals[i+1]
                      + (1.0-hit.u-hit.v) * world.normals[i+2])
     p = wp.mesh_eval_position(world.mesh, hit.face, hit.u, hit.v)
-    base = world.materials[hit.face, 0]
-    finish = world.materials[hit.face, 1]
-    extra = world.materials[hit.face, 2]
+    base = material(world, hit, 0)
+    finish = material(world, hit, 1)
+    extra = material(world, hit, 2)
     if finish[2] > 0.0:
         base *= 1.0 + finish[2] * (0.55*(grain(p*2.5)-0.5) + 0.38*(grain(p*18.0)-0.5))
     ambient = wp.lerp(wp.vec3(0.50, 0.43, 0.39), wp.vec3(0.81, 0.94, 1.13), 0.5+0.5*n[2])
@@ -169,7 +182,7 @@ def trace(world: World, view: View, sx: float, sy: float):
             break
         distance += hit.t
         p = eye + distance*ray
-        reflection = world.materials[hit.face, 2][0]
+        reflection = material(world, hit, 2)[0]
         if mirrored == 1 and (reflection > 0.0 or p[2] < view.plane + 0.002):
             # The mirror image leaves out reflective surfaces and all below the plane.
             distance += wp.max(0.0001, 0.000001*distance)

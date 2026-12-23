@@ -1,4 +1,8 @@
-"""Headless ray renderer for the shared Ashen scene and camera API."""
+"""Headless ray renderer for the shared Ashen scene and camera API.
+
+Modified 2026-12-23 by qxp1X, unofficial Linux work: world() uploads geometry
+for gpu/parity.py too, and keeps the materials of painted figures per corner.
+"""
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
@@ -101,8 +105,11 @@ class Renderer:
                     meshes.append(mesh(casters))
                 world.casters = meshes[-1].id
             world.normals = wp.array(np.ascontiguousarray(vertices[:, 3:6]), dtype=wp.vec3)
-            mats = np.ascontiguousarray(vertices[::3, 6:]).reshape(-1, 3, 3)
-            world.materials = wp.array(mats, dtype=wp.vec3)
+            # Only a painted figure varies inside a triangle. Send the rest a third of the rows.
+            mats = vertices[:, 6:].reshape(-1, 3, 9)
+            world.painted = int((mats[:, 1:] != mats[:, :1]).any())
+            mats = mats if world.painted else mats[:, 0]
+            world.materials = wp.array(np.ascontiguousarray(mats).reshape(-1, 3, 3), dtype=wp.vec3)
         return world, meshes
 
     def render(self, scene, camera, *, shadows=True):
