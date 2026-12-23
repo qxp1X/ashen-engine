@@ -112,6 +112,14 @@ def tone(value: float):
 
 
 @wp.func
+def sunlit(world: World, view: View, p: wp.vec3, facet: wp.vec3):
+    # Bias along the actual facet facing the sun, not its interpolated normal.
+    bias = wp.max(0.00001, 0.000001 * wp.length(p))
+    offset = facet * wp.where(wp.dot(facet, view.sun) < 0.0, -bias, bias)
+    return world.casters == wp.uint64(0) or not wp.mesh_query_ray_anyhit(world.casters, p+offset, view.sun, 1.0e20)
+
+
+@wp.func
 def surface(world: World, view: View, hit: wp.MeshQueryRay, ray: wp.vec3, distance: float):
     i = hit.face * 3
     n = wp.normalize(hit.u * world.normals[i] + hit.v * world.normals[i+1]
@@ -127,10 +135,7 @@ def surface(world: World, view: View, hit: wp.MeshQueryRay, ray: wp.vec3, distan
     radiance = (view.ambient + finish[1]*(0.08+0.28*rim))*wp.cw_mul(ambient, base) + extra[1]*base
     nl = wp.dot(n, view.sun)
     if nl > 0.0:
-        # Bias along the actual facet facing the sun, not its interpolated normal.
-        bias = wp.max(0.00001, 0.000001 * wp.length(p))
-        offset = hit.normal * wp.where(wp.dot(hit.normal, view.sun) < 0.0, -bias, bias)
-        if world.casters == wp.uint64(0) or not wp.mesh_query_ray_anyhit(world.casters, p+offset, view.sun, 1.0e20):
+        if sunlit(world, view, p, hit.normal):
             shine = wp.pow(saturate(wp.dot(n, wp.normalize(view.sun-ray))),
                            wp.lerp(170.0, 5.0, finish[0]*finish[0]))
             spec = wp.lerp(wp.vec3(0.055), base, finish[1]) * (1.0-0.72*finish[0]) * shine
