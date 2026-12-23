@@ -26,6 +26,7 @@ FEATURES = {
     # Materials and light
     "figures": switch("matte", "shaded", help="Shade the skin, hair, eyes and clothes of generated characters."),
     "area_light": switch("sun", "disk", help="Light surfaces from the lamp of a scene (area_position, area_radius)."),
+    "glass": switch("solid", "tint", help="Tint glass by thickness and brush metal. Nothing shows through glass yet."),
 
 }
 

@@ -2,7 +2,7 @@
 
 Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
 Modified 2026-12-23 by qxp1X, unofficial Linux work: characters can keep their own surface kinds,
-and the lamp of a scene reaches the shaders.
+and the lamp of a scene and its glass and brushed metal reach the shaders.
 Modified 2026-12-23 by qxp1X, unofficial Linux work: the view block has all the fields of the Mac's,
 and features switch parts of the shaders on when they compile.
 
@@ -30,6 +30,7 @@ SAMPLERS = {"shadowMap": 0, "slopeMap": 1, "mirrorMap": 2, "coreImage": 3}
 VERTEX = "3f 3f 3f 3f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
+OPTICS = " 1f", ("optics",)  # only with the glass switch, always last
 VIEW_ROWS = 22  # CoreView in vec4 rows: three matrices, then ten values
 
 
@@ -258,7 +259,9 @@ class Renderer:
     def _idle(self, scene):
         """Switches that nothing in this scene uses. With them off it draws exactly as without the feature."""
         used = {"figures": any(hasattr(item.mesh, "surface") for item in scene.objects),
-                "area_light": getattr(scene, "area_radius", 0) > 0}
+                "area_light": getattr(scene, "area_radius", 0) > 0,
+                "glass": any(getattr(item.material, "transmission", 0) or getattr(item.material, "brush", 0)
+                             for item in scene.objects)}
         return {name: 0 for name in self.features if not used.get(name, True)}
 
     def _lamp(self, scene):
@@ -283,7 +286,8 @@ class Renderer:
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
-        vertices, casters = flatten(scene, shadows, self._local, figures=bool(self.features.get("figures")))
+        vertices, casters = flatten(scene, shadows, self._local, figures=bool(self.features.get("figures")),
+                                    optics=bool(self.features.get("glass")))
         light = _sun_matrix(casters, direction)
 
         def view(matrix, position, mirror_mode):
@@ -337,6 +341,8 @@ class Renderer:
                 # GLSL can optimise out any input unused by the shot (e.g. tag
                 # without a SURFACE hook). Keep its slot in the packed stride.
                 layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
+                if self.features.get("glass"):
+                    layout, names = layout+OPTICS[0], names+OPTICS[1]
                 surface = own(ctx.vertex_array(programs["surface"], [(buffer, layout, *names)],
                                                skip_errors=True))
             self.shadow.use(0)

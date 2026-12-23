@@ -3,7 +3,8 @@
 // themselves a port of Ashen Core 0.1.0rc6 surface, sky and depth shaders.
 // Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
 // Modified 2026-12-23 by qxp1X, unofficial Linux work: ASHEN_FIGURES shades characters like the Mac,
-// and ASHEN_AREA_LIGHT lights surfaces from the lamp of a scene.
+// ASHEN_AREA_LIGHT lights surfaces from the lamp of a scene, and ASHEN_GLASS tints glass and
+// brushes metal.
 // Modified 2026-12-23 by qxp1X, unofficial Linux work: the view block has all the fields of the Mac's.
 // Features sit in blocks of #if ASHEN_NAME and #endif, with 0 as the picture without them.
 //
@@ -29,7 +30,7 @@ layout(std140) uniform CoreView {
     vec4 shutter;          // NDC jitter XY, zero-based sample index, sample count
     vec4 finish;           // highlight diffusion, detail, nominal frame time, place within the shutter
     vec4 lamp;             // area light center and radius in metres, zero radius = sun
-} view; // Nothing here reads weather.zw, shutter or finish yet. They hold neutral values.
+} view; // Nothing here reads weather.zw, finish or shutter.xyz yet. They hold neutral values.
 
 //// fragment
 // Helpers that Python shots written for Metal may call from their hooks.
@@ -157,6 +158,10 @@ in float reflection;
 in float emission;
 in float tag;
 in vec3 local;
+#if ASHEN_GLASS
+in float optics;
+flat out float vOptics;
+#endif
 out vec3 vWorldPoint;
 out vec3 vNormal;
 out vec3 vAlbedo;
@@ -189,6 +194,9 @@ void main() {
     vEmission = glow;
     vTag = tag;
     vLocal = local;
+#if ASHEN_GLASS
+    vOptics = optics;
+#endif
     vLightClip = view.sunMatrix * p;
     gl_Position = view.camera * p;
 }
@@ -202,6 +210,9 @@ in float vReflection;
 in float vEmission;
 flat in float vTag;
 in vec3 vLocal;
+#if ASHEN_GLASS
+flat in float vOptics;
+#endif
 centroid in vec4 vLightClip;
 out vec4 fragColor;
 uniform sampler2D shadowMap;
@@ -267,6 +278,33 @@ void coreEmitter(vec3 point, inout vec3 light, inout float strength, inout float
 }
 #endif
 
+#if ASHEN_FIGURES || ASHEN_GLASS
+vec3 brushAxis(vec3 n) {
+    return normalize(cross(abs(n.z) < .98 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0), n));
+}
+
+#endif
+
+#if ASHEN_GLASS
+// Three unsigned bytes packed as one exactly representable float: transmission,
+// brush and thickness in millimetres. Objects that cast no shadow are negative.
+vec3 coreOptics(float encoded) {
+    uint bits = uint(encoded < 0.0 ? -1.0 - encoded : encoded);
+    return vec3(float(bits & 255u) / 255.0, float((bits >> 8) & 255u) / 255.0, float(bits >> 16) * .001);
+}
+
+// Gaussian approximation to the pixel integral of sin(phase). Fades waves out
+// before their period falls below a pixel.
+float filteredWave(float phase, vec2 gradient, float samples) {
+    return sin(phase) * exp(-dot(gradient, gradient) / (24.0 * max(1.0, samples)));
+}
+
+// Nominal RGB is the transmission after travelling 10 cm in the medium.
+vec3 glassFilter(vec3 tint, float metres) {
+    return pow(clamp(tint, .001, 1.0), vec3(10.0 * metres));
+}
+#endif
+
 #if ASHEN_FIGURES
 // Soft contact shadows over the cheek and under the eyebrows.
 float figureVisibility(vec4 lightClip, vec3 n) {
@@ -284,10 +322,6 @@ float figureVisibility(vec4 lightClip, vec3 n) {
         cover += smoothstep(.00015, .0028, uvw.z - texelFetch(shadowMap, at, 0).r);
     }
     return 1.0 - cover / 24.0;
-}
-
-vec3 brushAxis(vec3 n) {
-    return normalize(cross(abs(n.z) < .98 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0), n));
 }
 
 // Generated characters store local millimetres or iris coordinates in finish.xy
@@ -410,15 +444,35 @@ void main() {
     float variation = finish.z * (.55 * (coreGrain(p * 2.5) - .5) + .38 * (coreGrain(p * 18.0) - .5));
     vec3 base = vAlbedo * (1.0 + variation);
     vec3 sky = mix(vec3(.50, .43, .39), vec3(.81, .94, 1.13), .5 + .5 * n.z);
-    float power = mix(170.0, 5.0, finish.x * finish.x);
+    float sharp = mix(170.0, 5.0, finish.x * finish.x), power = sharp;
 #if ASHEN_AREA_LIGHT
     // Widen the highlight with the source and lower its peak to bound the energy.
-    float sharp = power;
     power /= 1.0 + power * spread * spread * .0625;
 #endif
     float shine = pow(max(dot(n, normalize(light + v)), 0.0), power);
 #if ASHEN_AREA_LIGHT
     shine *= (power + 2.0) / (sharp + 2.0);
+#endif
+#if ASHEN_GLASS
+    vec3 optics = coreOptics(vOptics);
+    float transmission = optics.x, brush = optics.y;
+    vec3 halfDir = (light + v) * inversesqrt(max(1e-8, dot(light + v, light + v)));
+    vec3 px = dFdx(p), py = dFdy(p), hx = dFdx(n - halfDir), hy = dFdy(n - halfDir);
+    if (brush > 0.0) {
+        // Circular brushing on upright shafts, planar strokes on caps. Broaden the
+        // highlight across the grooves and narrow it along them.
+        float coverage = max(1.0, view.shutter.w);
+        float variance = min(.04, (dot(hx, hx) + dot(hy, hy)) / (24.0 * coverage)) + spread * spread * .0625;
+        vec3 tangent = brushAxis(n);
+        vec3 streak = cross(n, tangent);
+        float stretch = 1.0 + 4.0 * brush;
+        vec2 lobe = sharp * vec2(stretch, 1.0 / stretch);
+        vec2 cone = lobe / (1.0 + lobe * variance);
+        vec2 h = vec2(dot(halfDir, tangent), dot(halfDir, streak));
+        shine = exp(-.5 * dot(cone, h * h)) * sqrt(cone.x * cone.y) / sharp * smoothstep(0.0, .25, dot(n, halfDir));
+        vec2 width = vec2(dot(px, streak), dot(py, streak));
+        base *= 1.0 + .11 * brush * filteredWave(dot(p, streak) * 2700.0, width * 2700.0, coverage);
+    }
 #endif
     vec3 spec = mix(vec3(.055), base, finish.y) * (1.0 - .72 * finish.x) * shine;
     float rim = pow(1.0 - saturate(dot(n, v)), 3.0);
@@ -431,6 +485,18 @@ void main() {
         radiance = figureSurface(base, vFinish, detail, n, v, light, lit,
                                  strength * view.sunlightAndAmbient.xyz,
                                  view.sunlightAndAmbient.w * sky, spread);
+#endif
+#if ASHEN_GLASS
+    if (transmission > 0.0) {
+        // Nothing behind the glass is drawn through it. Tint the sky along the
+        // refracted ray instead, and keep the silhouette and the bright rim.
+        float fresnel = .04 + .96 * pow(1.0 - saturate(abs(dot(n, v))), 5.0);
+        vec3 dir = refract(-v, dot(n, v) < 0.0 ? -n : n, 1.0 / 1.5);
+        vec3 env = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, saturate(dir.z));
+        vec3 through = pow(max(env, vec3(0.0)), vec3(2.2)) * glassFilter(base, optics.z > 0.0 ? optics.z : .006);
+        through = mix(through, sky, fresnel);
+        radiance = mix(radiance, through + spec * nl * lit * strength * view.sunlightAndAmbient.xyz, transmission);
+    }
 #endif
     radiance += vEmission * base;
     vec3 rgb = pow(1.0 - exp(-max(radiance, vec3(0.0))), vec3(1.0 / 2.2));

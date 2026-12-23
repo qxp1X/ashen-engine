@@ -48,13 +48,23 @@ def _swarm(chunk, item, pick):
     copies[..., 6:9], copies[..., 9:12], copies[..., 12:15] = r[:, None, 24:27], r[:, None, 28:31], normal[:, None, :, 3]
 
 
-def flatten(scene, shadows=True, local=False, *, figures=False):
+def _optics(item):
+    """Transmission, brush and thickness in three bytes of one float, packed like a record in Metal."""
+    mat = item.material
+    packed = 0 if hasattr(item.mesh, "surface") else (
+        round(getattr(mat, "transmission", 0)*255) + 256*round(getattr(mat, "brush", 0)*255)
+        + 65536*round(getattr(mat, "thickness", 0)*1000))
+    return packed if item.casts_shadow else -packed-1
+
+
+def flatten(scene, shadows=True, local=False, *, figures=False, optics=False):
     """Return (vertices, casters). Smoke needs a translucent pass, so it is left out.
 
     local adds three columns with each corner's position in its own mesh.
     figures keeps the surface kinds and coordinates of characters for a shader that knows them.
+    optics adds one last column with the packed glass and brush of each object.
     """
-    width = 18 if local else 15
+    width = (18 if local else 15)+bool(optics)
     items = [item for item in scene.objects if not hasattr(item.mesh, "smoke")]
     if not items:
         return np.empty((0, width), "f4"), None
@@ -77,7 +87,9 @@ def flatten(scene, shadows=True, local=False, *, figures=False):
             surface = mesh.surface if figures else _figure(mesh.surface)
             chunk[:, 6:12] = np.tile(surface[pick], (count, 1))
         if local:
-            chunk[:, 15:] = np.tile(mesh.positions[pick], (count, 1))
+            chunk[:, 15:18] = np.tile(mesh.positions[pick], (count, 1))
+        if optics:
+            chunk[:, -1] = _optics(item)
     normals = vertices[:, 3:6]
     normals /= np.linalg.norm(normals, axis=1, keepdims=True)
     casters = None
