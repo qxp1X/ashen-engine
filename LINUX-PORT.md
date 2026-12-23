@@ -28,7 +28,7 @@ Each line ends with the subject of its commit.
 - Glass colour and brushed metal: *Tint glass and brush metal on Linux with glass=tint*
 - Seeing through glass: *Show what is behind glass on Linux with glass=refract*
 
-The formulas for film, the lens, characters, lamps, glass and metal were ported from embwl0x's Metal shader and renderer. Smoke blends the average of the grain that the Metal shader draws. Refraction uses the constants of the Metal shader, but follows light through the finished picture instead of tracing rays. Soft shadows were written for this fork and use shadow maps.
+The formulas for film, the lens, characters, lamps, glass and metal were ported from embwl0x's Metal shader and renderer. Smoke blends the average of the grain that the Metal shader draws. Refraction uses the constants of the Metal shader, but follows light through the finished picture instead of tracing rays. Soft shadows were written for this fork and use shadow maps. The [licence of this fork's additions](#licences) does not cover what was ported.
 
 The groundwork for these options:
 
@@ -45,15 +45,16 @@ The groundwork for these options:
 ### Movies
 
 - Colour tags with FFmpeg 8: *Keep colour tags in movies written by FFmpeg 8*
-- NVIDIA encoding: *Encode movies on an NVIDIA card when asked*, *Use an NVIDIA card for movies by default when one works*, *Say why NVENC did not work, in the words of a real card* and *Offer --encoder in Studio renders on Linux*
+- NVIDIA encoding: *Encode movies on an NVIDIA card when asked*, *Use an NVIDIA card for movies by default when one works*, *Say why NVENC did not work, in the words of a real card*, *Offer --encoder in Studio renders on Linux* and *Say how to go on when an NVIDIA card fails in the middle of a movie*
+- Only whole movies: *Stop with an error when FFmpeg does not finish a movie*
 
 - 10 bits per channel and HDR: *Read film frames back with 16 bits per channel on Linux*, *Export film as 10-bit HEVC and ProRes on Linux* and *Export film as HDR on Linux with codec=hdr, Rec.2020 PQ by the Mac's numbers*
 
-The HDR conversion was ported from embwl0x's Metal shader.
+The HDR conversion was ported from embwl0x's Metal shader, so the same limit applies to its licence.
 
 ### Sound
 
-- Speech in English and Czech: *Speak English and Czech lines on Linux with Piper or eSpeak NG when asked* and *Let another module speak dialogue lines without changing the Mac*
+- Speech in English and Czech: *Speak English and Czech lines on Linux with Piper or eSpeak NG when asked*, *Let another module speak dialogue lines without changing the Mac* and *Give Piper the copy of a voice that was checked*
 
 ### Devices
 
@@ -91,6 +92,6 @@ Nothing in `Ashen Core/` or `Ashen Bridge/` was changed. The Metal renderers wer
 
 - **Nick's work.** His eligible original code is under the Apache License 2.0. The pictures and textures named in the notices are under CC BY 4.0, and the terrain comes from the U.S. Geological Survey. The terms and credits are in the [Core notices](Ashen%20Core/NOTICES.md) and [Bridge notices](Ashen%20Bridge/NOTICES.md), with the licence texts beside them. Files adapted from his code say so at the top.
 - **embwl0x's and nirzaf's work.** Some of their files are adapted from Nick's and name him and Apache-2.0. The others, among them `mac/studio/`, `examples/`, the guides and most of `linux/` and `gpu/`, carry no licence statement in the source. Ask the authors before you reuse them.
-- **This fork's additions.** Offered under the [Apache License 2.0](Ashen%20Core/LICENSE.txt), without warranty. This covers only what this fork added, not the files of others that it changed.
+- **This fork's additions.** Offered under the [Apache License 2.0](Ashen%20Core/LICENSE.txt), without warranty, only to the extent that they are this fork's own work. The parts ported from embwl0x's Metal shader and renderer, named under [Pictures](#pictures) and [Movies](#movies), remain subject to embwl0x's rights. Those Metal files name Nick and Apache-2.0, but do not say which licence covers embwl0x's own additions to them. The files of others that this fork changed are not relicensed.
 - **FFmpeg.** `./run.sh setup` downloads the `imageio-ffmpeg` package, which contains an FFmpeg program under the GPL, version 3 or later. This repository does not contain it.
 - **Speech.** Piper and eSpeak NG are separate programs under the GPL, version 3 or later. You install them yourself. This repository contains neither them nor any voice.
