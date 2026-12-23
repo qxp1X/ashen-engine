@@ -2,6 +2,7 @@
 // OpenGL 4.1 port of the Ashen Core Metal shaders in mac/metal/Core.metal,
 // themselves a port of Ashen Core 0.1.0rc6 surface, sky and depth shaders.
 // Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
+// Modified 2026-12-23 by qxp1X, unofficial Linux work: ASHEN_AREA_LIGHT 2 casts soft shadows from the lamp.
 // Modified 2026-12-23 by qxp1X, unofficial Linux work: ASHEN_GLASS 2 bends the view through glass.
 // Modified 2026-12-23 by qxp1X, unofficial Linux work: ASHEN_FIGURES shades characters like the Mac,
 // ASHEN_AREA_LIGHT lights surfaces from the lamp of a scene, and ASHEN_GLASS tints glass and
@@ -85,7 +86,13 @@ vec3 coreOptics(float encoded) {
 
 //// caster.vert
 in vec3 point;
+#if ASHEN_AREA_LIGHT == 2
+out vec3 vPoint;
+#endif
 void main() {
+#if ASHEN_AREA_LIGHT == 2
+    vPoint = point;
+#endif
     gl_Position = view.sunMatrix * vec4(point, 1.0);
 }
 
@@ -93,7 +100,14 @@ void main() {
 // Per-texel slope of the caster that won the depth test. OpenGL window rows
 // already grow with shadow-map V, so no flip is needed here.
 out vec2 slope;
+#if ASHEN_AREA_LIGHT == 2
+in vec3 vPoint;
+uniform vec4 lampBody; // the whole lamp, or zero for the sun
+#endif
 void main() {
+#if ASHEN_AREA_LIGHT == 2
+    if (distance(vPoint, lampBody.xyz) < lampBody.w) discard; // A bulb does not hide its own light.
+#endif
     slope = clamp(vec2(dFdx(gl_FragCoord.z), dFdy(gl_FragCoord.z)), vec2(-1.0), vec2(1.0));
 }
 
@@ -228,7 +242,11 @@ void main() {
 #if ASHEN_GLASS
     vOptics = optics;
 #endif
+#if ASHEN_AREA_LIGHT == 2
+    vLightClip = p; // Shadows of the lamp start from the world position.
+#else
     vLightClip = view.sunMatrix * p;
+#endif
     gl_Position = view.camera * p;
 }
 
@@ -271,6 +289,65 @@ struct CoreIn {
     vec4 lightClip;
     vec3 local;
 };
+
+#if ASHEN_AREA_LIGHT == 2
+// Soft shadows of the lamp. Every subframe looks from its own point of the lamp, in six
+// directions, and stands for the part of the lamp around that point. Film averages them.
+uniform vec4 lampPoint; // position, and the radius of that part
+uniform float lampNear; // distance of the near plane of the shadow maps
+
+// Follow a ray from the lamp to the plane of the receiver. Return how far before that plane the
+// first caster is, as a difference of inverse distances. The unit is the length of the ray.
+float casterBefore(vec3 ray, vec3 plane) {
+    vec3 size = abs(ray), a = ray, b = plane; // across, up and along the view of this side
+    int side = 2;
+    if (size.x >= max(size.y, size.z)) { a = ray.yzx; b = plane.yzx; side = 0; }
+    else if (size.y >= size.z) { a = ray.zxy; b = plane.zxy; side = 1; }
+    int width = textureSize(shadowMap, 0).y / 2;
+    float along = abs(a.z);
+    ivec2 texel = clamp(ivec2((a.xy / along * .5 + .5) * float(width)), ivec2(0), ivec2(width - 1));
+    // Compare on the ray through the middle of the texel, where the map is exact.
+    a.xy = ((vec2(texel) + .5) / float(width) * 2.0 - 1.0) * along;
+    float depth = texelFetch(shadowMap, texel + ivec2(side, a.z < 0.0) * width, 0).r;
+    return along * (1.0 - depth) / lampNear - dot(a, b);
+}
+
+// The share of this part of the lamp that a point sees. First look for casters around the ray. Their
+// distance tells how wide the edge of the shadow is, and a second look averages over that width.
+float lampVisibility(vec3 point, vec3 n) {
+    if (view.viewportAndFlags.z <= 0.0) return 1.0;
+    vec3 ray = point - lampPoint.xyz;
+    float far = length(ray), part = lampPoint.w;
+    vec3 axis = ray / far;
+    float texel = 2.0 * max(abs(ray.x), max(abs(ray.y), abs(ray.z))) / float(textureSize(shadowMap, 0).y / 2);
+    ray += n * max(.00065, .5 * texel);
+    // The plane of the receiver as dot(plane, x) = 1, seen from the lamp. The smooth normal
+    // hides the facets of a mesh.
+    float facing = dot(n, ray);
+    vec3 plane = abs(facing) > 1e-3 * far ? n / facing : axis / far;
+    // Two axes across the ray. They turn suddenly only straight above the lamp.
+    float t = 1.0 / max(1.0 - axis.z, 1e-6), w = axis.x * axis.y * t;
+    vec3 u = vec3(1.0 - axis.x * axis.x * t, -w, axis.x), v = vec3(w, axis.y * axis.y * t - 1.0, -axis.y);
+    // Casters close to the receiver count only close to the ray. That is their true reach, and it
+    // keeps a curved surface from darkening itself.
+    float bias = (.0003 + .3 * texel) / far, narrow = 1.5 * texel, wide = max(narrow, 3.0 * part);
+    float turn = view.shutter.z * 1.7, sum = 0.0, found = 0.0;
+    for (int i = 0; i < 16; ++i) {
+        float angle = float(i) * 2.3999632 + turn, r = (float(i) + .5) / 16.0;
+        r = wide * r * r;
+        float before = casterBefore(ray + r * (cos(angle) * u + sin(angle) * v), plane);
+        if (before > bias + r / far + max(0.0, r - narrow) / part) { sum += before; found += 1.0; }
+    }
+    if (found == 0.0) return 1.0;
+    float radius = clamp(part * sum / found, narrow, wide), dark = 0.0;
+    for (int i = 0; i < 16; ++i) {
+        float angle = float(i) * 2.3999632 + turn + 1.0, r = radius * sqrt((float(i) + .5) / 16.0);
+        float before = casterBefore(ray + r * (cos(angle) * u + sin(angle) * v), plane);
+        dark += step(bias + r / far + .7 * max(0.0, r - narrow) / part, before);
+    }
+    return 1.0 - dark / 16.0;
+}
+#endif
 
 float coreVisibility(vec4 lightClip, bool enabled) {
     vec3 uv = lightClip.xyz / lightClip.w * .5 + .5;
@@ -693,14 +770,20 @@ vec3 figureSurface(vec3 albedo, vec3 finish, float footprint, vec3 n, vec3 v, ve
 void main() {
     CoreIn fragIn = CoreIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.z, gl_FragCoord.w),
                            vWorldPoint, vNormal, vAlbedo, vFinish, vReflection, vEmission, vTag, vLightClip, vLocal);
+#if ASHEN_AREA_LIGHT == 2
+    float lit = lampVisibility(vLightClip.xyz, normalize(vNormal));
+#else
     float lit = coreVisibility(vLightClip, view.viewportAndFlags.z > 0.0);
+#endif
     vec3 finish = vFinish;
 #if ASHEN_FIGURES
     bool figure = finish.z < 0.0;
     float detail = max(length(dFdx(vFinish.xy)), length(dFdy(vFinish.xy)));
     if (figure) {
         finish = vec3(.57, 0.0, 0.0);
+#if ASHEN_AREA_LIGHT != 2
         if (view.viewportAndFlags.z > 0.0) lit = figureVisibility(vLightClip, normalize(vNormal));
+#endif
     }
 #endif
     float mirrorMode = view.viewportAndFlags.w;
@@ -717,6 +800,9 @@ void main() {
 #endif
     float nl = max(dot(n, light), 0.0);
 #if ASHEN_AREA_LIGHT
+#if ASHEN_AREA_LIGHT == 2
+    nl = max(dot(n, normalize(lampPoint.xyz - p)), 0.0); // Subframes smooth the terminator.
+#else
     if (spread > 0.0) {
         // Smooth the terminator over the angular diameter of the source.
         float edge = max(0.0, dot(n, light) + spread);
@@ -726,6 +812,7 @@ void main() {
         // Leave those surfaces to the terminator of the lamp.
         lit = mix(1.0, lit, smoothstep(0.0, .3, dot(n, view.directionAndPower.xyz)));
     }
+#endif
 #endif
     float variation = finish.z * (.55 * (coreGrain(p * 2.5) - .5) + .38 * (coreGrain(p * 18.0) - .5));
     vec3 base = vAlbedo * (1.0 + variation);
