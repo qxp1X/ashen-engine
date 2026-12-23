@@ -14,6 +14,7 @@ import numpy as np
 SIZE = WIDTH, HEIGHT = 128, 72
 SWITCHES = dict(figures=1, area_light=1, glass=1, smoke=1)
 REFRACT = {**SWITCHES, "glass": 2}  # what is behind the glass shows through it
+SOFT = {**REFRACT, "area_light": 2}  # and the lamp casts soft shadows, in film only
 FILM = {"subframes": 4}
 LENS = {"subframes": 8, "aperture": 40}
 PERSON, GLASS, METAL, PLAIN, PUFF, WATER = range(1, 7)
@@ -75,6 +76,12 @@ class Together(unittest.TestCase):
                         np.testing.assert_array_equal(picture, draw(stage(), values=values, **switches))
                     self.assertGreater(picture.std(), 15)
                     self.assertLess((picture.max(axis=2) == 0).mean(), .01)  # no black holes
+
+    def test_soft_shadows_join_everything_else(self):
+        picture = draw(stage(), values=LENS, **SOFT)
+        self.assertGreater(gap(picture, draw(stage(), values=LENS, **REFRACT)).mean(), .5)
+        self.assertLess((picture.max(axis=2) == 0).mean(), .01)
+        self.assertGreater(picture.std(), 15)
 
     def test_each_switch_changes_only_its_own_things(self):
         """Without water, where a change would also show in the mirror image."""
@@ -200,7 +207,7 @@ class Light(unittest.TestCase):
                 s.scene._static_token = token()
                 yield s.scene, s.view
         still = object()
-        for switches in (SWITCHES, REFRACT):
+        for switches in (SWITCHES, REFRACT, SOFT):
             with Renderer(*SIZE, 256, 1, features={**switches, "quality": 1}, values=FILM) as r:
                 kept, fresh = (r.submit(poses(token), 0)() for token in (lambda: still, object))
             np.testing.assert_array_equal(kept, fresh)
