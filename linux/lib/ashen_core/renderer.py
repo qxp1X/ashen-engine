@@ -1,6 +1,7 @@
 """Headless OpenGL port of the Ashen Core Metal renderer (mac/ashen_core/renderer.py).
 
 Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
+Modified 2026-12-23 by qxp1X, unofficial Linux work: characters can keep their own surface kinds.
 Modified 2026-12-23 by qxp1X, unofficial Linux work: the view block has all the fields of the Mac's,
 and features switch parts of the shaders on when they compile.
 
@@ -253,6 +254,11 @@ class Renderer:
             self._mirror = texture, self._keep(self.ctx.framebuffer([texture], depth))
         return self._mirror
 
+    def _idle(self, scene):
+        """Switches that nothing in this scene uses. With them off it draws exactly as without the feature."""
+        used = {"figures": any(hasattr(item.mesh, "surface") for item in scene.objects)}
+        return {name: 0 for name in self.features if not used.get(name, True)}
+
     def _lamp(self, scene):
         """Centre and radius of the area light in metres. A zero radius keeps the sun."""
         return 0, 0, 0, 0
@@ -270,7 +276,7 @@ class Renderer:
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
-        vertices, casters = flatten(scene, shadows, self._local)
+        vertices, casters = flatten(scene, shadows, self._local, figures=bool(self.features.get("figures")))
         light = _sun_matrix(casters, direction)
 
         def view(matrix, position, mirror_mode):
@@ -294,6 +300,7 @@ class Renderer:
         with self._lock:
             if self.ctx is None:
                 raise RuntimeError("Renderer has been closed")
+            self.programs["surface"] = self._program("surface", **self._idle(scene))
             return self._draw(vertices, casters, main, reflection, vp, eye, plane, view)
 
     def still(self, scene, camera, *, shadows=True):

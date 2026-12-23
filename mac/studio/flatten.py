@@ -14,9 +14,10 @@ LIMIT = 8_000_000  # triangles, about 1.5 GB of rows
 def _figure(surface):
     """Plain materials for a generated character.
 
-    Its finish holds local coordinates and a negative surface kind that only
-    Core.metal shades. Use the matte finish Metal gives figures in reflections
-    and colour the pupil and the white of the eye from the iris coordinates.
+    Its finish holds local coordinates and a negative surface kind that
+    Core.metal shades, and core.glsl on request. Use the matte finish Metal
+    gives figures in reflections and colour the pupil and the white of the eye
+    from the iris coordinates.
     """
     out = np.array(surface, "f4")
     kind = out[:, 5]
@@ -47,10 +48,11 @@ def _swarm(chunk, item, pick):
     copies[..., 6:9], copies[..., 9:12], copies[..., 12:15] = r[:, None, 24:27], r[:, None, 28:31], normal[:, None, :, 3]
 
 
-def flatten(scene, shadows=True, local=False):
+def flatten(scene, shadows=True, local=False, *, figures=False):
     """Return (vertices, casters). Smoke needs a translucent pass, so it is left out.
 
     local adds three columns with each corner's position in its own mesh.
+    figures keeps the surface kinds and coordinates of characters for a shader that knows them.
     """
     width = 18 if local else 15
     items = [item for item in scene.objects if not hasattr(item.mesh, "smoke")]
@@ -72,7 +74,8 @@ def flatten(scene, shadows=True, local=False):
             continue
         (_swarm if hasattr(item, "records") else _single)(chunk, item, pick)
         if hasattr(mesh, "surface"):
-            chunk[:, 6:12] = np.tile(_figure(mesh.surface)[pick], (count, 1))
+            surface = mesh.surface if figures else _figure(mesh.surface)
+            chunk[:, 6:12] = np.tile(surface[pick], (count, 1))
         if local:
             chunk[:, 15:] = np.tile(mesh.positions[pick], (count, 1))
     normals = vertices[:, 3:6]

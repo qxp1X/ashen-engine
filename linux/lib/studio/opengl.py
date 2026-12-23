@@ -24,6 +24,7 @@ FEATURES = {
     # Camera and image
 
     # Materials and light
+    "figures": switch("matte", "shaded", help="Shade the skin, hair, eyes and clothes of generated characters."),
 
 }
 
