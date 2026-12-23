@@ -1,3 +1,11 @@
+> **Unofficial Linux and WSL fork.** This is [qxp1X/ashen-engine-linux](https://github.com/qxp1X/ashen-engine-linux), a community fork of [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine), the Mac fork. That one is an independent fork of [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine), the original. This fork is not affiliated with either of them or endorsed by them.
+>
+> It adds to the Linux renderer: film with motion blur, lens blur and focus pulls, shaded characters, light from lamps, tinted glass and smoke. Movies can be encoded on an NVIDIA card, and under WSL2 pictures can be drawn on the Windows GPU. All image options are off by default.
+>
+> [**Set up Linux or WSL**](LINUX.md) · [Image options](LINUX.md#image-options) · [Who made what, and licences](LINUX-PORT.md)
+>
+> The rest of this page is the Mac fork’s own. Its downloads and films come from there.
+
 # Ashen Engine for Apple Silicon
 
 Make short films on a Mac with native Metal rendering. Give a local agent a brief, edit a JSON scene, or write a Python shot with custom Metal shaders and sound. This independent fork of [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine) includes the original Bridge flight.
@@ -182,6 +190,8 @@ The first command renders the arch. The second saves `Bridge-60fps.mp4`, PNGs, s
 Nick created and directed Ashen Engine and Ashen Reach. This fork is an independent Mac adaptation. Eligible original code is covered by the [Apache License 2.0](Ashen%20Core/LICENSE.txt).
 
 Linux and CUDA rendering by [nirzaf](https://github.com/nirzaf).
+
+The later Linux image options, movie encoder choice and device choice are by [qxp1X](LINUX-PORT.md).
 
 Ashen Bridge 0.1.0rc6 artwork © 2026 Nick, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), supplied without warranty. The Bridge demo uses the original camera path and filtered textures, rendered in Metal at 60 fps. Its README animation is a reduced preview. The fictional terrain is adapted from U.S. Geological Survey 3DEP n44w111 20250122. No endorsement is implied.
 
