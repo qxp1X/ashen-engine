@@ -1,8 +1,10 @@
 """Checks for all image options of the Linux backend together: film, lens, smoke, characters, lamp, glass and 10 bits."""
+from collections import Counter
 from contextlib import redirect_stdout
+import ctypes
 from functools import cache
 from io import StringIO
-from itertools import product
+from itertools import product, repeat
 import json
 from pathlib import Path
 import tempfile
@@ -59,6 +61,19 @@ def draw(s, hooks=None, samples=1, values=None, film=None, **switches):
     if error != "GL_NO_ERROR":
         raise AssertionError(error)
     return picture
+
+
+def alive():
+    """OpenGL objects of the current context, counted by asking for every name. Names start at 1 and are reused."""
+    import gl
+    egl = ctypes.CDLL(gl.LIBRARIES["libegl"])
+    egl.eglGetProcAddress.restype = ctypes.c_void_p
+    egl.eglGetProcAddress.argtypes = [ctypes.c_char_p]
+    count = Counter()
+    for kind in ("Buffer", "VertexArray", "Texture", "Renderbuffer", "Framebuffer", "Program", "Shader"):
+        ask = ctypes.CFUNCTYPE(ctypes.c_ubyte, ctypes.c_uint)(egl.eglGetProcAddress(f"glIs{kind}".encode()))
+        count[kind] = sum(ask(name) for name in range(1, 4096))
+    return count
 
 
 def gap(a, b):
@@ -151,6 +166,22 @@ class Together(unittest.TestCase):
         for values in (None, FILM, LENS):
             for switches in (SWITCHES, REFRACT):
                 np.testing.assert_array_equal(draw(make(), values=values, **switches), draw(make(), values=values))
+
+    def test_frames_leave_nothing_behind_on_the_card(self):
+        """Every pose brings its own buffers. Dozens of frames later there are as many as after the first."""
+        from ashen_core import Renderer
+        s = stage(person=False)
+        for name, switches, values, samples in (("glass", {"glass": 2}, None, 1), ("samples", REFRACT, None, 4),
+                                                ("film", {**SOFT, "quality": 1}, {"subframes": 2, "aperture": 40}, 1)):
+            with self.subTest(name), Renderer(32, 18, 64, samples, features=switches, values=values) as r:
+                draw = lambda: r.submit(repeat((s.scene, s.view)), 0)  # without a token every subframe is a new pose
+                draw()  # makes the programs and targets that later frames use again
+                first = alive()
+                self.assertGreater(min(first[kind] for kind in ("Buffer", "VertexArray", "Texture", "Program")), 0)
+                for _ in range(30):
+                    draw()
+                self.assertEqual(alive(), first)
+                self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
 
 class Light(unittest.TestCase):
