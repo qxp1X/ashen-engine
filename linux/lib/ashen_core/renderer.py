@@ -4,6 +4,7 @@ Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
 Modified 2026-12-23 by qxp1X, unofficial Linux work: the view block has all the fields of the Mac's,
 and features switch parts of the shaders on when they compile. Film averages several subframes
 of a frame in linear light, with a pose for each, and finishes them with the Mac's film curve.
+An aperture moves the eye of each subframe across a lens, which blurs everything off the focal plane.
 
 Draws the same passes as the Mac: a sun shadow map with caster slopes, an
 optional half-size mirror view, the multisampled camera view and a final
@@ -124,6 +125,20 @@ def _pixel_offsets(total):
     return (np.column_stack((order(.754877666), order(.569840291))) + .5) / total - .5
 
 
+def _pupil(total, diameter):
+    """Where each subframe looks through a lens, in metres. Opposite pairs, evenly spread over the disk."""
+    at = np.arange(total)
+    radius = diameter / 2 * np.sqrt((at // 2 + .5) / ((total + 1) // 2))
+    angle = at // 2 * 2.3999632297 + at % 2 * np.pi
+    return radius[:, None] * np.column_stack((np.cos(angle), np.sin(angle)))
+
+
+def _scattered(total):
+    """An order for the lens positions that keeps the lens from opening in step with the shutter."""
+    stride = next((n for n in range(max(1, round(total * .382)), total) if np.gcd(n, total) == 1), 1)
+    return np.arange(total) * stride % total
+
+
 def capabilities():
     """Query the same OpenGL context used for rendering without allocating targets."""
     context = gl.create_standalone_context(require=410)
@@ -142,7 +157,8 @@ class Renderer:
     values maps option names to numbers. A shader reads {"name": .5} from a uniform
     called ashen_name, and Python from self.values.
 
-    {"quality": 1} is film. It reads the values subframes (1 to 32) and exposure (-6 to 6 stops).
+    {"quality": 1} is film. It reads the values subframes (1 to 32), exposure (-6 to 6 stops),
+    aperture (0 to 150 mm) and focus (metres). Without focus it uses scene.focus_m, then the camera target.
     """
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None, features=None,
@@ -176,6 +192,12 @@ class Renderer:
             raise ValueError("Use 1 to 32 subframes and exposure from -6 to 6")
         if not film and (self._subframes > 1 or stops):
             raise ValueError("Subframes and exposure need the film feature, {'quality': 1}")
+        aperture, self._focus = self.values.get("aperture", 0), self.values.get("focus")
+        if not 0 <= aperture <= 150 or (aperture and self._subframes < 2):
+            raise ValueError("Use a lens opening from 0 to 150 mm, and at least 2 subframes to open it")
+        if self._focus is not None and not (aperture and .001 <= self._focus <= 10000):
+            raise ValueError("Lens focus needs a positive aperture and a distance from 0.001 to 10000 metres")
+        self._lens = _pupil(self._subframes, aperture * .001) if aperture else None
         self._exposure = 2.0 ** stops
         self._offsets = _pixel_offsets(self._subframes)
         try:
@@ -310,6 +332,9 @@ class Renderer:
             if self.ctx is None:
                 raise RuntimeError("Renderer has been closed")
             held = surface = None
+            # A frozen pose visits the lens in the Mac's order. A moving one must not start at its centre
+            # and end at its rim, or the blur leans toward the end of the motion.
+            order = range(self._subframes) if frozen else _scattered(self._subframes)
             for index in range(self._subframes):
                 scene, camera = next(poses)
                 # Studio marks geometry that stays put for the whole shot with a token.
@@ -320,7 +345,8 @@ class Renderer:
                     pose.close()  # Free the last pose first. Large scenes fill the memory otherwise.
                     vertices, casters = flatten(scene, shadows, self._local)
                     light = _sun_matrix(casters, unit(scene.sun.direction, "sun direction"))
-                main, mirrored = self._views(scene, camera, light, casters is not None, index, frame_time)
+                main, mirrored = self._views(scene, camera, light, casters is not None, index, frame_time,
+                                             None if self._lens is None else self._lens[order[index]])
                 if fresh:
                     surface = self._place(vertices, casters, main, pose)
                     held = stamp
@@ -329,7 +355,7 @@ class Renderer:
                     self._integrate(index)
             return self._finish(main, frame_time)
 
-    def _views(self, scene, camera, light, shaded, index, frame_time):
+    def _views(self, scene, camera, light, shaded, index, frame_time, pupil=None):
         """Pack one subframe's view block for the camera, and for its mirror image if there is water."""
         if not np.isfinite([scene.ambient, scene.fog]).all() or min(scene.ambient, scene.fog) < 0:
             raise ValueError("ambient and fog must be finite and nonnegative")
@@ -343,6 +369,16 @@ class Renderer:
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
+        if pupil is not None:
+            # Off-axis thin lens. Translate the pupil and counter-shift the projection
+            # so all rays agree on the chosen focal plane.
+            distance = (self._focus or getattr(scene, "focus_m", None)
+                        or np.linalg.norm(vector(camera.target, "target") - eye))
+            focal = np.linalg.norm(vp[:2, :3], axis=1)
+            delta = (pupil / focal) @ vp[:2, :3]
+            eye = eye + delta
+            vp[:, 3] -= vp[:, :3] @ delta
+            vp[:2] += np.outer(pupil * focal / distance, vp[3])
         jitter = 2 * self._offsets[index] / self._size
         if self._subframes > 1:
             vp[:2] -= np.outer(jitter, vp[3])
