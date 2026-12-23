@@ -1,15 +1,17 @@
 # Running Ashen on Linux
 
-Linux renders headless through OpenGL and EGL. No display, desktop session or GPU is needed: on a server without a GPU, Mesa's llvmpipe rasteriser draws every frame on the CPU. A GPU with an EGL driver (NVIDIA, AMD or Intel) is used when present. The same `./run.sh` commands as on the Mac produce the same take folders: PNGs, an MP4, `settings.json` and `receipt.json`.
+Linux renders headless through OpenGL and EGL. No display, desktop session or GPU is needed: on a server without a GPU, Mesa's llvmpipe rasteriser draws every frame on the CPU. A GPU with an EGL driver (NVIDIA, AMD or Intel) is used when present, and so is the Windows GPU under WSL2. The same `./run.sh` commands as on the Mac produce the same take folders: PNGs, an MP4, `settings.json` and `receipt.json`.
 
 ## Set up
 
-You need x86_64 or aarch64 Linux with glibc 2.28 or newer, [uv](https://docs.astral.sh/uv/), internet access for the first launch and the Mesa EGL libraries:
+You need x86_64 or aarch64 Linux with glibc 2.28 or newer, [uv](https://docs.astral.sh/uv/), internet access for the first launch and the OpenGL libraries:
 
 ```sh
-sudo apt install libegl1 libgl1-mesa-dri          # Debian, Ubuntu
-sudo dnf install mesa-libEGL mesa-dri-drivers      # Fedora
+sudo apt install libegl1 libgl1 libgl1-mesa-dri              # Debian, Ubuntu
+sudo dnf install mesa-libEGL mesa-libGL mesa-dri-drivers     # Fedora
 ```
+
+Studio, Core scenes and Python shots need OpenGL 4.1. The original Bridge renderer needs 3.3. Mesa's llvmpipe offers both.
 
 Then, from the repository root:
 
@@ -23,17 +25,59 @@ On Linux `./run.sh` hands over to [linux/run.sh](linux/run.sh). The launcher cre
 
 On aarch64 the launcher builds ModernGL and glcontext from their pinned source releases. Install a C/C++ toolchain and the OpenGL and X11 development headers first. On Debian or Ubuntu, run `sudo apt install build-essential libgl-dev libx11-dev`. The managed Python provides its own headers.
 
+## Choose what draws
+
+`./run.sh doctor` prints the device, whether it is hardware or software, and the mode:
+
+```text
+OpenGL · llvmpipe (LLVM 21.1.8, 256 bits) · software · ASHEN_RENDERER=auto
+```
+
 | Setting | Effect |
 | --- | --- |
-| `ASHEN_GL_BACKEND=x11` | Use the X display in `DISPLAY` instead of EGL |
-| `ASHEN_EGL_DEVICE=1` | Pick another EGL device when a machine exposes several |
-| `ASHEN_FFMPEG=/usr/bin/ffmpeg` | Use your own FFmpeg (it needs libx264) |
+| `ASHEN_RENDERER=auto` | Default. Use a GPU if there is one, otherwise llvmpipe on the CPU |
+| `ASHEN_RENDERER=gpu` | Stop with an explanation if only software rendering is available |
+| `ASHEN_RENDERER=software` | Draw with llvmpipe, also on a machine with a GPU. Ignores `ASHEN_EGL_DEVICE` |
+| `ASHEN_GL_BACKEND=x11` | Use the X display in `DISPLAY` instead of EGL. Works with all three modes |
+| `ASHEN_EGL_DEVICE=1` | Pick another EGL device when a machine exposes several. They count from 0 |
+| `ASHEN_FFMPEG=/usr/bin/ffmpeg` | Use only this FFmpeg. It needs libx264 for MP4 on the CPU |
+| `ASHEN_ENCODER=libx264` | Choose the [movie encoder](#movies) |
+
+A GPU and llvmpipe draw nearly the same picture, but not an identical one. One character still differed by 0.02 on average on the 0 to 255 scale. Finish a film with the renderer you started with.
+
+### WSL2
+
+Ashen reaches the Windows GPU through Mesa's d3d12 driver and the libraries in `/usr/lib/wsl/lib`. No display is needed. Mesa does not try that driver by itself, so `auto` and `gpu` ask for it. If it does not start, `auto` draws with llvmpipe and prints the reason, and `gpu` stops. If you set `GALLIUM_DRIVER` or `LIBGL_ALWAYS_SOFTWARE` yourself, Ashen leaves the choice to you.
+
+On a computer with two GPUs, choose one by part of its name:
+
+```sh
+MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA ./run.sh doctor
+```
+
+Starting on the Windows GPU can take ten seconds or more the first time. For a single small still, `ASHEN_RENDERER=software` is just as good.
+
+This was tested with one GeForce RTX 5060. Native Linux with a GPU, AMD and Intel cards, and computers with two GPUs have not been tested with these settings.
+
+### If something stops
+
+| Message | What to do |
+| --- | --- |
+| `Could not load libEGL.so.1` or `libGL.so.1` | Install the package the message names |
+| `EGL found no usable OpenGL driver` | Install `libgl1-mesa-dri` or `mesa-dri-drivers`, or your GPU vendor's driver |
+| `Studio and Core scenes need OpenGL 4.1, but this device offers …` | Update the driver, or set `ASHEN_RENDERER=software` |
+| `ASHEN_RENDERER=gpu, but OpenGL offers only llvmpipe` | Check the GPU driver and access to `/dev/dri/renderD*`. Unset `LIBGL_ALWAYS_SOFTWARE` and `GALLIUM_DRIVER` |
+| `the Windows GPU is not available`, or `no Windows GPU:` after the device | Follow the reason after it. Usually WSL or the Windows GPU driver needs an update |
+| `ASHEN_EGL_DEVICE=3 does not exist` | Choose a lower number. The message says how many devices there are |
+| `Could not create an OpenGL context on the X display` | Check `DISPLAY`, or unset `ASHEN_GL_BACKEND` |
+| `Cannot use h264_nvenc: …` | Follow the reason, or use `--encoder auto` |
+| `libEGL warning: Not allowed to force software rendering …` | Nothing. Mesa prints it in software mode and the picture is fine |
 
 ## Bridge
 
 Every Bridge mode from the [Mac guide](MAC.md#bridge) works: `photo`, `gate`, `crossing`, `full`, `full --fps 60`, `still` and `preview`, with `--edit Lower.json`, `--format mp4|webm|both|png`, `./run.sh compare OLD NEW` and `./run.sh encode takes/NAME`.
 
-Linux runs the original Reach passes and GLSL shaders from `Ashen Bridge/` through the original Core renderer, unchanged, so a Linux take shows the original OpenGL look rather than the Mac's Metal re-implementation. [linux/bridge.py](linux/bridge.py) adds the Mac fork's 60 fps frame plan, the four scene settings, the release checks, the resource audit and the receipt. Full-size modes draw 1920 × 1080 with eight jittered passes per frame. The original release refuses software rasterisers because its takes were matched to one GPU. The Linux launcher allows llvmpipe and records it in the receipt (`software_rasteriser`). Pass `--require-gpu` to stop instead.
+Linux runs the original Reach passes and GLSL shaders from `Ashen Bridge/` through the original Core renderer, unchanged, so a Linux take shows the original OpenGL look rather than the Mac's Metal re-implementation. [linux/bridge.py](linux/bridge.py) adds the Mac fork's 60 fps frame plan, the four scene settings, the release checks, the resource audit and the receipt. Full-size modes draw 1920 × 1080 with eight jittered passes per frame. The original release refuses software rasterisers because its takes were matched to one GPU. The Linux launcher allows llvmpipe and records it in the receipt (`software_rasteriser`). Pass `--require-gpu` or set `ASHEN_RENDERER=gpu` to stop instead.
 
 ## Shots, agent scenes and Core
 
@@ -45,13 +89,98 @@ Linux runs the original Reach passes and GLSL shaders from `Ashen Bridge/` throu
 ./run.sh gallery scene "Take 2" --film
 ```
 
-Python shots, the data-only agent and MCP server, Core scenes, `./run.sh script` and the gallery behave as described in [STUDIO.md](STUDIO.md) and [AGENTS.md](AGENTS.md). They render with [linux/core.glsl](linux/core.glsl), an OpenGL port of the Mac's `Core.metal` with the same clouds, stars, emission, tags, reflections and shader hooks. The Meridian House regression test checks that the mean absolute difference from the original rc6 render stays below 0.5 on an 8-bit channel scale. Movies are H.264 MP4 (High profile, BT.709, the Mac bit rates) or ProRes 422 with `--codec prores`, written by FFmpeg. A shot's `score(t)` is mixed in as AAC.
+Python shots, the data-only agent and MCP server, Core scenes, `./run.sh script` and the gallery behave as described in [STUDIO.md](STUDIO.md) and [AGENTS.md](AGENTS.md). They render with [linux/core.glsl](linux/core.glsl), an OpenGL port of the Mac's `Core.metal` with its clouds, stars, emission, tags, water reflection and shader hooks. The filtering of shadows, clouds, stars, surface grain and highlights comes from an earlier version of that shader, so those details differ from the Mac's. The Meridian House regression test checks that the mean absolute difference from the original rc6 render stays below 0.5 on an 8-bit channel scale. A shot's `score(t)` is mixed in as AAC.
 
 The launcher translates a subset of Metal in `COMMON`, `SKY`, `MOVE`, `SURFACE` and `POST` hooks to GLSL. The translation handles the vector and matrix types, `constexpr`, `saturate`, `f` and `h` literal suffixes, scalar vector and array initialisers, `in.field` and `image.read`. It cannot translate everything Metal allows, such as comparisons between whole vectors. If a hook fails to compile, the error names the line. Add a `GLSL_SKY`, `GLSL_MOVE`, `GLSL_SURFACE`, `GLSL_POST` or `GLSL_COMMON` string to the shot with a GLSL version of that hook. Linux uses it and the Mac ignores it. In GLSL hooks write `vec3` and `fragIn.tag`, and read the frame with `imageRead(uvec2)`.
 
+## Image options
+
+These options work with `agent preview`, `board` and `render`, and with `shot`. In a JSON request or an MCP call use the same names with underscores, such as `"area_light": "disk"`. Without them every picture stays as it was. The receipt lists the ones in use.
+
+| Option | Values, default first | What it does | Processor time for a 640 × 360 still | Compared with the Mac |
+| --- | --- | --- | --- | --- |
+| `--quality` | `standard`, `film` | Film draws each frame several times and averages the light. Moving things blur, edges and reflections get smooth | 2.3 s standard, 3.5 s film | No glow, local contrast or dither. 4K stays `standard` unless you ask |
+| `--subframes` | 1 to 32. Film uses 4, lens blur 16 | Draws per frame | 8 take 5.0 s, 16 take 8.2 s | Every one is a full draw. The Mac blends motion on the GPU above 8 |
+| `--shutter` | 0 to 360 degrees. `film` uses 180 | How long motion blurs, measured against `--fps`. 0 freezes it | Included above | Same rules |
+| `--exposure` | 0, from -6 to 6 stops | Brighter or darker | None | Always uses the film curve |
+| `--aperture` | 0, up to 150 mm | Blurs what is in front of and behind the focus | 2.4 s closed, 3.3 s with 16 subframes | 0 also for scenes with a focus distance, where the Mac opens 6 mm |
+| `--focus` | Metres, 0.001 to 10000 | Focus distance. Without it, the scene's focus, then the camera target | None | Same |
+| `--smoke` | `off`, `blend` | Draws smoke as soft puffs, also mirrored in water | None measured with 900 puffs | Smooth without subframes. Casts no shadow |
+| `--figures` | `matte`, `shaded` | Shades skin, hair, eyes and fabric, with soft shadows on faces | 3.1 s matte, 4.0 s shaded, 4 samples | Ported from the Mac shader |
+| `--area-light` | `sun`, `disk` | Lights a scene from its lamp. Near things get more light | None measured | Cast shadows stay sharp and follow `light.direction` |
+| `--glass` | `solid`, `tint` | Colours glass by its thickness and brushes metal | None measured | You cannot see objects through the glass |
+
+The times are processor seconds of whole commands on one core of an Intel Core i5-14400F, about 1.7 seconds of each being start-up. The rows use different scenes: `shallows` for film, `reverse` for the lens, `dialogue` for figures. There was no Mac to compare pictures with, so the last column comes from reading both shaders.
+
+### Good to know
+
+- `--subframes` selects film by itself, and so does a `--shutter`, `--exposure` or `--aperture` other than 0.
+- Four subframes suit slow motion. Fast motion needs 16 or 32, or separate copies show.
+- Lens blur grows with the opening and the picture size, so a draft looks sharper than the final film. As a guide, 8 subframes hide their steps up to a blur of about 6 pixels, 16 up to 10 and 32 up to 18.
+- Set `camera.focus` or `--focus` for a close face. The camera target can lie inside the head, and then the lens blurs the eyes.
+- `area_light`, `glass`, `figures` and `smoke` change nothing in a scene without a lamp, glass or brushed metal, a generated character or smoke.
+- Without `--area-light disk`, a scene with a lamp uses the lamp's power for the sun.
+- Thin glass, such as the bottle in the `glass` scene, looks pale and frosted. A larger `thickness` gives it a stronger colour. Seeing through glass is the next step.
+- Large puffs of smoke close to the camera show straight edges.
+
+### The best picture
+
+```sh
+./run.sh agent preview reverse --at 0.9 --quality film --subframes 32 --aperture 60 \
+  --figures shaded --area-light disk --glass tint --smoke blend
+```
+
+This still took 19.6 processor seconds on one core, against 4.5 for the plain one with `--samples 4`. The face is sharp and the mug in front is soft. At `--at 2.2` the focus has moved to the mug. Use `--subframes 4` while you work.
+
+More to try:
+
+```sh
+./run.sh agent preview keyfall --at 0.28 --fps 24 --quality film --subframes 16
+./run.sh agent preview dialogue --at 0.99 --figures shaded
+./run.sh agent preview shallows --at 0.8 --smoke blend
+./run.sh agent preview glass --at 1.0 --area-light disk --glass tint
+```
+
+## Movies
+
+Movies are H.264 MP4 (High profile, BT.709), or ProRes 422 with `--codec prores`, written by FFmpeg. H.264 gets about 26 Mbit/s at 1080p30 and 52 at 1080p60, by the Mac's formula. The limit here is 80 Mbit/s and on the Mac 150, so 4K and 1080p120 movies get fewer bits than there.
+
+MP4 can be encoded on an NVIDIA card (NVENC) or on the CPU (libx264). By default Ashen tries the card: before the first frame it encodes four test frames at the size and rate of your movie. If that fails, it uses libx264 and prints why.
+
+| `--encoder` or `ASHEN_ENCODER` | Effect |
+| --- | --- |
+| `auto` | Default. H.264 on an NVIDIA card if the test works, otherwise libx264. Never HEVC |
+| `libx264` | H.264 on the CPU |
+| `h264_nvenc` | H.264 on an NVIDIA card. Stops before the first frame if that does not work |
+| `hevc_nvenc` | HEVC on an NVIDIA card. Stops in the same way. Not every player opens HEVC |
+
+`--encoder` wins over the variable. It works for `agent render`, `shot FILE render`, `./run.sh encode` and the Bridge movies `preview`, `crossing` and `full`.
+
+```sh
+./run.sh agent render start --size draft --fps 24 --encoder libx264
+```
+
+The chosen encoder is printed, for example `Encoder h264_nvenc · FFmpeg 8.0.1-3ubuntu2`. The receipt records `encoder`, `encoder_requested` and `ffmpeg_version`: in `plan` for Studio, at the top level for Bridge. A dry run does not test the card, so its plan can say `auto`. ProRes and WebM have their own encoders.
+
+The FFmpeg that Ashen installs has no NVENC. Install your distribution's FFmpeg as well and Ashen finds it. The RTX 5060 refused H.264 at 128 × 128 and 4320 × 7680, and accepted 160 × 90 and 3840 × 2160. NVENC was tested under WSL2 only, not on native Linux.
+
+FFmpeg 7 and 8 both write complete BT.709 colour tags. FFmpeg 8 ignores two of them when they are only given as output options, so Ashen now sets them on the frames.
+
+One clip of 120 frames at 1280 × 720 with the same target bit rate, on the [desktop described below](#on-a-desktop-under-wsl2) while it was busy:
+
+| Encoder | Time | PSNR | SSIM |
+| --- | ---: | ---: | ---: |
+| `libx264` on four cores | 9.0 s | 50.7 dB | 0.996 |
+| `h264_nvenc` | 3.4 s | 51.1 dB | 0.996 |
+| `hevc_nvenc` | 3.3 s | 51.8 dB | 0.996 |
+
+Higher PSNR and SSIM mean closer to the source. The NVENC files were 1 to 9 % larger, so call the quality equal. Drawing usually takes much longer than encoding.
+
 ## Render times
 
-Measured on 22 December 2026 in a 4-core x86_64 cloud VM without a GPU (Mesa 25.2.8 llvmpipe, 15 GB memory). A machine with a GPU is far faster.
+### On a small cloud machine
+
+Measured by nirzaf on 22 December 2026 in a 4-core x86_64 cloud VM without a GPU (Mesa 25.2.8 llvmpipe, 15 GB memory).
 
 | Render | Frames | Time |
 | --- | ---: | ---: |
@@ -64,14 +193,26 @@ Measured on 22 December 2026 in a 4-core x86_64 cloud VM without a GPU (Mesa 25.
 
 Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per take. At the photo's 36 seconds per 1080p frame, `./run.sh full` would take about 2.4 hours and `./run.sh full --fps 60` about 4.8 hours on this VM. Peak memory for the photo was 1.3 GB.
 
+### On a desktop under WSL2
+
+Measured on 23 December 2026 on an Intel Core i5-14400F with an NVIDIA GeForce RTX 5060, Ubuntu 26.04 under WSL2, Mesa 26.0.8. The computer was busy with other work, so read the numbers as a rough guide.
+
+| `halo` at 1920 × 1080, 4 samples | llvmpipe, four cores | RTX 5060 |
+| --- | ---: | ---: |
+| Drawing one frame | 3.2 s | 0.8 s |
+| of which preparing triangles in Python | 0.7 s | 0.6 s |
+| Movie of 90 frames, `./run.sh agent render halo --size full --fps 30` | About 4 minutes, estimated from 10 frames | 68 s with NVENC |
+
+On the GPU most of each frame goes into preparing triangles on the CPU. Bridge has not been measured on a GPU.
+
 ## What differs from the Mac
 
 - Bridge uses the original OpenGL renderer, not the Mac's Metal port, so lighting and effects follow the original rc6 release.
-- Export uses FFmpeg and libx264 instead of VideoToolbox. Files carry the same codec, profile, colour tags and keyframe interval.
-- Generated characters use plain matte materials. The Mac's skin, hair, fabric and eye shading, and its softer shadows on faces, are Metal only.
-- Glass draws as a solid surface, area lights fall back to the sun direction and smoke is left out. There is no lens blur, so a focus pull keeps everything sharp.
+- Export uses FFmpeg instead of VideoToolbox. H.264 files carry the same profile, colour tags and keyframe interval.
+- Film, lens blur, character shading, lamps, glass tint and smoke are [options](#image-options) here and off by default. The table there says how each one differs.
+- Glass does not show what is behind it. Lamps cast sharp shadows from `light.direction`. Ray-traced reflections and bounced light need the Mac.
 - Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
-- The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio uses standard SDR at native resolution with `--geometry auto` or `--geometry original`. Metal-specific presets, HDR and MetalFX are unavailable.
+- The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with `--geometry auto` or `--geometry original`. The Mac's Quick, Cinema and Master presets, HDR and MetalFX are unavailable.
 - Plan a movie without rendering frames with `./run.sh agent render start --size 4k --fps 60 --dry-run`.
 - For Core scenes and shots on an NVIDIA CUDA worker there is also the separate Warp backend in [gpu/README.md](gpu/README.md). It does not render Bridge.
 - Windows keeps the original guide in [WINDOWS.md](WINDOWS.md).
