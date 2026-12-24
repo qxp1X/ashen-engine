@@ -1,0 +1,150 @@
+"""Whole films, as they are drawn, encoded and joined: the frames where two shots meet.
+
+While one shot blends into the next, one process has a renderer for each. A frame of a blend has to be the mix of the
+two shots as they look when drawn alone.
+
+Added 2026-12-24 by qxp1X, unofficial Linux work.
+"""
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import unittest
+
+import numpy as np
+
+import encode
+from test_encode import Fresh
+
+WIDTH, HEIGHT, FPS = 192, 108, 24
+# Different in what their renderers hold: shader hook, lighting passes, subframes, glass, a lamp and a mirror.
+FIRST = '''
+DURATION = 1
+GLSL_SURFACE = "rgb *= vec3(1, .5, .5);"
+
+def build(s, t):
+    s.camera((.5*t, -4, 1.2), (0, 0, .6), 40)
+    s.add("box", "#806040", (0, 0, -.1), (6, 6, .1))
+    s.add("box", "#2060ff", (-.6, 0, .5), (.4, .4, .5))
+    s.add("sphere", "#ffffff", (.6, -.5, .4), .4, transmission=1)
+'''
+SECOND = '''
+DURATION = 1
+
+def build(s, t):
+    s.camera((0, -4, 1+t), (0, 0, .5), 45)
+    s.add("box", "#5b6068", (0, 0, -.1), (6, 6, .1), roughness=.3, reflection=.5)
+    s.add("sphere", "#30ff10", (.3, 0, .6), .6, metallic=1, roughness=.2)
+    s.lamp((-1.6, -1.2, 2.8), "#ffd2a0", 14, .06)
+'''
+LOOKS = {"quality": "high", "subframes": 2}, {"quality": "standard"}
+
+class Films(Fresh):
+    def setUp(self):
+        super().setUp()
+        from studio import film
+        self.studio = film
+        film.python.__globals__["_settle"].cache_clear()
+        encode.ffmpeg()  # puts it on PATH, as main.py does
+        (self.folder / "film").mkdir()
+
+    def film(self, shots, looks=({}, {}), fade=0, encoder="libx264"):
+        """A film of the given Python shots, half a second each."""
+        os.environ["ASHEN_ENCODER"] = encoder
+        listed = []
+        for k, (text, look) in enumerate(zip(shots, looks)):
+            (self.folder / f"film/{k}.py").write_text(text)
+            listed.append({"name": f"shot {k}", "scene": f"{k}.py", "seconds": .5, "look": look, **({"fade": fade/FPS} if k else {})})
+        (self.folder / "film/film.json").write_text(json.dumps(
+            {"shots": listed, "size": f"{WIDTH}x{HEIGHT}", "fps": FPS, "sound": False}))
+        return self.studio.Film(self.folder / "film", True)
+
+    def layers(self, job, draws):
+        """The shots of a job, opened as the process that draws a piece opens them."""
+        opened = []
+        layers = [self.studio._Drawn(one, dict(job, draws=draws), opened) for one in draws]
+        return layers, opened
+
+    def alone(self, film):
+        """Every frame of every shot, one shot after the other."""
+        jobs, out = {}, []
+        for piece in film.pieces():
+            for layer, draw in zip(piece.layers, piece.job["draws"]):
+                jobs[layer["shot"]] = piece.job, draw
+        for shot in film.shots:
+            job, draw = jobs[shot["name"]]
+            (layer,), opened = self.layers(job, [draw])
+            out.append([layer(k)() for k in range(shot["frames"])])
+            opened[0].__exit__(None, None, None)
+        return out
+
+    def movie(self, film):
+        """The finished film as FFmpeg gives it back, and the seconds of its frames."""
+        import media
+        pieces, whole = film.pieces(), self.folder / f"whole-{len(list(self.folder.iterdir()))}.mp4"
+        pieces[0].file.parent.mkdir(exist_ok=True)
+        with (self.folder / "log.txt").open("w+") as log:
+            try:
+                self.studio.crew(film, pieces, log, lambda *_: None)
+            except Exception as exc:
+                log.seek(0)
+                raise AssertionError(log.read()[-2000:]) from exc
+        media.join([piece.file for piece in pieces], whole)
+        about, times, *_ = media.look(whole)
+        self.assertEqual((about["frames"], about["fps"], about["width"], about["height"]), (film.frames, FPS, WIDTH, HEIGHT))
+        np.testing.assert_allclose(times, np.arange(film.frames)/FPS, atol=1e-3)
+        return [image.astype(float) for image in media.frames(whole, WIDTH, HEIGHT)]
+
+
+class Blends(Films):
+    def setUp(self):
+        super().setUp()
+        self.two = self.film((FIRST, SECOND), LOOKS, fade=4)
+        self.shots = self.alone(self.two)
+
+    def same(self, image, shot, k, words):
+        wanted = self.shots[shot][k]
+        self.assertTrue(np.array_equal(image, wanted),
+                        f"shot {shot}, frame {k}, {words}: off by {np.abs(image.astype(int)-wanted).mean():.1f} on average")
+
+    def test_two_open_shots_look_as_they_do_alone(self):
+        blend, = (piece for piece in self.two.pieces() if len(piece.layers) == 2)
+        for shot in (0, 1):
+            self.assertGreater(self.shots[shot][0].std(), 10)
+        for first_closed in (0, 1):
+            layers, opened = self.layers(blend.job, blend.job["draws"])
+            for k in (0, 5):
+                for shot in (0, 1, 1, 0):
+                    self.same(layers[shot](k)(), shot, k, "in turn with the other")
+            opened[first_closed].__exit__(None, None, None)
+            left = 1-first_closed
+            self.same(layers[left](7)(), left, 7, "after the other was closed")
+            opened[left].__exit__(None, None, None)
+
+    def test_only_blends_kept_from_before_are_drawn_again(self):
+        """They were wrong when the shots had different settings. Everything else keeps its name."""
+        self.two.plain = True
+        before = [sha256(f"{piece.key} libx264".encode()).hexdigest()[:20] for piece in self.two.pieces()]
+        self.two.plain = False
+        now = self.two.pieces()
+        self.assertEqual([piece.key == old for piece, old in zip(now, before)], [True, False, True])
+        self.assertEqual([len(piece.layers) for piece in now], [1, 2, 1])
+
+    def test_a_finished_film_blends_the_two_shots(self):
+        """Compression moves a pixel a little. A shot drawn in the wrong place moves the whole picture."""
+        made = self.movie(self.two)
+        start, fade = self.two.shots[1]["start"], self.two.shots[1]["fade"]
+        self.assertEqual((start, fade, len(made)), (8, 4, 20))
+        for k, image in enumerate(made):
+            if k < start:
+                wanted, where = self.shots[0][k], "before the blend"
+            elif k < start+fade:
+                share = (k-start+1)/(fade+1)
+                wanted, where = (1-share)*self.shots[0][k]+share*self.shots[1][k-start], "in the blend"
+            else:
+                wanted, where = self.shots[1][k-start], "after the blend"
+            self.assertLess(np.abs(image-wanted).mean(), 3, f"frame {k}, {where}")
+
+
+if __name__ == "__main__":
+    unittest.main()

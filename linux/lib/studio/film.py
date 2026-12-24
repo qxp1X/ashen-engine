@@ -1,7 +1,10 @@
-"""Films on Linux: mac/studio/film.py with pieces that remember their encoder.
+"""Films on Linux: mac/studio/film.py with pieces that remember their encoder and blends that keep two shots apart.
 
 A finished piece is kept for as long as its name fits. The Mac has one encoder, so the name leaves it out. Here
 ASHEN_ENCODER may change between two runs, and one film would be joined from pieces of two encoders.
+
+While one shot blends into the next, one process has a renderer for each. OpenGL draws and cleans up in whatever context
+is current, which is the one made last. So each renderer of a blend gets its own back before it does anything.
 
 Added 2026-12-24 by qxp1X, unofficial Linux work. The module below takes the place of this one in studio.film.
 """
@@ -79,12 +82,45 @@ def settle(film):
     return _last
 
 
+class _InItsContext:
+    """A renderer that makes its own OpenGL context the current one before it draws or closes."""
+
+    def __init__(self, renderer):
+        self._renderer = renderer
+
+    def __getattr__(self, name):
+        return getattr(self._renderer, name)
+
+    def _current(self):
+        if self._renderer.ctx is not None:  # None once it is closed
+            self._renderer.ctx.__enter__()
+        return self._renderer
+
+    def still(self, *args, **options):
+        return self._current().still(*args, **options)
+
+    def submit(self, *args, **options):
+        return self._current().submit(*args, **options)
+
+    def __exit__(self, *problem):
+        return self._current().__exit__(*problem)
+
+
+class _Drawn(_film._Drawn):
+    def __init__(self, draw, job, open_):
+        super().__init__(draw, job, open_)
+        if not self.movie and len(job["draws"]) > 1:
+            self.draw.renderer = _InItsContext(self.draw.renderer)
+
+
 class Piece(_film.Piece):
     def __init__(self, film, *place):
         super().__init__(film, *place)
         if getattr(film, "plain", False):
             return
-        self.key = sha256(f"{self.key} {settle(film)}".encode()).hexdigest()[:20]
+        # Blends drawn before each shot had its own context may be wrong. Under another name they are drawn again.
+        apart = " apart" if len(self.layers) > 1 else ""
+        self.key = sha256(f"{self.key} {settle(film)}{apart}".encode()).hexdigest()[:20]
         self.file = self.file.with_stem(self.key)
 
 
@@ -110,4 +146,4 @@ def finish(film, *work):
     return dict(_finish(film, *work), encoder=settle(film))
 
 
-_film.Piece, _film.python, _film.finish, _film.plan_key = Piece, python, finish, plan_key
+_film.Piece, _film._Drawn, _film.python, _film.finish, _film.plan_key = Piece, _Drawn, python, finish, plan_key
