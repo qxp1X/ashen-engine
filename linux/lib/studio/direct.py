@@ -66,7 +66,7 @@ def shader(module, core_text=None):
 
 
 class Script(_metal.Script):
-    def __init__(self, path):
+    def __init__(self, path, *, sound=False):
         if path == "-":
             filename = "<shot.py>"
             self.text = sys.stdin.buffer.read()
@@ -76,12 +76,16 @@ class Script(_metal.Script):
                 raise ValueError("Pass a trusted .py shot")
             filename = str(file)
             self.text = file.read_bytes()
+            if str(file.parent) not in sys.path:
+                sys.path.append(str(file.parent))       # a shot can import what lies beside it
         module = {"__file__": filename, "__name__": "__shot__"}
         with redirect_stdout(sys.stderr):
             exec(compile(self.text, filename, "exec"), module)
         self.build = module.get("build")
         self.score = module.get("score")
         self.soundtrack = module.get("SOUNDTRACK")
+        if sound:
+            return
         if not callable(self.build):
             raise ValueError("Define build(s, t) in your shot")
         self.data = dict(duration=module.get("DURATION", 4), aspect=module.get("ASPECT", "wide"))

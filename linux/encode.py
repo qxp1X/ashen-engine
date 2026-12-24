@@ -1,4 +1,4 @@
-"""H.264 and ProRes export for Linux takes through FFmpeg.
+"""H.264, HEVC and ProRes export for Linux takes through FFmpeg.
 
 Replaces the Mac VideoToolbox writer (mac/metal/Encode.mm) with the same
 settings: High profile H.264, BT.709 colour tags, no B-frames, a keyframe every
@@ -6,7 +6,8 @@ two seconds and about 26 Mbps at 1080p30. FFmpeg comes from ASHEN_FFMPEG, the
 pinned imageio-ffmpeg build installed by ./run.sh, or the system PATH.
 
 ASHEN_ENCODER or --encoder picks the encoder. auto uses an NVIDIA card (NVENC) if a
-short test encode works and libx264 otherwise.
+short test encode works and the CPU otherwise. A HEVC movie gets the HEVC encoder of
+the same kind: libx265 for libx264 and hevc_nvenc for h264_nvenc.
 
 Modified 2026-12-24 by qxp1X, unofficial Linux work: the encoder choice, colour tags for FFmpeg 8
 and an error when FFmpeg does not finish a movie.
@@ -33,6 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / ".build" / "linux-bin"
 ENCODERS = ("auto", "libx264", "h264_nvenc", "hevc_nvenc")
 DEFAULT = "libx264"
+HEVC = {"libx264": "libx265", "h264_nvenc": "hevc_nvenc"}  # what these mean when the movie is to be HEVC
 PATIENCE = 20  # seconds for FFmpeg to answer or finish a test encode
 SAID = 2000  # last bytes of its errors that a message quotes
 
@@ -67,7 +69,7 @@ def ffmpeg():
     if not exe or not Path(exe).is_file():
         raise RuntimeError("FFmpeg is unavailable. Rerun ./run.sh setup or install ffmpeg.")
     exe = str(Path(exe).resolve())
-    # The shared soundtrack helper looks for `ffmpeg` on PATH.
+    # lib/media.py looks for `ffmpeg` on PATH.
     BIN.mkdir(parents=True, exist_ok=True)
     link = BIN / "ffmpeg"
     if not link.is_symlink() or os.readlink(link) != exe:
@@ -95,6 +97,12 @@ def command(exe, encoder, destination, fps, width, height):
         return base + ["-vf", scale + ",format=yuv422p10le", "-c:v", "prores_ks", "-profile:v", "2",
                        "-vendor", "apl0", "-f", "mov", str(destination)]
     rate = bitrate(width, height, fps)
+    if encoder in ("libx265", "hevc_nvenc"):
+        rate = rate * 3 // 5
+    if encoder == "libx265":
+        return base + ["-vf", scale + ",format=yuv420p", "-c:v", "libx265", "-preset", "medium", "-b:v", str(rate),
+                       "-x265-params", f"log-level=error:keyint={fps * 2}:bframes=0:vbv-maxrate={rate * 3 // 2000}:vbv-bufsize={rate // 500}",
+                       "-tag:v", "hvc1", "-movflags", "+faststart", "-f", "mp4", str(destination)]
     nvenc = ["-preset", "p6", "-tune", "hq", "-rc", "vbr", "-multipass", "fullres", "-spatial-aq", "1"]
     style = {"libx264": ["-profile:v", "high", "-preset", "medium"],
              "h264_nvenc": ["-profile:v", "high", *nvenc],
@@ -186,18 +194,19 @@ def requested(codec="h264", encoder=None):
     name = encoder or os.environ.get("ASHEN_ENCODER") or DEFAULT
     if name not in ENCODERS:
         raise ValueError(f"Unknown encoder {name}. Choose {', '.join(ENCODERS)}.")
-    return name
+    return HEVC.get(name, name) if codec == "hevc" else name
 
 
 def select(codec, encoder, width, height, fps):
-    """Find a working encoder before any frame is drawn. auto falls back to libx264, a named one stops."""
+    """Find a working encoder before any frame is drawn. auto falls back to the CPU, a named one stops."""
     wanted = requested(codec, encoder)
     problems = []
-    for name in ("h264_nvenc", "libx264") if wanted == "auto" else (wanted,):
+    both = tuple(requested(codec, name) for name in ("h264_nvenc", DEFAULT)) if wanted == "auto" else (wanted,)
+    for name in both:
         for exe in candidates():
             problem = _problem(exe, name, width, height, fps)
             if not problem:
-                fallback = wanted == "auto" and name == "libx264"
+                fallback = wanted == "auto" and name == both[-1]
                 return Encoder(name, wanted, exe, _build(exe)[0], "; ".join(problems) if fallback else "")
             problems.append(problem)
     hint = ""
@@ -278,6 +287,14 @@ def write(destination, frames, fps, width, height, codec="h264", encoder=None):
         # Same filesystem. Never replace a movie that appeared during encoding.
         os.link(temp, destination)
     return destination
+
+
+def stream(path, draw, frames, fps, width, height, *, hdr=False, hevc=False, encoder=None):
+    """Draw and encode the frames of a Studio render. The same call as in mac/encode.py."""
+    if hdr:
+        raise ValueError("The OpenGL backend exports SDR only")
+    codec = "prores" if path.suffix == ".mov" else "hevc" if hevc else "h264"
+    write(path, (draw(index / fps)() for index in range(frames)), fps, width, height, codec, encoder)
 
 
 def _plain(path: Path) -> bool:

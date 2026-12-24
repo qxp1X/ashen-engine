@@ -2,6 +2,7 @@
 import sys
 
 import encode
+from .quality import CODECS, resolve
 from .schema import Problem
 
 
@@ -12,10 +13,14 @@ class Export:
     def __init__(self, renderer, writer):
         super().__init__(renderer, lambda *args, **settings: writer(*args, encoder=self.encoder, **settings))
 
-    def settle(self, plan, args, action, w, h, fps):
-        """Add the encoder to the plan of a render. resolve() calls this last. An encoder that cannot work stops here."""
-        if action != "render":
-            return plan
+    def resolve(self, args, action, size, w, h, frames, fps):
+        """The settings of quality.py, and for a render its encoder. An encoder that cannot work stops here."""
+        plan, settings = resolve(args, action, size, w, h, frames, fps)
+        if action == "render":
+            self.settle(plan, args, w, h, fps)
+        return plan, settings
+
+    def settle(self, plan, args, w, h, fps):
         try:
             if args.get("dry_run"):
                 # A plan starts nothing, so auto stays undecided.
@@ -27,5 +32,4 @@ class Export:
         except (ValueError, RuntimeError) as exc:
             raise Problem("encoder", str(exc)) from None
         if plan["encoder"] == "hevc_nvenc":
-            plan.update(codec="hevc", format="HEVC SDR MP4")
-        return plan
+            plan.update(codec="hevc", format=CODECS["hevc"])

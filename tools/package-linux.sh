@@ -12,6 +12,6 @@ git archive --format=tar.gz --prefix=ashen-engine/ --add-file=docs/engine/linux/
     --output="$output" HEAD -- \
     run.sh linux.lock mac-arm64.lock linux mac gpu examples LINUX.md AGENTS.md ONBOARDING.md FEATURES.md \
     STUDIO.md SOUND.md ASTRA.md CHARACTERS.md QUALITY.md MAC.md llms.txt CONTRIBUTING.md \
-    PICTURES.md MODELS.md SCULPTING.md MOVEMENT.md PERFORMANCE.md DYNAMICS.md OPTICS.md DIRECTING.md \
+    FILMS.md PICTURES.md MODELS.md SCULPTING.md MOVEMENT.md PERFORMANCE.md DYNAMICS.md OPTICS.md DIRECTING.md \
     "Ashen Core" "Ashen Bridge"/{LICENSE.txt,NOTICE,NOTICES.md,CC-BY-4.0.txt}
 if command -v sha256sum >/dev/null; then sha256sum "$output"; else shasum -a 256 "$output"; fi

@@ -13,7 +13,7 @@ PRESETS = {
     "master": dict(lighting="gi", gi_samples=24, scale="native", codec="hdr",
                    subframes=8, shutter=0, bloom=.075, detail=.12),
 }
-CODECS = {"h264": "H.264 SDR MP4", "prores": "ProRes 422 SDR MOV",
+CODECS = {"h264": "H.264 SDR MP4", "hevc": "HEVC SDR MP4, about 60% of the H.264 size", "prores": "ProRes 422 SDR MOV",
           "hdr": "HEVC Main 10 PQ BT.2020 MP4"}
 OPTIONS = {
     "quality": {**choice(*PRESETS), "description": "Film for shutter motion. Quick for MetalFX ray drafts. Cinema for native GI, 4 subframes and HDR. Master for 8 subframes and 24 diffuse rays."},
@@ -47,7 +47,7 @@ def feature_report():
 
 
 def resolve(args, action, size, w, h, frames, fps):
-    quality = args.get("quality", "film" if size=="4k" else "standard")
+    quality = args.get("quality", "film")
     preset = PRESETS[quality]
     film = "subframes" in preset or any(k in args for k in ("subframes","shutter","aperture","focus","bloom","detail"))
     aperture = args.get("aperture",0)
@@ -69,12 +69,12 @@ def resolve(args, action, size, w, h, frames, fps):
         raise Problem("lighting", "Metal ray tracing unavailable. Use lighting=raster and omit gi_samples")
     if scale != "native" and not caps["metalfx_spatial"]:
         raise Problem("scale", "MetalFX unavailable. Use scale=native")
-    if codec == "hdr" and not caps["hevc_hardware_1080p"]:
+    if codec in ("hevc","hdr") and not caps["hevc_hardware_1080p"]:
         raise Problem("codec", "Hardware HEVC unavailable. Use codec=h264")
     factor = {"native":1, "quality":.75, "performance":.5}[scale]
     settings = dict(lighting=lighting, scale=scale, exposure=args.get("exposure", 0),
                     gi_samples=args.get("gi_samples", preset.get("gi_samples", 8)) if lighting == "gi" else 0,
-                    samples=args.get("samples", preset.get("samples", 1 if size == "draft" else 4)))
+                    samples=args.get("samples", preset.get("samples", 1 if size == "draft" or subframes >= 12 else 4)))   # a long exposure smooths its own edges
     if film:
         settings.update(subframes=subframes, aperture=aperture, focus=args.get("focus"),
                         bloom=args.get("bloom",preset.get("bloom",.06)),

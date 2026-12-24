@@ -1,12 +1,12 @@
 """Optional local speech, dialogue automation and bounded stereo room tails.
 
-Modified 2026-12-23 by qxp1X, unofficial Linux work: the voice comes from speech.py.
+Modified 2026-12-24 by qxp1X, unofficial Linux work: the voice comes from speech.py.
 """
 from pathlib import Path
-import subprocess
 import tempfile
 
 import numpy as np
+import media
 
 from . import speech
 from .orchestra import RATE
@@ -16,26 +16,37 @@ from .schema import Problem
 ROOMS = ("dry","studio","hall")
 
 
-def spoken(line, ffmpeg, field):
-    """Feed plain text to the installed system voice, never shell syntax or paths."""
-    def run(args, data=b""):
-        try:
-            result = subprocess.run(args, input=data, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, timeout=35)
-        except (OSError,subprocess.TimeoutExpired) as exc:
-            raise Problem(field,speech.FAILED) from exc
-        if result.returncode:
-            raise Problem(field,result.stderr.decode(errors="replace")[-300:] or "Speech conversion failed")
-        return result.stdout
+def stretch(speech, n):
+    """Fit speech to n samples at the same pitch. Overlap short windows where their waves line up."""
+    size,hop,search = 1920,960,300
+    window = .5-.5*np.cos(2*np.pi*np.arange(size)/size)
+    ratio = len(speech)/n
+    padded = np.r_[np.zeros(size+search),speech,np.zeros(2*size+search)]
+    out = np.zeros(n+2*size)
+    follow = None
+    for at in range(0,n+hop,hop):
+        # The middle of each window keeps its place in the phrase.
+        first = round(at*ratio)+hop
+        if follow is not None:
+            region = padded[first:first+size+2*search]
+            energy = np.convolve(region**2,np.ones(size),"valid")
+            first += int(np.argmax(np.correlate(region,padded[follow:follow+size],"valid")/np.sqrt(energy+1e-9)))
+        else:
+            first += search
+        out[at:at+size] += window*padded[first:first+size]
+        follow = first+hop
+    return out[hop:hop+n]
 
-    # Trim the synthesizer's preroll and trailing pause before matching phrase
-    # duration. FFmpeg tempo changes preserve pitch across the authored beats.
-    output = ["-ac","1","-ar",str(RATE),"-f","f32le","pipe:1"]
-    base = [ffmpeg,"-v","error","-nostdin","-protocol_whitelist","file,pipe"]
+
+def spoken(line, field):
+    """Feed plain text to the installed system voice, never shell syntax or paths."""
+    # Trim the synthesizer's preroll and trailing pause before matching phrase duration.
     with tempfile.TemporaryDirectory() as tmp:
-        path = speech.speak(line,Path(tmp),run,field)
-        pcm = run(base+["-i",path,"-t","60",*output])
-    samples = np.frombuffer(pcm,dtype="<f4")
+        path = speech.speak(line,Path(tmp),field)
+        try:
+            samples = media.sound(path,RATE,seconds=60).sum(axis=1)*np.sqrt(.5)
+        except (OSError,RuntimeError,Problem) as exc:
+            raise Problem(field,speech.FAILED) from exc
     active = np.flatnonzero(np.abs(samples)>.001)
     if not len(active):
         raise Problem(field,speech.SILENT)
@@ -44,16 +55,10 @@ def spoken(line, ffmpeg, field):
     ratio = len(samples)/n
     if not .25<=ratio<=4:
         raise Problem(field,f"Adjust duration nearer to the spoken length of {len(samples)/RATE:.2f} seconds")
-    speed = np.sqrt(ratio)
     if abs(ratio-1)>.02:
-        raw = run(base+["-f","f32le","-ar",str(RATE),"-ac","1","-i","pipe:0",
-                        "-af",f"atempo={speed},atempo={speed}",*output],samples.tobytes())
-        samples = np.frombuffer(raw,dtype="<f4")
-    if not len(samples):
-        raise Problem(field,"Allow a longer spoken phrase")
-    # The tempo filter can round a few samples off a phrase. Fit the last
-    # partial window and guard both ends against clicks between adjacent lines.
-    y = np.interp(np.linspace(0,len(samples)-1,n),np.arange(len(samples)),samples)
+        y = stretch(samples,n)
+    else:
+        y = np.interp(np.linspace(0,len(samples)-1,n),np.arange(len(samples)),samples)
     rms = np.sqrt(np.mean(y*y))
     if not np.isfinite(rms) or rms<1e-6:
         raise Problem(field,"Could not fit speech into this time range")
@@ -106,7 +111,7 @@ def impulse(room, seed):
     return ir
 
 
-def finish(blocks, spec, ffmpeg):
+def finish(blocks, spec):
     """Mix phrases one block at a time. Carry speech and reflections across boundaries."""
     from scipy.signal import oaconvolve
     room = spec.get("room","dry")
@@ -126,7 +131,7 @@ def finish(blocks, spec, ffmpeg):
             if hi<=lo or not line.get("gain",1):
                 continue
             if i not in pending:
-                pending[i] = spoken(line,ffmpeg,f"dialogue.{i}")
+                pending[i] = spoken(line,f"dialogue.{i}")
             block[lo-pos:hi-pos] += pending[i][lo-start:hi-start,None]
             if hi==stop:
                 del pending[i]

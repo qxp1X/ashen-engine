@@ -1,73 +1,26 @@
-"""Turn an .fbx file into something Ashen can draw and move.
+"""Turn a model file into something Ashen can draw and move.
 
 `read` takes everything the file holds that can be seen: shapes, materials, the
 tree of nodes, skins, face shapes and clips. It keeps them as plain arrays, so a
 model opens in a moment the second time. `Model.at` then gives its pose at a time.
 """
-from concurrent.futures import ThreadPoolExecutor
-import os
 from pathlib import Path
 import re
 
 import numpy as np
 
 from ashen_core import Mesh
-from .fbx import Array, Broken, File
+from . import fbx, gltf, paint, plain
+from .found import BATCH, Broken, batches, spans, together, turn
 
-TICKS = 46186158000
+READERS = {".fbx": fbx.read, ".glb": gltf.read, ".gltf": gltf.read, ".obj": plain.obj, ".stl": plain.stl, ".ply": plain.ply}
 ORDERS = ("XYZ", "XZY", "YZX", "YXZ", "ZXY", "ZYX")
+QUATERNION = len(ORDERS)
 HIDDEN = ("ucx_", "ubx_", "usp_", "ucp_")            # shapes games use to test for collisions
 WIDE, MANY = 1e-6, 64
 
 
 # ---- geometry -----------------------------------------------------------------------------
-# A scan can have tens of millions of corners, so the long lists are 32-bit and go through in batches.
-BATCH = 1 << 20
-
-
-def batches(n, size=BATCH):
-    return [slice(i, min(i+size, n)) for i in range(0, n, size)]
-
-
-def together(work, jobs):
-    """Run jobs side by side. numpy lets go of the interpreter while it sorts and adds."""
-    if len(jobs) < 2:
-        return [work(j) for j in jobs]
-    with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
-        return list(pool.map(work, jobs))
-
-
-def spread(node, data, index, corners, points, faces, width):
-    """A layer of a mesh as one row for every corner, or None when it has none."""
-    if node is None:
-        return None
-    values = node.numbers(data, "f4" if data != "Materials" else "i4")
-    if values is None or len(values) < width:
-        return None
-    how = str(node.value("MappingInformationType", "")).lower()
-    if how == "bypolygonvertex":
-        at = corners
-    elif how in ("byvertice", "byvertex", "bycontrolpoint"):
-        at = points
-    elif how == "bypolygon":
-        at = faces
-    elif how == "allsame":
-        at = np.zeros(len(corners), "i4")
-    else:
-        return None
-    if str(node.value("ReferenceInformationType", "")).lower() in ("indextodirect", "index") and data != "Materials":
-        table = node.numbers(index, "i4")
-        if table is not None and len(table):
-            at = table if at is corners and len(table) == len(at) else np.where(at < len(table), table[np.minimum(at, len(table)-1)], -1)
-    values = values[:len(values)//width*width].reshape(-1, width)
-    if at is corners and len(values) >= len(at):
-        return values[:len(at)]
-    if len(values) and at.min(initial=0) >= 0 and at.max(initial=0) < len(values):
-        return values[at]
-    good = (at >= 0) & (at < len(values))
-    return np.where(good[:, None], values[np.where(good, at, 0)], values.dtype.type(0))
-
-
 def clip_ears(q):
     """Triangles of one polygon that is not convex, as places in it."""
     n = np.cross(q, np.roll(q, -1, 0)).sum(0)
@@ -160,6 +113,45 @@ def shade(P, points, tri, whose, groups):
     return out
 
 
+def soften(P, points, tri, whose, sizes, angle):
+    """Normals for a file that has none and does not say which faces are smooth: every corner
+    takes in the faces round its point that turn from its own by less than an angle, weighed by their corners."""
+    unit = lambda v: v/np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-30)
+
+    def faced(some):
+        a, b, c = np.moveaxis(P[points[tri[some]]], 1, 0)
+        return np.cross(b-a, c-a).astype("f4")
+
+    face = np.concatenate(together(faced, batches(len(tri))))
+    if len(face) != len(sizes):
+        face = np.stack([np.bincount(whose, face[:, k], len(sizes)) for k in range(3)], 1).astype("f4")
+    flat = np.concatenate(together(lambda some: unit(face[some]), batches(len(face))))
+    of = np.repeat(np.arange(len(sizes), dtype="i4"), sizes)
+    if not angle:
+        return flat[of]
+    out, near, start = np.empty((len(points), 3), "f4"), np.cos(np.radians(angle)), np.cumsum(sizes, dtype="i4")-sizes
+
+    def round_(some):
+        own = np.flatnonzero((points >= some.start) & (points < some.stop))
+        own = own[np.argsort(points[own], kind="stable")]
+        at, turned = points[own], flat[of[own]]
+        first, size = start[of[own]], sizes[of[own]]
+        a, b = (unit(P[points[first+(own-first+k) % size]]-P[at]) for k in (1, -1))
+        big = turned*np.arccos(np.clip(np.einsum("ij,ij->i", a, b), -1, 1))[:, None].astype("f4")
+        whole = big.copy()
+        for k in range(1, 64):                              # corners at one point now lie side by side
+            i = np.flatnonzero(at[k:] == at[:-k])
+            if not len(i):
+                break
+            i = i[np.einsum("ij,ij->i", turned[i], turned[i+k]) > near]
+            whole[i] += big[i+k]
+            whole[i+k] += big[i]
+        out[own] = unit(whole)
+
+    together(round_, batches(len(P), max(1, int(len(P)*min(1, 2*BATCH/len(points))))))
+    return out
+
+
 def alike(columns):
     """Rows that are the same, found by a hash. Returns the first of each and where every row went."""
     h = np.zeros(len(columns[0]), np.uint64)
@@ -175,68 +167,67 @@ def alike(columns):
 
 
 class Shape:
-    """The surface of one Geometry, cut into triangles with everything its corners carry."""
+    """A surface cut into triangles with everything its corners carry."""
 
-    def __init__(self, geo):
-        P, index = geo.node.numbers("Vertices", "f8"), geo.node.numbers("PolygonVertexIndex", "i4")
-        self.empty = P is None or index is None or len(P) < 9 or len(index) < 3
+    def __init__(self, form):
+        self.P, self.points, self.normals = P, points, normals = form.P, form.points, form.normals
+        if form.tri is not None:
+            self.tri, self.polygons, whose = form.tri, len(form.tri), None
+        else:
+            starts = np.cumsum(form.sizes, dtype="i4")-form.sizes
+            self.polygons = int((form.sizes > 2).sum())
+            self.tri, whose = triangles(P, points, starts, form.sizes) if self.polygons else (np.empty((0, 3), "i4"), None)
+        self.empty = not len(self.tri)
         if self.empty:
             return
-        self.P = P = P[:len(P)//3*3].reshape(-1, 3)
-        ends = index < 0
-        points = np.where(ends, ~index, index)
-        if points.max() >= len(P) or not np.isfinite(P).all():
-            raise Broken(f"The shape {geo.name or geo.id} is damaged: a face uses a point that is not there")
-        stops = (np.flatnonzero(ends)+1).astype("i4")
-        starts = np.concatenate((np.zeros(1, "i4"), stops[:-1])) if len(stops) else np.empty(0, "i4")
-        sizes = stops-starts
-        points = points[:stops[-1]] if len(stops) else points[:0]
-        self.points, self.polygons = points, int((sizes > 2).sum())
-        self.empty = self.polygons == 0
-        if self.empty:
-            return
-        self.tri, self.whose = triangles(P, points, starts, sizes)
-        corners, faces = np.arange(len(points), dtype="i4"), np.repeat(np.arange(len(sizes), dtype="i4"), sizes)
-        layer = lambda node, data, table, width: spread(node, data, table, corners, points, faces, width)
-        self.normals = layer(geo.node.get("LayerElementNormal"), "Normals", "NormalsIndex", 3)
-        if self.normals is None or not np.isfinite(self.normals).all():
-            smooth = geo.node.get("LayerElementSmoothing")
-            groups = smooth.numbers("Smoothing", "i8") if smooth is not None and smooth.value("MappingInformationType") == "ByPolygon" else None
-            self.normals = shade(P, points, self.tri, self.whose, groups if groups is not None and len(groups) == len(sizes) else None)
-            if len(self.normals) < len(points):
-                self.normals = np.concatenate((self.normals, np.zeros((len(points)-len(self.normals), 3), "f4")))
-        flat = (self.normals**2).sum(1) < 1e-16
-        if flat.any():
-            self.normals = np.where(flat[:, None], np.array([0, 0, 1], "f4"), self.normals)
-        self.sheets = {}
-        for node in geo.node.all("LayerElementUV"):
-            uv = layer(node, "UV", "UVIndex", 2)
-            if uv is not None:
-                self.sheets[str(node.value("Name", ""))] = uv if np.isfinite(uv).all() else np.where(np.isfinite(uv), uv, np.float32(0))
-        self.colors = layer(geo.node.get("LayerElementColor"), "Colors", "ColorIndex", 4)
-        slots = layer(geo.node.get("LayerElementMaterial"), "Materials", "", 1)
-        self.slots = np.zeros(len(self.tri), "i4") if slots is None else slots[self.tri[:, 0], 0]
+        if normals is None or not np.isfinite(normals).all():
+            normals = shade(P, points, self.tri, whose, form.groups) if form.soft is None else soften(P, points, self.tri, whose, form.sizes, form.soft)
+            if len(normals) < len(points):
+                normals = np.concatenate((normals, np.zeros((len(points)-len(normals), 3), "f4")))
+        flat = (normals**2).sum(1) < 1e-16
+        self.normals = np.where(flat[:, None], np.array([0, 0, 1], "f4"), normals) if flat.any() else normals
+        self.sheets = {k: uv if np.isfinite(uv).all() else np.where(np.isfinite(uv), uv, np.float32(0)) for k, uv in form.sheets.items()}
+        self.colors = form.colors
+        self.slots = np.zeros(len(self.tri), "i4") if form.slots is None else form.slots[self.tri[:, 0]]
 
     def cut(self, keep, sheet, scale, colored):
         """The triangles in `keep` as shared vertices: points, normals, wrap, corners, and the file's point of each."""
         used = (self.tri if len(keep) == len(self.tri) else self.tri[keep]).reshape(-1)
+        colored = colored and self.colors is not None
+
+        def covered(own):
+            uv = (self.sheets[sheet][own] @ scale[0].T+scale[1]).astype("f4") if sheet in self.sheets else np.zeros((len(own), 2), "f4")
+            uv[:, 1] = 1-uv[:, 1]
+            n = self.normals[own]
+            ink = (np.clip(self.colors[own], 0, 1)*255+.5).astype("u1") if colored else np.full((len(own), 4), 255, "u1")
+            return n/np.linalg.norm(n, axis=1, keepdims=True), uv, np.ascontiguousarray(ink).view("<u4").reshape(-1)
+
+        def wrapped(uv, ink):
+            wrap = np.empty((len(uv), 3), "f4")
+            wrap[:, :2], wrap[:, 2] = uv, ink.view("f4")
+            return wrap
+
+        if self.points is None:                            # the file shares its vertices already
+            seen = np.zeros(len(self.P), bool)
+            seen[used] = True
+            spot = np.flatnonzero(seen)
+            where = np.ascontiguousarray(used, "u4") if len(spot) == len(seen) else (np.cumsum(seen, dtype="u4")-np.uint32(1))[used]
+
+            def row(some):
+                n, uv, ink = covered(spot[some])
+                return n, wrapped(uv, ink)
+
+            n, wrap = (np.concatenate(c) for c in zip(*together(row, batches(len(spot)))))
+            return self.P[spot], n, wrap, where, spot
         at, where = self.points[used], np.empty(len(used), "u4")
         size = max(1, int(len(self.P)*min(1, 2*BATCH/len(used))))
-        colored = colored and self.colors is not None
 
         def weld(some):                                    # only corners at the same point can be one vertex
             own = np.flatnonzero((at >= some.start) & (at < some.stop)) if size < len(self.P) else np.arange(len(at))
-            from_, spot = used[own], at[own]
-            uv = (self.sheets[sheet][from_]*scale[0]+scale[1]).astype("f4") if sheet in self.sheets else np.zeros((len(own), 2), "f4")
-            uv[:, 1] = 1-uv[:, 1]
-            n = self.normals[from_]
-            n = n/np.linalg.norm(n, axis=1, keepdims=True)
-            ink = (np.clip(self.colors[from_], 0, 1)*255+.5).astype("u1") if colored else np.full((len(own), 4), 255, "u1")
-            ink = np.ascontiguousarray(ink).view("<u4").reshape(-1)
+            spot = at[own]
+            n, uv, ink = covered(used[own])
             first, went = alike([spot, *np.round(n*4096).astype("i4").T, *uv.view("<u4").T, ink])
-            wrap = np.empty((len(first), 3), "f4")
-            wrap[:, :2], wrap[:, 2] = uv[first], ink[first].view("f4")
-            return own, went, spot[first], n[first], wrap
+            return own, went, spot[first], n[first], wrapped(uv[first], ink[first])
 
         rows, begin = [], 0
         for own, went, *row in together(weld, batches(len(self.P), size)):
@@ -248,22 +239,6 @@ class Shape:
 
 
 # ---- the tree of nodes --------------------------------------------------------------------
-def turn(angles, order):
-    """Rotation matrices of N rows of XYZ degrees. Order "XYZ" turns about X first."""
-    a = np.radians(np.asarray(angles, float))
-    c, s = np.cos(a), np.sin(a)
-    out = None
-    R = np.zeros((3, len(a), 3, 3))
-    for k, (i, j) in enumerate(((1, 2), (2, 0), (0, 1))):
-        R[k, :, k, k] = 1
-        R[k, :, i, i] = R[k, :, j, j] = c[:, k]
-        R[k, :, i, j], R[k, :, j, i] = -s[:, k], s[:, k]
-    for axis in order:
-        m = R["XYZ".index(axis)]
-        out = m if out is None else m @ out
-    return out
-
-
 def quaternion(R):
     """N rotation matrices as xyzw."""
     m = np.moveaxis(R, 0, -1)
@@ -301,11 +276,12 @@ class Tree:
         self.levels = [np.flatnonzero(depth == d) for d in range(depth.max(initial=-1)+1)]
         self.Pre, self.Post = turn(self.pre, "XYZ"), turn(self.post, "XYZ").transpose(0, 2, 1)
 
-    def turns(self, R):
+    def turns(self, R, fourth):
+        """Rotation matrices of all nodes, from angles in the order of each node or from quaternions with their fourth numbers apart."""
         out = np.empty((len(R), 3, 3))
         for k in np.unique(self.order):
             these = self.order == k
-            out[these] = turn(R[these], ORDERS[k])
+            out[these] = turn(R[these], ORDERS[k]) if k < QUATERNION else matrix(np.column_stack((R[these], fourth[these])))
         return self.Pre @ out @ self.Post
 
     def stand(self, T, L, S):
@@ -336,45 +312,6 @@ class Tree:
 
 
 # ---- clips --------------------------------------------------------------------------------
-def curve(thing, second):
-    """The keys of one curve: times, values, how each goes on to the next, and its slopes and weights."""
-    t, v = thing.node.numbers("KeyTime", "f8"), thing.node.numbers("KeyValueFloat", "f8")
-    if t is None or v is None or not len(t) or len(t) != len(v):
-        return None
-    flags, count = thing.node.numbers("KeyAttrFlags", "i8"), thing.node.numbers("KeyAttrRefCount", "i8")
-    raw = thing.node.get("KeyAttrDataFloat")
-    n = len(t)
-    f, d = np.full(n, 4), np.zeros((n, 4))
-    if flags is not None and count is not None and len(flags) == len(count) and count.sum() == n and (count >= 0).all():
-        f = np.repeat(flags, count)
-        if raw is not None and raw.values and isinstance(raw.values[0], Array):
-            d_ = raw.values[0].numbers().astype("f4")
-            if len(d_) == 4*len(flags):
-                d = np.repeat(d_.reshape(-1, 4), count, 0)
-    t = t/second
-    order = np.argsort(t, kind="stable")
-    t, v, f, d = t[order], np.where(np.isfinite(v[order]), v[order], 0), f[order], d[order]
-    gap = np.maximum(np.diff(t, append=t[-1]+1), 1e-9)
-    # 0 holds, 1 goes straight, 2 bends, 3 takes the next value at once.
-    mode = np.select([(f & 2 > 0) & (f & 0x100 > 0), f & 2 > 0, f & 4 > 0, f & 8 > 0], [3, 0, 1, 2], 1)
-    out, into = d[:, 0].astype("f8"), d[:, 1].astype("f8")
-    after = np.append(v[1:], v[-1])
-    if n > 1:
-        # Curves that ease by themselves may leave their slopes for the reader to work out.
-        step = (after-v)/gap
-        before = np.append(step[0], step[:-1])
-        own = (f & 0x100 > 0) & (f & 0x400 == 0)
-        wide, last = gap, np.append(gap[0], gap[:-1])
-        smooth = np.where(before*step <= 0, 0, (before*last+step*wide)/(last+wide))
-        smooth = np.sign(smooth)*np.minimum(np.abs(smooth), 3*np.minimum(np.abs(before), np.abs(step)))
-        smooth[0], smooth[-1] = step[0], before[-1]
-        bare = own & (out == 0) & (into == 0)
-        out, into = np.where(bare, smooth, out), np.where(bare, np.append(smooth[1:], 0), into)
-    w = np.ascontiguousarray(d[:, 2].astype("<f4")).view("<i2").reshape(-1, 2)/9999.
-    heavy = np.stack((np.where(f & 0x1000000 > 0, w[:, 0], 1/3), np.where(f & 0x2000000 > 0, w[:, 1], 1/3)), 1)
-    return t, v, mode, out, into, np.clip(heavy, 1e-4, 1)
-
-
 class Clip:
     """One animation. All its curves are read together, so a pose costs the same however many there are."""
 
@@ -405,6 +342,10 @@ class Clip:
         u = np.clip((at-t0)/gap, 0, 1)
         mode = self.mode[i]
         out = np.where(mode == 1, a+(b-a)*u, np.where(mode == 3, b, a))
+        swing = np.flatnonzero(mode == 4)                   # one of the four numbers of a turn, with the angle in its slope
+        if len(swing):
+            whole, part = self.slopes[i[swing], 0], u[swing]
+            out[swing] = (a[swing]*np.sin((1-part)*whole)+b[swing]*np.sin(part*whole))/np.sin(whole)
         bend = np.flatnonzero(mode == 2)
         if len(bend):
             k, x = i[bend], u[bend]
@@ -482,204 +423,29 @@ def outer(p, bone, count, ways=26):
 
 
 # ---- reading a file -----------------------------------------------------------------------
-def spans(values):
-    return np.concatenate(([0], np.cumsum(values))).astype(int)
-
-
-def tree(file, models):
-    at = {m.id: i for i, m in enumerate(models)}
-    above = np.array([next((at[p.id] for p, where in file.over(m, "Model") if not where), -1) for m in models], int)
-    seen = np.zeros(len(models), int)
-    for i in range(len(models)):                       # a node cannot stand on itself
-        k, steps = i, 0
-        while k >= 0 and not seen[k]:
-            k, steps = above[k], steps+1
-            if steps > len(models):
-                raise Broken("The file is damaged: two nodes stand on each other")
-        k = i
-        while k >= 0 and not seen[k]:
-            seen[k], k = 1, above[k]
-    turned = np.array([bool(m.get("RotationActive", [0])[0]) if "RotationActive" in m.own else "PreRotation" in m.own or "PostRotation" in m.own for m in models], bool)
-    three = lambda name, other=(0, 0, 0): np.array([m.three(name, other) for m in models]).reshape(-1, 3)
-    enum = lambda name, most: np.array([int(m.real(name, 0)) if 0 <= m.real(name, 0) <= most else 0 for m in models], int)
-    return dict(above=above, order=enum("RotationOrder", 5)*turned, how=enum("InheritType", 2), T=three("Lcl Translation"), R=three("Lcl Rotation"), S=three("Lcl Scaling", (1, 1, 1)),
-                pre=three("PreRotation")*turned[:, None], post=three("PostRotation")*turned[:, None], Roff=three("RotationOffset"), Rp=three("RotationPivot"), Soff=three("ScalingOffset"), Sp=three("ScalingPivot"))
-
-
-def axes(file):
-    """What takes the file's own units and directions to metres with Z up and the front at -Y."""
-    B = np.zeros((3, 3))
-    for row, axis, sign, other in ((0, "CoordAxis", 1, 0), (1, "FrontAxis", -1, 2), (2, "UpAxis", 1, 1)):
-        k = int(file.setting(axis, other))
-        s = file.setting(axis+"Sign", 1)
-        B[row, k if 0 <= k < 3 else other] = sign*(-1 if s < 0 else 1)
-    if abs(np.linalg.det(B)) < .5:
-        B = np.array([[1., 0, 0], [0, 0, -1], [0, 1, 0]])
-    size = file.setting("UnitScaleFactor", 1.)
-    A = np.eye(4)
-    A[:3, :3] = B*(size if size > 0 else 1.)/100
-    return A
-
-
-def square(node, name):
-    """A matrix of the file, which writes them by column."""
-    v = node.numbers(name, "f8")
-    return v.reshape(4, 4).T if v is not None and len(v) == 16 and np.isfinite(v).all() else None
-
-
-def still(T, R, S):
-    """Matrices of the settings that move the shape of a node but not what hangs from it."""
-    M = np.zeros((len(T), 4, 4))
-    M[:, :3, :3] = turn(R, "XYZ")*S[:, None, :]
-    M[:, :3, 3], M[:, 3, 3] = T, 1
-    return M
-
-
-def skins(file, geo, at, points):
-    """Which bones hold every point of a shape, as rows of bones and shares, with the matrix of each bone."""
-    who, share, bones, binds = [], [], [], []
-    for skin, _ in file.under(geo, "Deformer"):
-        if skin.sort != "Skin":
-            continue
-        for cluster, _ in file.under(skin, "Deformer"):
-            bone = next((at[b.id] for b, _ in file.under(cluster, "Model")), None)
-            index, weight = cluster.node.numbers("Indexes", "i8"), cluster.node.numbers("Weights", "f8")
-            if bone is None or index is None or weight is None or len(index) != len(weight):
-                continue
-            bind, link = square(cluster.node, "Transform"), square(cluster.node, "TransformLink")
-            if bind is None:
-                if link is None:
-                    continue
-                bind = np.linalg.inv(link)
-            good = (index >= 0) & (index < points) & (weight > 1e-6) & np.isfinite(weight)
-            who.append(index[good])
-            share.append(weight[good])
-            bones.append(bone)
-            binds.append(bind)
-    if not bones:
-        return None
-    if len(bones) > 65000:
-        raise Broken("A skin in this file has more than 65,000 bones")
-    p, w, b = np.concatenate(who), np.concatenate(share), np.repeat(np.arange(len(bones)), [len(x) for x in who])
-    order = np.lexsort((-w, p))
-    p, w, b = p[order], w[order], b[order]
-    rank = np.arange(len(p))-np.searchsorted(p, p)
-    whole = np.bincount(p, w, points)
-    held = np.bincount(p[rank < 4], w[rank < 4], points)
-    ways = 8 if (whole-held > .01*np.maximum(whole, 1e-9)).any() else 4
-    table = np.zeros((points, 2*ways))
-    keep = rank < ways
-    table[p[keep], rank[keep]] = b[keep]
-    table[p[keep], ways+rank[keep]] = w[keep]
-    total = table[:, ways:].sum(1)
-    loose = total < 1e-6                              # no bone holds it, so it follows the node of the shape
-    table[loose, 0], table[loose, ways] = len(bones), 1
-    table[:, ways:] /= table[:, ways:].sum(1, keepdims=True)
-    share = np.floor(table[:, ways:]*65535+.5)
-    share[:, 0] += 65535-share.sum(1)
-    table[:, ways:] = share
-    return table.astype("<u2"), bones, np.array(binds)
-
-
-def faces(file, geo, points):
-    """The face shapes of a mesh: for each channel its name, amount, and every step with the points it moves."""
-    out = []
-    for blend, _ in file.under(geo, "Deformer"):
-        if blend.sort != "BlendShape":
-            continue
-        for channel, _ in file.under(blend, "Deformer"):
-            steps = []
-            full = channel.node.numbers("FullWeights", "f8")
-            for k, (shape, _) in enumerate(file.under(channel, "Geometry")):
-                index, move, tilt = shape.node.numbers("Indexes", "i8"), shape.node.numbers("Vertices", "f8"), shape.node.numbers("Normals", "f8")
-                if index is None or move is None or len(move) < 3*len(index):
-                    continue
-                move = move[:3*len(index)].reshape(-1, 3)
-                tilt = tilt.reshape(-1, 3) if tilt is not None and len(tilt) == 3*len(index) else np.zeros_like(move)
-                good = (index >= 0) & (index < points) & np.isfinite(move).all(1)
-                steps.append((float(full[k]) if full is not None and k < len(full) else 100., index[good], move[good], tilt[good]))
-            if steps:
-                out.append((channel, sorted(steps, key=lambda s: s[0])))
-    return out
-
-
-def clips(file, models, channels, second, stem):
-    """Every animation of the file, each with all its curves in one table."""
-    at = {m.id: i for i, m in enumerate(models)}
-    n, out = len(models), []
-    first = {"Lcl Translation": 0, "Lcl Rotation": 3, "Lcl Scaling": 6}
-    # "Armature|Walk" reads better as "Walk", unless another take has that name.
-    whole = [s.name for s in file.of("AnimationStack")]
-    tails = [n.split("|")[-1] for n in whole]
-    shorter = {n: t for n, t in zip(whole, tails) if tails.count(t) == 1}
-    for stack in file.of("AnimationStack"):
-        rows, layers = [], []
-        for layer, _ in file.under(stack, "AnimationLayer"):
-            if layer.real("Mute"):
-                continue
-            k = len(layers)
-            layers.append((float(np.clip(layer.real("Weight", 100)/100, 0, 1)), int(layer.real("BlendMode", 0)) == 0))
-            for node, _ in file.under(layer, "AnimationCurveNode"):
-                for thing, where in file.over(node):
-                    if thing.id in at and where in first:
-                        base, axis = 9*at[thing.id]+first[where], {"d|X": 0, "d|Y": 1, "d|Z": 2}
-                    elif thing.id in at and where == "Visibility":
-                        base, axis = 9*n+len(channels)+at[thing.id], {"d|Visibility": 0}
-                    elif thing.id in channels and where == "DeformPercent":
-                        base, axis = 9*n+channels[thing.id], {"d|DeformPercent": 0}
-                    else:
-                        continue
-                    linked = set()
-                    for c, slot in file.under(node, "AnimationCurve"):
-                        if slot in axis and (keys := curve(c, second)):
-                            linked.add(slot)
-                            rows.append((base+axis[slot], k, keys))
-                    for slot in set(axis)-linked:        # a constant the file did not write as a curve
-                        v = node.own.get(slot)
-                        if v and isinstance(v[0], (int, float)):
-                            rows.append((base+axis[slot], k, tuple(np.array([q]) if not isinstance(q, list) else np.array([q]) for q in (0., float(v[0]), 0, 0., 0., [1/3, 1/3]))))
-        if not rows:
-            continue
-        begin, end = stack.real("LocalStart")/second, stack.real("LocalStop")/second
-        moving = [k[0] for _, _, k in rows if len(k[0]) > 1]
-        if end <= begin:
-            begin, end = (min(t[0] for t in moving), max(t[-1] for t in moving)) if moving else (0., 0.)
-        keys = [np.concatenate([r[2][j] for r in rows]) for j in range(6)]
-        name = shorter.get(stack.name, stack.name).strip() or "clip"
-        if name.lower() in ("mixamo.com", "take 001", "") and len(file.of("AnimationStack")) == 1:
-            name = stem
-        plain, k = name, 1
-        while any(name == c["name"] for c in out):
-            name, k = f"{plain} {k+1}", k+1
-        out.append(dict(name=name, begin=begin, end=end, layers=layers, channel=np.array([r[0] for r in rows]), layer=np.array([r[1] for r in rows]),
-                        start=spans([len(r[2][0]) for r in rows]), t=keys[0], v=keys[1], mode=keys[2], slopes=np.stack(keys[3:5], 1), heavy=keys[5].reshape(-1, 2)))
-    return out
-
-
-def hidden(file, models, above):
+def hidden(names, above, dim, levels):
     """Nodes the file does not mean to be seen, with the reason: hidden ones, spare levels of detail and collision shapes."""
     out = {}
     children = {}
     for i, k in enumerate(above):
         children.setdefault(int(k), []).append(i)
-    for i, m in enumerate(models):
-        if m.name.lower().startswith(HIDDEN):
+    for i, name in enumerate(names):
+        if name.lower().startswith(HIDDEN):
             out[i] = "collision"
-        elif "Show" in m.own and not m.own["Show"][0] or "Visibility" in m.own and isinstance(m.own["Visibility"][0], (int, float)) and m.own["Visibility"][0] <= 0:
+        elif i in dim:
             out[i] = "hidden"
-        if any(a.sort == "LodGroup" for a, _ in file.under(m, "NodeAttribute")):
-            for k in children.get(i, ())[1:]:
-                out[k] = "detail"
+        for k in levels.get(i, ()):
+            out[k] = "detail"
     level = lambda name: re.search(r"[_\s-]lod[_\s-]?(\d)$", name, re.I)
     for group in children.values():
         named = {}
         for i in group:
-            if m := level(models[i].name):
-                named.setdefault(models[i].name[:m.start()].lower(), []).append((int(m[1]), i))
+            if m := level(names[i]):
+                named.setdefault(names[i][:m.start()].lower(), []).append((int(m[1]), i))
         for found in named.values():
             for _, i in sorted(found)[1:]:
                 out[i] = "detail"
-    for i in range(len(models)):                        # what hangs from a spare level goes with it
+    for i in range(len(names)):                         # what hangs from a spare level goes with it
         k = i
         while k >= 0:
             if out.get(k) == "detail":
@@ -690,100 +456,66 @@ def hidden(file, models, above):
 
 
 def read(data, path, own=None):
-    """Everything an .fbx file shows, as a dictionary to keep as JSON and one of arrays.
+    """Everything a model file shows, as a dictionary to keep as JSON and one of arrays.
     `own` holds what the user set: turn, height, materials."""
-    from . import paint
     own = own or {}
-    file = File(data)
-    header = file.root.get("FBXHeaderExtension")
-    other = header.get("OtherFlags") if header is not None else None
-    second = 141120000 if file.version >= 8000 and (other is None or other.value("TCDefinition") != 127) else TICKS
-    models = file.of("Model")
-    if not models:
-        raise Broken("There is nothing to see in this file: it has no models")
-    at = {m.id: i for i, m in enumerate(models)}
-    T = tree(file, models)
-    joints, notes, skipped = Tree(**T), [], {}
-    three = lambda name, other=(0, 0, 0): np.array([m.three(name, other) for m in models])
-    own_shape = still(three("GeometricTranslation"), three("GeometricRotation"), three("GeometricScaling", (1, 1, 1)))
-    unseen = hidden(file, models, T["above"])
-    channels, names, base = {}, [], [np.concatenate((T["T"], T["R"], T["S"]), 1).reshape(-1)]
-    for c in file.of("Deformer"):
-        if c.sort == "BlendShapeChannel":
-            channels[c.id] = len(channels)
-            name = c.name.split(".")[-1]
-            names.append(name if name not in names else c.name)
-    base.append(np.array([c.real("DeformPercent") for c in file.of("Deformer") if c.sort == "BlendShapeChannel"]))
-    base.append(np.ones(len(models)))
-    base = np.concatenate(base)
-    moves = clips(file, models, channels, second, path.stem)
-    stirred = np.zeros(len(models), bool)
+    file = READERS[path.suffix.lower()](data, path)
+    nodes, T, moves, channels = file.nodes, file.tree, file.clips, len(file.shapes)
+    n, joints, notes = len(nodes), Tree(**T), []
+    unseen = hidden(nodes, T["above"], file.dim, file.levels)
+    stirred = np.zeros(n, bool)
     for c in moves:
-        k = c["channel"][c["channel"] < 9*len(models)]//9
-        stirred[k] = True
-        k = c["channel"][c["channel"] >= 9*len(models)+len(channels)]-9*len(models)-len(channels)
-        stirred[k] = True
+        k = c["channel"]
+        stirred[k[k < 9*n]//9] = True
+        stirred[(k[k >= 9*n+channels]-9*n-channels) % n] = True
     for level in joints.levels[1:]:
         stirred[level] |= stirred[T["above"][level]]
-    A = axes(file)
-    W = joints.stand(T["T"], joints.turns(T["R"]), T["S"])
+    nine = file.base[:9*n].reshape(n, 9)
+    A, W = file.axes, joints.stand(nine[:, :3], joints.turns(nine[:, 3:6], file.base[-n:]), nine[:, 6:])
 
     # What is drawn, and with which material.
-    shelf, used, paints, slots = paint.Shelf(path, own.get("pictures")), {}, [], {}
-    holders = {}
-    for m in models:
-        for geo, _ in file.under(m, "Geometry"):
-            if geo.sort == "Mesh":
-                holders.setdefault(geo.id, []).append(at[m.id])
-            else:
-                skipped[geo.sort or "other"] = skipped.get(geo.sort or "other", 0)+1
-    wanted = [m for m in file.of("Material")]
-    materials = own.get("materials", {})
-    if unknown := [k for k in materials if k not in {m.name for m in wanted} | {"*"}]:
-        raise ValueError(f"No material called {unknown[0]}. Here: "+(", ".join(sorted({m.name for m in wanted})) or "none"))
-    colored = {}
+    shelf, used, paints, slots, colored = paint.Shelf(path, own.get("pictures"), file.closed), {}, [], {}, {}
+    materials, called = own.get("materials", {}), set(file.materials.values()) or {"plain"}
+    if unknown := [k for k in materials if k not in called | {"*"}]:
+        raise ValueError(f"No material called {unknown[0]}. Here: "+", ".join(sorted(called)))
 
-    def material(thing):
-        key = thing.id if thing is not None else 0
+    def material(key):
         if key not in used:
-            mine = {**materials.get("*", {}), **(materials.get(thing.name, {}) if thing is not None else {})}
-            used[key] = paint.gather(file, thing, shelf, len(wanted) <= 1, mine)
-            used[key]["name"] = thing.name if thing is not None else "plain"
+            name = file.materials.get(key)
+            used[key] = paint.gather(name, file.look(key, shelf), shelf, len(file.materials) <= 1, {**materials.get("*", {}), **materials.get("plain" if name is None else name, {})})
         return used[key]
 
-    parts, arrays, size, polygons = [], {}, 0, 0
-    for id_, where in holders.items():
-        where = [i for i in where if i not in unseen]
-        if not where:
+    parts, arrays, size, polygons, taken, again = [], {}, 0, 0, set(), {}
+    for id_, one in enumerate(file.drawn):
+        where = [i for i in one.nodes if i not in unseen]
+        form = one.form() if where else None
+        shape = Shape(form) if form is not None else None
+        if shape is None or shape.empty:
             continue
-        geo = file.things[id_]
-        shape = Shape(geo)
-        if shape.empty:
-            continue
-        points = len(shape.P)
-        skin, looks = skins(file, geo, at, points), faces(file, geo, points)
+        skin, looks = form.skin, form.looks
         solid = skin is None and not looks and not stirred[where].any()
         once = len(where) == 1
         first = next(iter(shape.sheets), "")
         for node in where:
             polygons += shape.polygons
-            things = [m for m, _ in file.under(models[node], "Material")]
-            table = [material(t) for t in things] or [material(None)]
-            keys = [t.id for t in things] or [0]
+            keys = one.wears(node) or [None]
+            table = [material(k) for k in keys]
             slot = np.where((shape.slots >= 0) & (shape.slots < len(table)), shape.slots, 0).astype("i4")
-            for s in np.unique(slot):
-                q, keep = table[s], np.flatnonzero(slot == s)
+            order = np.argsort(slot, kind="stable")
+            found, begin = np.unique(slot[order], return_index=True)
+            for s, keep in zip(found, np.split(order, begin[1:])):
+                q = table[s]
                 sheet = q["sheet"] if q["sheet"] in shape.sheets else first
                 squares = {}
                 for p, _ in q["pictures"].values():
-                    squares.update(paint.tiles(p) if isinstance(p, Path) else {})
+                    squares.update(paint.tiles(p) if isinstance(p, Path) and not q["exact"] else {})
                 pieces = [(None, keep)]
                 if len(squares) > 1 and sheet in shape.sheets:
                     mid = shape.sheets[sheet][shape.tri[keep]].mean(1)
                     number = 1001+np.floor(mid[:, 0]).astype(int)+10*np.floor(mid[:, 1]).astype(int)
                     pieces = [(int(k), keep[number == k]) for k in np.unique(number)]
                 for tile, tri in pieces:
-                    ink = own.get("vertex_colors", "base" not in q["pictures"])
+                    ink = own.get("vertex_colors", q["exact"] or "base" not in q["pictures"])
                     kind = (keys[s], tile)
                     if kind not in slots:
                         slots[kind] = len(paints)
@@ -794,15 +526,15 @@ def read(data, path, own=None):
                         k = colored[known] = size
                         size += 1
                         if solid and once:                  # it never moves, so it is kept where it stands
-                            M = A @ W[node] @ own_shape[node]
+                            M = A @ W[node] @ file.own[node]
                             p, n = p @ M[:3, :3].T+M[:3, 3], n @ np.linalg.pinv(M[:3, :3])
                             n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
                         arrays[f"{k}.p"], arrays[f"{k}.n"], arrays[f"{k}.w"], arrays[f"{k}.c"] = p.astype("f4"), n.astype("f4"), wrap, corners
                         if skin:
-                            arrays[f"{k}.skin"], arrays[f"{k}.bones"], arrays[f"{k}.bind"] = skin[0][origin], np.array(skin[1]), skin[2]
+                            arrays[f"{k}.skin"], arrays[f"{k}.bones"], arrays[f"{k}.bind"] = skin[0][origin], skin[1], skin[2]
                         if looks:
                             back = np.argsort(origin, kind="stable")
-                            begin = np.searchsorted(origin[back], np.arange(points+1))
+                            begin = np.searchsorted(origin[back], np.arange(len(shape.P)+1))
                             rows, steps = [], []
                             for channel, stages in looks:
                                 for full, index, move, tilt in stages:
@@ -811,21 +543,23 @@ def read(data, path, own=None):
                                     spot = back[np.repeat(begin[index], many)+np.arange(len(whose))-np.repeat(np.cumsum(many)-many, many)]
                                     row = np.zeros(len(spot), [("at", "<u4"), ("p", "<f4", 3), ("n", "<f4", 3)])
                                     row["at"], row["p"], row["n"] = spot, move[whose], tilt[whose]
-                                    steps.append((channels[channel.id], full, sum(map(len, rows)), len(row)))
+                                    steps.append((channel, full, sum(map(len, rows)), len(row)))
                                     rows.append(row)
                             arrays[f"{k}.looks"], arrays[f"{k}.steps"] = np.concatenate(rows), np.array(steps, float)
                     k = colored[known]
-                    name = models[node].name or geo.name or "part"
-                    if len(np.unique(slot)) > 1:
+                    name = one.names[s] if one.names else nodes[node] or one.name or "part"
+                    if one.split or len(found) > 1 and not one.names:
                         name += "."+q["name"]
                     if tile and len(pieces) > 1:
                         name += f".{tile}"
-                    n, plain = 2, name
-                    while any(name == o["name"] for o in parts):
-                        name, n = f"{plain}.{n}", n+1
+                    first_, k_ = name, again.get(name, 2)
+                    while name in taken:
+                        name, k_ = f"{first_}.{k_}", k_+1
+                    again[first_] = k_
+                    taken.add(name)
                     parts.append(dict(name=name, mesh=k, node=int(node), paint=slots[kind], still=bool(solid and once), bent=bool(skin or looks)))
     if not parts:
-        raise Broken("There is no surface to see in this file"+(". It only has "+", ".join(skipped) if skipped else ""))
+        raise Broken("There is no surface to see in this file"+(". It only has "+", ".join(file.skipped) if file.skipped else ""))
     parts = gathered(parts, arrays)
     lost, asked = [], {}
     for q in used.values():
@@ -838,21 +572,19 @@ def read(data, path, own=None):
         p["mesh"] = asked[p["mesh"]]
     for k, v in T.items():
         arrays["tree."+k] = v
-    arrays["tree.own"], arrays["tree.base"] = own_shape, base
+    arrays["tree.own"], arrays["tree.base"] = file.own, file.base
     for i, c in enumerate(moves):
         for k in ("channel", "layer", "start", "t", "v", "mode", "slopes", "heavy"):
             arrays[f"clip{i}.{k}"] = c[k]
     if loose := sum(1 for v in unseen.values() if v != "hidden"):
         notes.append(f"{loose} spare parts of the file are left out (lower levels of detail or collision shapes)")
-    if any(d.sort == "Skin" and str(d.node.value("SkinningType", "")) in ("DualQuaternion", "Blend") for d in file.of("Deformer")):
-        notes.append("Made for dual quaternion skinning. Bones bend it the usual way here, so a joint that twists far may look thinner")
-    if skipped:
-        notes.append("Not drawn: "+", ".join(f"{n} {k}" for k, n in skipped.items()))
-    seen = dict(cameras=[m.name for m in models if m.sort == "Camera"], lights=[m.name for m in models if m.sort == "Light"])
-    meta = dict(version=file.version, form=file.form, made_with=file.maker, axes=A.tolist(), nodes=[m.name for m in models], bones=sorted({models[b].name for k, v in arrays.items() if k.endswith(".bones") for b in v}),
-                parts=parts, shapes=names, clips=[dict(name=c["name"], begin=c["begin"], end=c["end"], layers=c["layers"]) for c in moves], polygons=polygons,
-                materials=[q["name"] for q in used.values()], lost=lost, notes=notes, **seen)
-    return meta, arrays, [(q, tile) for q, tile in paints]
+    notes += file.notes
+    if file.skipped:
+        notes.append("Not drawn: "+", ".join(f"{n} {k}" for k, n in file.skipped.items()))
+    meta = dict(version=file.version, form=file.form, made_with=file.maker, axes=A.tolist(), nodes=nodes, bones=sorted({nodes[b] for k, v in arrays.items() if k.endswith(".bones") for b in v}),
+                parts=parts, shapes=file.shapes, clips=[dict(name=c["name"], begin=c["begin"], end=c["end"], layers=c["layers"]) for c in moves], polygons=polygons,
+                materials=[q["name"] for q in used.values()], lost=lost, notes=notes, cameras=file.cameras, lights=file.lights, **({"unit": file.unit} if file.unit else {}))
+    return meta, arrays, paints
 
 
 def gathered(parts, arrays):
@@ -962,7 +694,7 @@ class Model:
             at = at % c.length if r.get("loop", True) else float(np.clip(at, 0, c.length))
             v = c.onto(self.base, at)
             nine = v[:9*n].reshape(n, 9)
-            new = [nine[:, :3], self.tree.turns(nine[:, 3:6]), nine[:, 6:], v[9*n:]]
+            new = [nine[:, :3], self.tree.turns(nine[:, 3:6], v[-n:]), nine[:, 6:], v[9*n:]]
             mix = 1.
             if now is not None and (wide := r.get("blend", .3)) > 0:
                 u = float(np.clip((t-begin)/wide, 0, 1))
@@ -974,7 +706,7 @@ class Model:
             now = new
         if now is None:
             nine = self.base[:9*n].reshape(n, 9)
-            now = [nine[:, :3], self.tree.turns(nine[:, 3:6]), nine[:, 6:], self.base[9*n:]]
+            now = [nine[:, :3], self.tree.turns(nine[:, 3:6], self.base[-n:]), nine[:, 6:], self.base[9*n:]]
         return now
 
     def node(self, name):

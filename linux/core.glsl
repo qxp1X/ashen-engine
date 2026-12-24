@@ -5,10 +5,12 @@
 //
 // Sections start with "//// name". The prelude goes into every stage and the
 // fragment section into every fragment stage. The host keeps the Metal layout:
-// three column-major matrices, ten vec4 values, then the lamps. The host adds
-// ASHEN_LINEAR, ASHEN_FILM and ASHEN_SCREEN defines after the version line:
-// linear light for film effects, the film finish, and the screen-space
-// lighting passes (ambient occlusion, reflections and one diffuse bounce).
+// three column-major matrices, eleven vec4 values, the four sun maps and the
+// lamps, and adds where the lamps drew their shadows. It puts ASHEN_LINEAR,
+// ASHEN_FILM, ASHEN_SCREEN, ASHEN_PAINT and ASHEN_MANY defines after the version
+// line: linear light for film effects, the film finish, the screen-space lighting
+// passes (ambient occlusion, reflections and one diffuse bounce), a surface with
+// a picture on it and a depth with several samples a pixel.
 #version 410 core
 #ifndef ASHEN_LINEAR
 #define ASHEN_LINEAR 0
@@ -19,12 +21,19 @@
 #ifndef ASHEN_SCREEN
 #define ASHEN_SCREEN 0
 #endif
+#ifndef ASHEN_PAINT
+#define ASHEN_PAINT 0
+#endif
+#ifndef ASHEN_MANY
+#define ASHEN_MANY 0
+#endif
 
 // A lamp is a glowing capsule. A point has both ends in one place.
 struct CoreLamp {
     vec4 from;   // one end in metres, w = radius
     vec4 to;     // the other end
-    vec4 energy; // linear RGB times power
+    vec4 energy; // linear RGB times power, w = how much it shows in the air
+    vec4 aim;    // the way it shines, w = cosine of half its spread, or -1 to shine all around
 };
 
 layout(std140) uniform CoreView {
@@ -41,8 +50,11 @@ layout(std140) uniform CoreView {
     vec4 shutter;          // NDC jitter XY, zero-based sample index, sample count
     vec4 finish;           // highlight diffusion, detail, nominal frame time, lighting mode
     vec4 lamp;             // area light centre and radius in metres, zero radius = sun
-    vec4 room;             // number of lamps
-    CoreLamp lamps[16];
+    vec4 room;             // number of lamps, dust in the air
+    vec4 level[4];         // each sun map's scale XY and offset XY, from the whole scene down to what stands close
+    CoreLamp lamps[64];
+    vec4 shade[65];        // where a lamp drew its shadows from, w = its first map or -1. The last is the area light
+    vec4 shades;           // lamp maps in a row, how much of a lamp's width is left to soften, nearest and farthest metre
 } view;
 
 //// fragment
@@ -110,15 +122,56 @@ float coreShuffle(vec2 pixel, float index) {
     return fract(52.982 * fract(dot(floor(pixel), vec2(.06711056, .00583715))) + index * .61803399);
 }
 
+// Two numbers that fill a square evenly as the index counts up.
+vec2 coreScatter(vec2 pixel, float index) {
+    return fract(vec2(coreShuffle(pixel, 0.0), coreShuffle(pixel.yx + 19.0, 0.0)) + index * vec2(.7548777, .5698403));
+}
+
 vec3 brushAxis(vec3 n) {
     return normalize(cross(abs(n.z) < .98 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0), n));
 }
 
-// One point on a lamp, facing the receiver. U runs along it and V around it.
-vec3 lampPoint(CoreLamp lamp, vec3 p, float u, float v) {
-    vec3 at = mix(lamp.from.xyz, lamp.to.xyz, u), axis = normalize(p - at), side = brushAxis(axis);
+// One point on a lamp, facing the receiver. U runs along it and V around it. A tube
+// is tried most where it is nearest, and `far2` is the squared distance to count with.
+vec3 lampPoint(CoreLamp lamp, vec3 p, float u, float v, out float far2) {
+    vec3 along = lamp.to.xyz - lamp.from.xyz;
+    float size = length(along);
+    vec3 at = lamp.from.xyz;
+    far2 = 0.0;
+    if (size > 1e-5) {
+        along /= size;
+        float foot = dot(p - at, along), off = max(length(p - at - along * foot), max(1e-3, lamp.from.w));
+        float a = atan(-foot / off), b = atan((size - foot) / off);
+        at += along * clamp(foot + off * tan(mix(a, b, u)), 0.0, size);
+        far2 = size * off / max(1e-6, b - a);
+    }
+    vec3 axis = normalize(p - at), side = brushAxis(axis);
     float angle = 6.2831853 * v, radius = lamp.from.w * sqrt(fract(v * 7.0 + u));
-    return at + radius * (cos(angle) * side + sin(angle) * cross(axis, side));
+    at += radius * (cos(angle) * side + sin(angle) * cross(axis, side));
+    if (far2 == 0.0) far2 = dot(at - p, at - p);
+    return at;
+}
+
+// What a lamp gives a place from one of its points. A lamp with an aim fades out at the edge of its cone.
+vec3 lampLight(CoreLamp lamp, vec3 way, float far2) {
+    float inside = 1.0;
+    if (lamp.aim.w > -1.0) {
+        float c = -dot(way, lamp.aim.xyz), e = 1.0 - lamp.aim.w;
+        inside = smoothstep(lamp.aim.w, lamp.aim.w + .45 * e, c) * (.55 + .45 * smoothstep(lamp.aim.w, 1.0, c));
+    }
+    return lamp.energy.rgb * (inside / max(.01, far2));
+}
+
+// The place on a lamp that a shiny surface shows best, from `p` along the mirrored
+// ray. `gain` keeps a wide lamp from shining brighter than it is.
+vec3 lampGlint(CoreLamp lamp, vec3 p, vec3 r, float wide, out float gain) {
+    vec3 a = lamp.from.xyz - p, u = lamp.to.xyz - lamp.from.xyz;
+    float uu = dot(u, u), ur = dot(u, r), k = 0.0;
+    if (uu > 1e-6) k = saturate((dot(a, r) * ur - dot(a, u)) / max(1e-6 * uu, uu - ur * ur));
+    vec3 at = a + u * k, off = r * max(0.0, dot(at, r)) - at;
+    float far = max(1e-3, length(at)), soft = sqrt(wide), s = soft / (soft + .5 * lamp.from.w / far);
+    gain = s * s * soft / (soft + .25 * sqrt(uu) / far);
+    return at + off * saturate(lamp.from.w / max(1e-6, length(off)));
 }
 
 // Nominal RGB is the transmission after travelling 10 cm in the medium.
@@ -229,20 +282,206 @@ vec3 coreWorldAt(vec2 uv, float depth) {
 vec3 coreLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
 vec3 coreGamma(vec3 c) { return pow(max(c, vec3(0.0)), vec3(1.0 / 2.2)); }
 
+// The share of everything around that a surface mirrors, over the whole lobe.
+vec3 coreMirrored(vec3 face, float rough, float nv) {
+    vec4 r = rough * vec4(-1.0, -.0275, -.572, .022) + vec4(1.0, .0425, 1.04, -.04);
+    float a = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+    return face * (-1.04 * a + r.z) + (1.04 * a + r.w);
+}
+
+// The sky as a rough mirror sees it, over ground of a middling grey in the same light.
+vec3 coreAround(vec3 dir, float rough) {
+    vec3 sky = coreLinear(mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(dir.z), .58)));
+    vec3 fill = view.sunlightAndAmbient.w * mix(vec3(.50, .43, .39), vec3(.81, .94, 1.13), .5 + .5 * dir.z);
+    float up = smoothstep(-.06 - .9 * rough, .06 + .9 * rough, dir.z);
+    vec3 ground = .4 * (fill + view.sunlightAndAmbient.xyz * view.directionAndPower.w * saturate(view.directionAndPower.z));
+    return mix(ground, max(sky, .7 * fill), up);
+}
+
+// What a clear mirror sees where it meets nothing: the sky, and the sun or the area light in it.
+vec3 coreOpen(vec3 from, vec3 dir) {
+    vec3 sky = coreLinear(mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(dir.z), .58)));
+    if (view.lamp.w <= 0.0)
+        return sky + pow(saturate(dot(dir, view.directionAndPower.xyz)), 340.0) * view.directionAndPower.w * view.sunlightAndAmbient.xyz;
+    vec3 to = view.lamp.xyz - from;
+    float along = dot(dir, to), radial = length(to - dir * along) / view.lamp.w;
+    return along > 0.0 && radial < 1.0 ? view.sunlightAndAmbient.xyz * (view.directionAndPower.w / max(.02, view.lamp.w * view.lamp.w) *
+           (1.0 - smoothstep(.86, 1.0, radial))) : sky;
+}
+
+// How a real surface shines: the light one lobe sends to the eye, for light of strength one.
+vec3 coreGloss(vec3 n, vec3 v, vec3 l, float wide, vec3 face) {
+    vec3 h = normalize(l + v);
+    float nl = saturate(dot(n, l)), nv = max(abs(dot(n, v)), .002), nh = saturate(dot(n, h));
+    float d = nh * nh * (wide - 1.0) + 1.0;
+    float seen = .5 / max(1e-5, nl * sqrt(nv * nv * (1.0 - wide) + wide) + nv * sqrt(nl * nl * (1.0 - wide) + wide));
+    return (face + (1.0 - face) * pow(1.0 - saturate(dot(v, h)), 5.0)) * (wide / max(1e-9, d * d) * seen * nl);
+}
+
 // ASHEN_COMMON
 
 //// caster.vert
 in vec3 point;
+uniform mat4 light; // the sun's or a lamp's view of the scene
+uniform vec4 fit;   // scale XY and offset XY of one map in it
+#if ASHEN_PAINT
+in vec2 wrap;
+in vec4 ink;
+out vec2 vWrap;
+out float vInk;
+#endif
 void main() {
-    gl_Position = view.sunMatrix * vec4(point, 1.0);
+    gl_Position = light * vec4(point, 1.0);
+    gl_Position.xy = gl_Position.xy * fit.xy + fit.zw * gl_Position.w;
+#if ASHEN_PAINT
+    vWrap = wrap;
+    vInk = ink.a;
+#endif
 }
 
 //// caster.frag
 // Per-texel slope of the caster that won the depth test. OpenGL window rows
 // already grow with shadow-map V, so no flip is needed here.
 out vec2 slope;
+#if ASHEN_PAINT
+// Leaves and lace throw shadows with holes in them, and gauze a thin one.
+in vec2 vWrap;
+in float vInk;
+uniform sampler2D paintMap;
+uniform vec4 paintColor, paintLight;
+const float order[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
+#endif
 void main() {
     slope = clamp(vec2(dFdx(gl_FragCoord.z), dFdy(gl_FragCoord.z)), vec2(-1.0), vec2(1.0));
+#if ASHEN_PAINT
+    ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
+    if (texture(paintMap, vWrap).a * paintColor.a * vInk < (paintLight.w > 1.5 ? (order[4 * cell.y + cell.x] + .5) / 16.0 : .5)) discard;
+#endif
+}
+
+//// shadows
+// The four sun maps lie two by two in one picture, the lamps' in rows in another.
+uniform sampler2D shadowMap;
+uniform sampler2D slopeMap;
+uniform sampler2D lampMap;
+
+int sunSide() { return textureSize(shadowMap, 0).x / 2; }
+float sunAcross() { return 2.0 / length(vec3(view.sunMatrix[0].x, view.sunMatrix[1].x, view.sunMatrix[2].x)); } // metres
+float sunDeep() { return 2.0 / length(vec3(view.sunMatrix[0].z, view.sunMatrix[1].z, view.sunMatrix[2].z)); }
+float sunDepth(ivec2 at, int level) { return texelFetch(shadowMap, at + sunSide() * ivec2(level & 1, level >> 1), 0).r; }
+
+// The sharpest sun map that reaches a place in the light. `coarse` is a dot size in metres to stop at.
+int coreLevel(vec2 clip, float border, float coarse) {
+    float whole = sunAcross(), side = float(sunSide());
+    for (int k = 3; k > 0; --k)
+        if (view.level[k].x * coarse * side <= whole &&
+            all(lessThan(abs(clip * view.level[k].xy + view.level[k].zw), vec2(1.0 - border)))) return k;
+    return 0;
+}
+
+float coreVisibility(vec4 lightClip, float dice) {
+    vec3 uv = lightClip.xyz / lightClip.w * .5 + .5;
+    vec3 plane = cross(dFdx(uv), dFdy(uv));
+    int dots = sunSide();
+    float side = float(dots);
+    // One map hands over to the next across a band, a different share of it in every sample.
+    int level = coreLevel(uv.xy * 2.0 - 1.0, 8.0 / side + .10 * dice, 0.0);
+    vec4 fit = view.level[level];
+    vec2 at = (uv.xy * 2.0 - 1.0) * fit.xy + fit.zw;
+    // The light frustum encloses casters. A receiving floor or lake can
+    // lie beyond the far plane and still be in shadow along the same ray.
+    if (view.viewportAndFlags.z <= 0.0 || uv.z < 0.0 || any(greaterThan(abs(at), vec2(1.0)))) return 1.0;
+    vec2 xy = (at * .5 + .5) * side;
+    ivec2 center = ivec2(floor(xy));
+    vec2 dz = vec2(0.0);
+    if (abs(plane.z) > 1e-6 * length(plane))
+        dz = -plane.xy / plane.z / (side * fit.xy);
+    float tolerance = .000002 + min(dot(abs(dz), vec2(1.0 / 128.0)), .00008);
+    // A separable quadratic B-spline has three nonzero taps per axis.
+    // Weights fade to zero at texel boundaries as the receiver moves.
+    vec2 f = fract(xy);
+    vec2 left = .5 * (1.0 - f) * (1.0 - f);
+    vec2 right = .5 * f * f;
+    vec2 weights[3] = vec2[3](left, 1.0 - left - right, right);
+    float sum = 0.0;
+    for (int j = -1; j <= 1; ++j) {
+        for (int i = -1; i <= 1; ++i) {
+            float weight = weights[i + 1].x * weights[j + 1].y;
+            ivec2 pixel = center + ivec2(i, j);
+            if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, ivec2(dots)))) {
+                sum += weight;
+                continue;
+            }
+            vec2 delta = vec2(pixel) + .5 - xy;
+            vec2 caster = texelFetch(slopeMap, pixel + dots * ivec2(level & 1, level >> 1), 0).rg;
+            // A facet must occlude the receiver at both ends of this tap.
+            float offset = min(dot(dz, delta), dot(caster, delta));
+            float depth = saturate(uv.z + offset);
+            sum += weight * step(depth - tolerance, sunDepth(pixel, level));
+        }
+    }
+    return saturate(sum);
+}
+
+// The same for a place in the air, where there are no neighbours to lean on.
+float corePlainSun(vec3 p) {
+    if (view.viewportAndFlags.z <= 0.0) return 1.0;
+    vec4 clip = view.sunMatrix * vec4(p, 1.0);
+    float side = float(sunSide());
+    int level = coreLevel(clip.xy, 2.0 / side, .004);
+    vec2 at = clip.xy * view.level[level].xy + view.level[level].zw;
+    float z = clip.z * .5 + .5;
+    if (z < 0.0 || any(greaterThanEqual(abs(at), vec2(1.0)))) return 1.0;
+    float slack = (.0015 + 1.5 * sunAcross() / (side * view.level[level].x)) / sunDeep();
+    return step(min(z, 1.0) - slack, sunDepth(ivec2((at * .5 + .5) * side), level));
+}
+
+// How much of a lamp a place sees. The lamp looked at the scene from one of its points, through one
+// map along its aim or six all around. `n` is the way the place's facet faces, or zero in the air.
+// What stands in between is found first, since its distance sets how soft the edge is.
+float lampSeen(int i, vec3 p, vec3 n, vec2 dice, int taps) {
+    vec4 from = view.shade[i];
+    if (from.w < 0.0) return 1.0;
+    vec3 d = p - from.xyz, f = vec3(0.0);
+    int map = int(from.w);
+    bool area = i == 64;
+    vec4 aim = area ? vec4(-1.0) : view.lamps[i].aim;
+    float wide = 1.06, size = area ? view.lamp.w : view.lamps[i].from.w + .3 * length(view.lamps[i].to.xyz - view.lamps[i].from.xyz);
+    if (aim.w >= .5) {
+        f = aim.xyz;
+        wide = 1.04 * sqrt(1.0 - aim.w * aim.w) / aim.w;
+    } else {
+        vec3 a = abs(d);
+        int k = a.x > a.y && a.x > a.z ? 0 : a.y > a.z ? 1 : 2;
+        bool back = d[k] < 0.0;
+        f[k] = back ? -1.0 : 1.0;
+        map += 2 * k + int(back);
+    }
+    vec3 r = brushAxis(f), u = cross(f, r);
+    int row = int(view.shades.x), dots = textureSize(lampMap, 0).x / row;
+    ivec2 corner = dots * ivec2(map % row, map / row);
+    float near = view.shades.z, far = view.shades.w, one = 2.0 / float(dots), z = dot(d, f);
+    vec2 at = vec2(dot(d, r), dot(d, u)) / (max(z, 1e-6) * wide);
+    if (z <= near || any(greaterThan(abs(at), vec2(1.0)))) return 1.0;
+    float slack = .0012 + .75 * one * wide * z, flat_ = dot(n, d), soft = size * view.shades.y / wide;
+    float reach = clamp(1.5 * soft / z, 1.5 * one, .2), b = 0.0, sum = 0.0;
+    for (int pass = 0; pass < 2; ++pass) {
+        float hidden = 0.0;
+        for (int k = 0; k < taps; ++k) {
+            float angle = 6.2831853 * dice.x + float(k) * 2.3999632;
+            vec2 q = at + reach * sqrt((float(k) + dice.y) / float(taps)) * vec2(cos(angle), sin(angle));
+            float w = texelFetch(lampMap, corner + clamp(ivec2((q * .5 + .5) * float(dots)), ivec2(0), ivec2(dots - 1)), 0).r;
+            float depth = 2.0 * far * near / (far + near - (2.0 * w - 1.0) * (far - near));
+            // The facet itself reaches this deep along the way of this tap.
+            float slant = dot(n, f + wide * (q.x * r + q.y * u)), own = flat_ * slant > 1e-9 ? clamp(flat_ / slant, .5 * z, 2.0 * z) : z;
+            if (w < 1.0 && depth < own - slack) { hidden += 1.0; b += depth; } // 1: nothing there, however far
+        }
+        if (pass == 1) return 1.0 - hidden / float(taps);
+        if (hidden == 0.0) return 1.0;
+        b /= hidden;
+        reach = clamp(soft * max(z - b, 0.0) / (b * z), 1.5 * one, .3);
+    }
+    return 1.0;
 }
 
 //// screen.vert
@@ -363,6 +602,12 @@ in float emission;
 in float tag;
 in vec3 local;
 in float optics;
+#if ASHEN_PAINT
+in vec2 wrap;
+in vec4 ink;
+out vec2 vWrap;
+out vec4 vInk;
+#endif
 out vec3 vWorldPoint;
 out vec3 vNormal;
 out vec3 vAlbedo;
@@ -397,6 +642,10 @@ void main() {
     vTag = tag;
     vOptics = optics;
     vLocal = local;
+#if ASHEN_PAINT
+    vWrap = wrap;
+    vInk = vec4(pow(ink.rgb, vec3(2.2)), ink.a);
+#endif
     vLightClip = view.sunMatrix * p;
     gl_Position = view.camera * p;
 }
@@ -423,10 +672,18 @@ layout(location = 4) out vec4 gMirror;   // planar mirror colour (linear), blend
 layout(location = 5) out vec4 gHook;     // what a SURFACE hook adds to the finished colour
 layout(location = 6) out vec4 gLean;     // and how much of that colour it keeps, crease
 #endif
-uniform sampler2D shadowMap;
-uniform sampler2D slopeMap;
 uniform sampler2D mirrorMap;
 uniform vec2 targetSize;
+#if ASHEN_PAINT
+in vec2 vWrap;
+in vec4 vInk;
+uniform sampler2D paintMap;
+uniform vec4 paintColor, paintMatter, paintLight;
+uniform int coverage_; // samples a pixel
+#endif
+#if !ASHEN_SCREEN
+uniform int seen; // 1: the picture without this surface is there to look at, for mirrors and glass
+#endif
 
 // The fields Metal hooks read as in.name. position is top-down like Metal.
 struct CoreIn {
@@ -440,45 +697,6 @@ struct CoreIn {
     vec3 local;
 };
 
-float coreVisibility(vec4 lightClip, bool enabled) {
-    vec3 uv = lightClip.xyz / lightClip.w * .5 + .5;
-    vec3 plane = cross(dFdx(uv), dFdy(uv));
-    // The light frustum encloses casters. A receiving floor or lake can
-    // lie beyond the far plane and still be in shadow along the same ray.
-    if (!enabled || uv.z < 0.0 || any(lessThan(uv.xy, vec2(0.0))) || any(greaterThan(uv.xy, vec2(1.0)))) return 1.0;
-    ivec2 dimensions = textureSize(shadowMap, 0);
-    vec2 xy = uv.xy * vec2(dimensions);
-    ivec2 center = ivec2(floor(xy));
-    vec2 dz = vec2(0.0);
-    if (abs(plane.z) > 1e-6 * length(plane))
-        dz = -plane.xy / plane.z / vec2(dimensions);
-    float tolerance = .000002 + min(dot(abs(dz), vec2(1.0 / 128.0)), .00008);
-    // A separable quadratic B-spline has three nonzero taps per axis.
-    // Weights fade to zero at texel boundaries as the receiver moves.
-    vec2 f = fract(xy);
-    vec2 left = .5 * (1.0 - f) * (1.0 - f);
-    vec2 right = .5 * f * f;
-    vec2 weights[3] = vec2[3](left, 1.0 - left - right, right);
-    float sum = 0.0;
-    for (int j = -1; j <= 1; ++j) {
-        for (int i = -1; i <= 1; ++i) {
-            float weight = weights[i + 1].x * weights[j + 1].y;
-            ivec2 pixel = center + ivec2(i, j);
-            if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, dimensions))) {
-                sum += weight;
-                continue;
-            }
-            vec2 delta = vec2(pixel) + .5 - xy;
-            vec2 caster = texelFetch(slopeMap, pixel, 0).rg;
-            // A facet must occlude the receiver at both ends of this tap.
-            float offset = min(dot(dz, delta), dot(caster, delta));
-            float depth = saturate(uv.z + offset);
-            sum += weight * step(depth - tolerance, texelFetch(shadowMap, pixel, 0).r);
-        }
-    }
-    return saturate(sum);
-}
-
 void main() {
     CoreIn fragIn = CoreIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.z, gl_FragCoord.w),
                            vWorldPoint, vNormal, vAlbedo, vFinish, vReflection, vEmission, vTag, vLightClip, vLocal);
@@ -488,19 +706,31 @@ void main() {
         // An offset along the sculpted normal reduces self-shadow speckle on
         // features whose thickness is close to a single shadow-map texel.
         lightClip += view.sunMatrix * vec4(normalize(vNormal) * .0013, 0.0);
-        lightClip.z -= .00022 * lightClip.w;
+        lightClip.z -= .0014 * 2.0 / sunDeep();
     }
-    float lit = coreVisibility(lightClip, view.viewportAndFlags.z > 0.0);
+#if ASHEN_PAINT
+    {
+        // Look for the shadow from a little above the surface, as far as one dot of the shadow map reaches.
+        vec3 up = normalize(cross(dFdx(vWorldPoint), dFdy(vWorldPoint)) + vec3(1e-20));
+        float slant = dot(up, view.directionAndPower.xyz), side = float(sunSide());
+        if (slant < 0.0) up = -up;
+        float dot_ = sunAcross() / (side * view.level[coreLevel(lightClip.xy, 8.0 / side + .1, 0.0)].x);
+        lightClip += view.sunMatrix * vec4(up * (1.6 * dot_ * sqrt(max(0.0, 1.0 - slant * slant))), 0.0);
+    }
+#endif
+    float lit = coreVisibility(lightClip, coreShuffle(fragIn.position.yx + 5.0, view.shutter.z));
     if (figure && view.viewportAndFlags.z > 0.0) {
         // Smooth the contact transition over the cheek and under the eyebrows.
-        vec3 uvw = lightClip.xyz / lightClip.w * .5 + .5;
-        int side = textureSize(shadowMap, 0).x;
+        float side = float(sunSide()), deep = sunDeep();
+        int level = coreLevel(lightClip.xy, 8.0 / side, .002);
+        vec2 at = (lightClip.xy * view.level[level].xy + view.level[level].zw) * .5 + .5;
+        float reach = clamp(.0035 * side * view.level[level].x / sunAcross(), .85, 1.8), z = lightClip.z * .5 + .5;
         float cover = 0.0;
         for (int i = 0; i < 24; i++) {
             float a = float(i) * 2.399963;
-            vec2 d = .85 * sqrt(float(i)) * vec2(cos(a), sin(a));
-            ivec2 at = clamp(ivec2(uvw.xy * float(side) + d), ivec2(0), ivec2(side - 1));
-            cover += smoothstep(.00015, .0028, uvw.z - texelFetch(shadowMap, at, 0).r);
+            vec2 d = reach * sqrt(float(i)) * vec2(cos(a), sin(a));
+            float depth = sunDepth(clamp(ivec2(at * side + d), ivec2(0), ivec2(int(side) - 1)), level);
+            cover += smoothstep(.0009, .017, (z - depth) * deep);
         }
         lit = 1.0 - cover * (1.0 / 24.0);
     }
@@ -536,6 +766,32 @@ void main() {
     bool unlit = false; // show the base colour as it is and trace nothing
     float crease = 1.0; // how much of the light from all around gets in
     vec3 aglow = vec3(0.0); // light of its own, whatever its colour
+    vec3 facet = normalize(cross(px, py) + vec3(1e-20));
+    if (dot(facet, v) < 0.0) facet = -facet;
+#if ASHEN_PAINT
+    // Many samples add up to a finer picture than one of them could hold.
+    vec4 look = texture(paintMap, vWrap, -.5 * log2(clamp(view.shutter.w, 1.0, 8.0))) * paintColor * vInk;
+    base *= look.rgb;
+    roughness = clamp(paintMatter.x, .03, 1.0);
+    metalness = paintMatter.y;
+    aglow = paintLight.rgb;
+    // Thin things have one surface for both sides. Turn it to whoever looks.
+    if (dot(n, facet) < 0.0) n = -n;
+    if (paintLight.w > .5) {
+        float solid = saturate(look.a);
+        // Glass is clearest looked straight through, and turns to a mirror at a slant.
+        if (paintLight.w > 1.5 && solid > .02)
+            solid = mix(solid, 1.0, (1.0 - roughness) * (1.0 - roughness) * pow(1.0 - saturate(abs(dot(n, v))), 5.0));
+        if (paintLight.w < 1.5) solid = saturate((solid - .5) / max(fwidth(solid), .004) + .5); // a hole has a sharp edge up close
+        // Each layer covers samples of its own choice, so what lies behind shows through in proportion.
+        float die = coreShuffle(fragIn.position.xy + vec2(float(gl_PrimitiveID % 61) * 7.0, 0.0), view.shutter.z);
+        int first = int(fract(die * float(coverage_) * 7.0) * float(coverage_)), covered = 0;
+        for (int k = 0; k < coverage_; ++k)
+            if ((float((k + first) % coverage_) + die) < solid * float(coverage_)) covered |= 1 << k;
+        if (covered == 0) discard;
+        gl_SampleMask[0] = covered;
+    } else gl_SampleMask[0] = -1;
+#endif
     // A figure brought from a picture keeps the picture's own light.
     if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) { unlit = true; base = onScreen(vAlbedo); }
     // ASHEN_MATERIAL
@@ -551,7 +807,13 @@ void main() {
             float edge = max(0.0, facingLight + spread);
             nl = edge * edge / (4.0 * spread);
         }
+        lit = !unlit && facingLight > -max(.4, spread) ?
+              lampSeen(64, p, facet, vec2(coreShuffle(fragIn.position.xy + 11.0, view.shutter.z), coreShuffle(fragIn.position.yx + 23.0, view.shutter.z)), 12) : 1.0;
     }
+#if ASHEN_PAINT
+    // A coarse face that turns from the light goes dark by itself, before its rounded normal says so.
+    lit *= smoothstep(0.0, .16, dot(facet, light));
+#endif
     vec3 sky = mix(vec3(.50, .43, .39), vec3(.81, .94, 1.13), .5 + .5 * n.z);
     // Convolve narrow specular lobes with the local angular footprint.
     // Scale down the peak as the lobe widens to keep its energy bounded.
@@ -579,45 +841,112 @@ void main() {
     float rim = pow(1.0 - saturate(dot(n, v)), 3.0);
     // Light from all around, light from the emitter and the sky a metal shows
     // stay apart, so that later passes can shade, bounce and mirror them.
+    vec3 ambient = view.sunlightAndAmbient.w * sky * base * crease;
+#if ASHEN_SCREEN
     vec3 direct = lit * emitter.energy * (base * nl + spec * nl * 2.8);
     vec3 sheen = metalness * (.08 + .28 * rim) * sky * base * crease;
+#else
+    // Metal has no colour of its own but what it mirrors. The rest is lit as paint is.
+    vec3 face = mix(vec3(.04), base, metalness);
+    float wide = min(1.0, max(roughness * roughness * roughness * roughness, 2e-5) + min(.18, 2.0 * variance));
+    vec3 mirrored = coreMirrored(face, roughness, saturate(abs(dot(n, v))));
+    vec3 around = coreAround(reflect(-v, n), roughness) * crease;
+#if ASHEN_PAINT
+    float share_ = 1.0;
+    ambient *= 1.0 - metalness;
+    vec3 direct = lit * emitter.energy * (nl * base * (1.0 - metalness) + coreGloss(n, v, light, wide, face));
+#else
+    float share_ = figure ? 0.0 : metalness;
+    ambient *= 1.0 - share_;
+    vec3 direct = lit * emitter.energy * nl * (base + 2.8 * .055 * (1.0 - .72 * roughness) * shine);
+    if (share_ > 0.0)
+        direct = mix(direct, lit * emitter.energy * (brush > 0.0 ? base * (1.0 - .72 * roughness) * shine * nl * 2.8 : coreGloss(n, v, light, wide, face)), share_);
+#endif
+    vec3 sheen = mirrored * around * share_;
+#endif
     if (figure) {
         direct = figureSurface(base, vFinish, n, v, light, lit, emitter.energy, spread);
+        ambient = view.sunlightAndAmbient.w * sky * base * crease;
         sheen = vec3(0.0);
     }
-    vec3 ambient = view.sunlightAndAmbient.w * sky * base * crease;
-    vec3 through = vec3(0.0), dir = -v;
+    vec3 through = vec3(0.0), dir = -v, facing = dot(n, v) < 0.0 ? -n : n;
     if (transmission > 0.0) {
         // Tint an environment ray, keeping the silhouette and view-dependent rim.
-        vec3 faceNormal = dot(n, v) < 0.0 ? -n : n;
-        dir = refract(-v, faceNormal, 1.0 / 1.5);
+        dir = refract(-v, facing, 1.0 / 1.5);
         vec3 env = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, saturate(dir.z));
         through = pow(max(env, vec3(0.0)), vec3(2.2)) * glassFilter(base, optics.z > 0.0 ? optics.z : .006);
         through = transmission * mix(through, sky, .04 + .96 * pow(1.0 - saturate(abs(dot(n, v))), 5.0));
+#if !ASHEN_SCREEN
+        if (seen == 1) through = transmission * coreThrough(p, v, dir, facing, base, optics.z, roughness, length(fwidth(n)) / max(1e-9, length(fwidth(p))));
+#endif
         direct = mix(direct, spec * nl * lit * emitter.energy, transmission);
         ambient *= 1.0 - transmission;
         sheen *= 1.0 - transmission;
     }
-    if (!unlit && !smoke) {
-        int looks = 8;
+    // Film draws its shadow lookups from all the lamps, each in proportion to the
+    // light it would give, so a room full of lamps costs no more than one. A
+    // single picture has no other samples to lean on and tests every lamp.
+    int draws = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 4 : 0, looks = draws > 0 ? 1 : 8;
+#if !ASHEN_SCREEN
+    vec3 seen_ = reflect(-v, facing);
+#endif
+    for (int k = 0; k < (unlit || smoke ? 0 : max(draws, looks)); ++k) {
+        // Each look sees another point of the lamp, which adds up to a soft light.
+        float at = view.shutter.z * float(max(draws, looks)) + float(k), total = 0.0, chance = 0.0;
+        float dice = coreShuffle(fragIn.position.xy + vec2(31.0, 17.0), at);
+        vec2 two = coreScatter(fragIn.position.xy, at), turn = vec2(coreShuffle(fragIn.position.yx + 41.0, at), two.y);
+        vec3 drawn = vec3(0.0);
+        int target = 0;
         for (int i = 0; i < int(view.room.x); ++i) {
-            // Each look sees another point of the lamp, which adds up to a soft light.
-            for (int k = 0; k < looks; ++k) {
-                float at = view.shutter.z * float(looks) + float(k);
-                CoreLamp lamp = view.lamps[i];
-                vec3 q = lampPoint(lamp, p, coreShuffle(fragIn.position.xy, at), coreShuffle(fragIn.position.yx + 7.0, at * 1.2207)), d = q - p;
-                float d2 = dot(d, d), facing = dot(n, d) * inversesqrt(d2);
-                vec3 e = lamp.energy.rgb / max(.01, d2);
-                if (facing <= 0.0 || max(e.r, max(e.g, e.b)) * facing < .0004) continue;
-                float width = lamp.from.w * lamp.from.w / d2, sharp = power / (1.0 + power * (variance + .25 * width));
-                float lobe = pow(saturate(dot(n, normalize(normalize(d) + v))), sharp) * (sharp + 2.0) / (power + 2.0);
-                direct += e * facing * (base + 2.8 * lobe * (1.0 - .72 * roughness) * mix(vec3(.055), base, metalness)) / float(looks);
+            CoreLamp lamp = view.lamps[i];
+            float far2;
+            vec3 d = lampPoint(lamp, p, two.x, two.y, far2) - p;
+            float d2 = dot(d, d), facingLamp = dot(n, d) * inversesqrt(d2);
+            vec3 e = lampLight(lamp, d * inversesqrt(d2), far2);
+            if (facingLamp <= 0.0 || max(e.r, max(e.g, e.b)) * facingLamp < .0004) continue;
+            float width = lamp.from.w * lamp.from.w / d2, sharp = power / (1.0 + power * (variance + .25 * width));
+            float lobe = pow(saturate(dot(n, normalize(normalize(d) + v))), sharp) * (sharp + 2.0) / (power + 2.0);
+#if ASHEN_SCREEN
+            e *= facingLamp * (base + 2.8 * lobe * (1.0 - .72 * roughness) * mix(vec3(.055), base, metalness)) / float(max(draws, looks));
+#else
+            // A tube leaves one clean streak, however few of its points are tried.
+            float gain;
+            vec3 g = lampGlint(lamp, p, seen_, wide, gain), way = normalize(g);
+            vec3 glint = share_ > 0.0 ? lampLight(lamp, way, dot(g, g)) * gain * coreGloss(n, v, way, wide, face) : vec3(0.0);
+#if ASHEN_PAINT
+            e = (e * facingLamp * base * (1.0 - metalness) + glint) / float(max(draws, looks));
+#else
+            e = mix(e * facingLamp * (base + 2.8 * .055 * lobe * (1.0 - .72 * roughness)), glint, share_) / float(max(draws, looks));
+#endif
+#endif
+            if (draws > 0) {
+                float share = dot(e, vec3(.3, .5, .2));
+                total += share;
+                if (share <= 0.0) continue;
+                if (dice * total <= share) { dice = saturate(dice * total / share); drawn = e; chance = share; target = i; }
+                else dice = saturate((dice * total - share) / max(1e-9, total - share));
+                continue;
             }
+            direct += e * lampSeen(i, p, facet, turn, 4);
         }
+        if (chance > 0.0) direct += drawn * (total / chance) * lampSeen(target, p, facet, turn, 6);
     }
     direct += emission * base + aglow;
+    bool water = abs(roughness - .55) < 1e-4 || abs(roughness - .7) < 1e-4; // a mirror nobody called rough or smooth
     vec3 radiance = ambient + direct + sheen + through;
     if (unlit) radiance = base + emission * base + aglow;
+#if !ASHEN_SCREEN
+    // What is on the picture takes the place of the guess, as far as the lobe is narrow enough to look for it:
+    // in metal, at a slant, and in mirrors that lie in no mirror plane.
+    float sharp_ = share_ * (1.0 - smoothstep(.5, .85, roughness)) * smoothstep(.06, .14, max(mirrored.r, max(mirrored.g, mirrored.b)));
+    float coat = mirrorMode != 0.0 ? 0.0 : vReflection * (.20 + .79 * pow(1.0 - saturate(abs(dot(n, v))), 2.0));
+    if (!unlit && max(sharp_, coat) > .001) {
+        vec3 ideal = reflect(-v, facing), found = seen == 1 ? coreMirror(p, v, facing, water && coat > 0.0 ? 0.0 : roughness) :
+                     mix(around / max(crease, 1e-3), coreOpen(p, ideal), smoothstep(-.04, .04, ideal.z));
+        radiance += mirrored * sharp_ * (found * mix(1.0, crease, .5) - around);
+        radiance = mix(radiance, found, coat);
+    }
+#endif
     if (smoke) radiance = base * (.82 * view.sunlightAndAmbient.w + .23 * emitter.energy + emission);
 #if ASHEN_LINEAR
     vec3 rgb = coreGamma(radiance);
@@ -636,7 +965,18 @@ void main() {
         // OpenGL targets are bottom-up, so the vertical ripple has the opposite
         // sign to Metal's top-down version. Both move the image the same way.
         vec2 ripple = vec2(.0018 * (w1 + w2 * .44), .0052 * (w1 + w2 * .62)) / (1.0 + .025 * length(eyeVector));
-        reflected = textureLod(mirrorMap, clamp(uv + ripple, vec2(.002), vec2(.998)), 0.0).rgb;
+        if (water) reflected = textureLod(mirrorMap, clamp(uv + ripple, vec2(.002), vec2(.998)), 0.0).rgb;
+        else {
+            // A wet or polished floor lies still and blurs what it shows, more so along the view.
+            int taps = view.shutter.w > 8.0 ? 6 : view.shutter.w > 2.0 ? 12 : 32;
+            float blur = .11 * roughness * roughness;
+            for (int k = 0; k < taps; ++k) {
+                vec2 u = coreScatter(fragIn.position.xy, view.shutter.z * float(taps) + float(k));
+                float a = 6.2831853 * u.y;
+                vec2 off = vec2(cos(a) * view.viewportAndFlags.y / view.viewportAndFlags.x, 2.2 * sin(a)) * (blur * sqrt(-log(max(1e-3, 1.0 - u.x))));
+                reflected += min(textureLod(mirrorMap, clamp(uv + off, vec2(.002), vec2(.998)), 0.0).rgb, vec3(8.0)) / float(taps);
+            }
+        }
 #if ASHEN_LINEAR
         reflected = coreGamma(reflected);
 #endif
@@ -682,8 +1022,9 @@ void main() {
         gLean = vec4(lean, crease);
         if (transmission > 0.0) {
             // The tint of what is seen through it: two walls of a vessel, or a solid.
-            bool hollow = optics.z > 0.0;
-            gMirror = vec4(glassFilter(base, hollow ? 2.0 * optics.z / max(.12, abs(dot(n, dir))) : .03), 0.0);
+            vec2 thick = texelFetch(thickMap, ivec2(gl_FragCoord.xy), 0).rg;
+            bool hollow = optics.z > 0.0 || thick.g > 3.5;
+            gMirror = vec4(glassFilter(base, optics.z > 0.0 ? 2.0 * optics.z / max(.12, abs(dot(n, dir))) : max(thick.r, 0.0)), 0.0);
             gHook.a = hollow ? -transmission : transmission;
         }
     }
@@ -692,6 +1033,17 @@ void main() {
 #else
     fragColor = vec4(rgb, mask);
 #endif
+}
+
+//// thick.frag
+// How much glass lies on the straight way through a pixel. Every face adds its distance, those
+// that look at the eye with the opposite sign.
+in vec3 vWorldPoint;
+in vec3 vNormal;
+out vec2 thick;
+void main() {
+    vec3 way = vWorldPoint - view.eyeAndPlane.xyz;
+    thick = vec2(dot(way, vNormal) < 0.0 ? -length(way) : length(way), 1.0);
 }
 
 //// ao.frag
@@ -762,6 +1114,9 @@ void main() {
     fragColor = vec4(c * min(1.0, 6.0 / max(peak, 1e-4)), 1.0);
 }
 
+//// thickness
+uniform sampler2D thickMap; // metres of glass on the straight way through a pixel, and the faces on it
+
 //// trace
 // Shared screen-space ray march for reflections and bounce light.
 uniform sampler2D depthMap;
@@ -822,6 +1177,69 @@ vec3 coreTrace(vec3 p, vec3 d, float reach, int steps, float jitter) {
 vec3 coreLight(vec2 uv, float lod) {
     // Direct light plus the sky light at the hit, blurred by lod.
     return textureLod(litMap, uv, lod).rgb;
+}
+
+//// looking
+// What metal, mirrors and glass see in the picture that was drawn before them.
+vec3 coreTaken(vec2 uv, float lod) {
+    vec3 c = textureLod(litMap, uv, lod).rgb;
+#if ASHEN_LINEAR
+    return min(c, vec3(8.0));
+#else
+    return -log(1.0 - pow(clamp(c, 0.0, .998), vec3(2.2)));
+#endif
+}
+
+// A ray that leaves the picture upwards meets the sky. Downwards it meets ground like the
+// nearest the picture shows.
+vec3 coreMissed(vec3 p, vec3 dir, float rough) {
+    vec2 low = vec2(gl_FragCoord.x / view.viewportAndFlags.x, .04);
+    vec3 ground = textureLod(depthMap, low, 0.0).r < 1.0 ? coreTaken(low, max(0.0, log2(view.viewportAndFlags.y) - 4.0)) : coreAround(dir, rough);
+    return mix(ground, coreOpen(p, dir), smoothstep(-.04, .04, dir.z));
+}
+
+vec3 coreMirror(vec3 p, vec3 v, vec3 facing, float rough) {
+    int rays = view.shutter.w > 12.0 ? 1 : view.shutter.w > 6.0 ? 2 : view.shutter.w > 1.0 ? 4 : 8;
+    vec2 pixel = vec2(gl_FragCoord.x, view.viewportAndFlags.y - gl_FragCoord.y), size = vec2(textureSize(litMap, 0));
+    vec3 t = brushAxis(facing), b = cross(facing, t);
+    float far = length(view.eyeAndPlane.xyz - p), lobe = max(rough * rough * rough * rough, 2e-5);
+    vec3 sum = vec3(0.0);
+    for (int k = 0; k < rays; ++k) {
+        float at = view.shutter.z * float(rays) + float(k);
+        vec2 two = coreScatter(pixel + 3.0, at);
+        float high = sqrt((1.0 - .96 * two.x) / (1.0 + (lobe - 1.0) * .96 * two.x)), low = sqrt(max(0.0, 1.0 - high * high));
+        vec3 dir = reflect(-v, facing * high + low * (cos(6.2831853 * two.y) * t + sin(6.2831853 * two.y) * b));
+        if (dot(dir, facing) <= 0.0) continue;
+        vec3 hit = coreTrace(p + facing * (.004 * far), dir, 8.0 * far, 64, coreShuffle(pixel + 71.0, at));
+        // The few rays of one sample lean on a blurred copy of the picture.
+        float lod = log2(max(1.0, .35 * sqrt(lobe) * length(hit.xy * size - gl_FragCoord.xy)));
+        sum += mix(coreMissed(p, dir, rough), coreTaken(hit.xy, lod), hit.z);
+    }
+    return sum / float(rays);
+}
+
+// Look through glass. A solid bends light like a ball as round as the glass is here, or like a
+// pane where it is flat. The walls of a vessel hardly bend it and only take their share.
+vec3 coreThrough(vec3 p, vec3 v, vec3 dir, vec3 facing, vec3 tint, float wall, float rough, float curve) {
+    float slant = saturate(dot(v, facing)), inside = max(.12, abs(dot(dir, facing))), far = length(view.eyeAndPlane.xyz - p);
+    vec2 thick = texelFetch(thickMap, ivec2(gl_FragCoord.xy), 0).rg;
+    bool hollow = wall > 0.0 || thick.g > 3.5;
+    float fresnel = .04 + .96 * pow(1.0 - slant, 5.0), path = wall > 0.0 ? 2.0 * wall / inside : max(thick.r, 0.0), ball = 2.0 * inside / max(curve, 1e-6);
+    vec3 at = p, way = -v;
+    if (!hollow && ball < 4.0 * path) {
+        path = ball;
+        vec3 bent = refract(dir, normalize(facing - dir * path * curve), 1.5); // out on the far side of the ball
+        if (dot(bent, bent) > .1) way = bent;
+    }
+    if (!hollow) at += dir * path;
+    vec3 hit = coreTrace(at + way * (.002 * far), way, 8.0 * far, 64, coreShuffle(gl_FragCoord.yx + 9.0, view.shutter.z)), behind = coreMissed(at, way, rough);
+    vec4 clip = view.camera * vec4(at + way * 1000.0 * far, 1.0);
+    vec2 uv = clip.xy / max(clip.w, 1e-6) * .5 + .5, edge = min(uv, 1.0 - uv);
+    float lod = .7 * rough * log2(view.viewportAndFlags.y);
+    // Far off along the ray lies what the picture shows there.
+    if (clip.w > 0.0) behind = mix(behind, coreTaken(clamp(uv, 0.0, 1.0), lod), smoothstep(0.0, .06, min(edge.x, edge.y)));
+    behind = mix(behind, coreTaken(hit.xy, lod), hit.z);
+    return mix(behind * glassFilter(tint, path) * pow(1.0 - fresnel, hollow ? 3.0 : 1.0), coreMirror(p, v, facing, rough), fresnel);
 }
 
 //// ssr.frag
@@ -1008,6 +1426,99 @@ void main() {
     rgb = mix(view.horizonAndFog.xyz, rgb, exp(-view.horizonAndFog.w * ambient.a));
     rgb = mix(rgb, coreGamma(mirror.rgb), mirror.a);
     fragColor = vec4(coreLinear(lean.rgb * rgb + hook.rgb), drawn.a);
+}
+
+//// air.frag
+// Dust in the air shows the light on its way: beams under a lamp, shafts of sun past
+// a window frame. Each sample looks at one place on the way for every light. The
+// places move along through the exposure and add up to the whole beam.
+out vec4 fragColor;
+#if ASHEN_MANY
+uniform sampler2DMS depthMap;
+uniform int coverage_; // samples a pixel
+#else
+uniform sampler2D depthMap;
+#endif
+uniform sampler2D litMap; // the picture so far
+void main() {
+    ivec2 g = ivec2(gl_FragCoord.xy);
+    vec2 size = view.viewportAndFlags.xy, at = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
+    float thick = .03 * view.room.y;
+    int looks = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 4 : 16;
+    float reach = sunAcross();
+    vec3 sum = vec3(0.0);
+    for (int k = 0; k < looks; ++k) {
+        float turn = view.shutter.z * float(looks) + float(k);
+#if ASHEN_MANY
+        float far = texelFetch(depthMap, g, int(turn) % coverage_).r;
+#else
+        float far = texelFetch(depthMap, g, 0).r;
+#endif
+        vec3 eye = view.eyeAndPlane.xyz, way = coreWorldAt(gl_FragCoord.xy / size, far) - eye;
+        float away = length(way);
+        way /= away;
+        if (far >= 1.0) away = 1e4;
+        // Each pixel starts elsewhere. Its own samples share the way evenly.
+        float all_ = max(1.0, view.shutter.w) * float(looks);
+        float share = fract((turn + coreShuffle(at, 0.0)) / all_ + coreShuffle(at.yx + 11.0, 0.0));
+        // The sun. What it gives is spread over the way as the air thins it out. It ends
+        // where the scene does, since the colours of the sky already hold the air behind it.
+        float full = 1.0 - exp(-thick * min(away, reach)), s = -log(max(1e-6, 1.0 - share * full)) / thick;
+        vec3 sun = view.lamp.w > 0.0 ? vec3(0.0) : view.directionAndPower.w * view.sunlightAndAmbient.xyz;
+        const float gather = .5;
+        float c = dot(way, view.directionAndPower.xyz);
+        if (view.viewportAndFlags.z > 0.0 && max(sun.r, max(sun.g, sun.b)) > 0.0)
+            sum += sun * (.25 * full * (1.0 - gather * gather) / pow(1.0 + gather * gather - 2.0 * gather * c, 1.5)) * corePlainSun(eye + way * s);
+        // Lamps. The places gather where a lamp is near, so its light needs no weighing.
+        float total = 0.0, chance = 0.0, dice = coreShuffle(at + 53.0, turn);
+        vec3 drawn = vec3(0.0), place = eye;
+        int target = 0;
+        for (int i = 0; i < int(view.room.x); ++i) {
+            CoreLamp lamp = view.lamps[i];
+            if (lamp.energy.w <= 0.0) continue;
+            vec3 q = mix(lamp.from.xyz, lamp.to.xyz, fract(share * 7.0 + float(i) * .37)), m = q - eye;
+            float along = dot(m, way), miss = max(length(m - way * along), max(.02, lamp.from.w));
+            float near = 0.0, last = away;
+            if (lamp.aim.w > 0.0) {
+                // The part of the way inside the cone.
+                vec3 o = -m;
+                float dv = dot(way, lamp.aim.xyz), dm = dot(o, lamp.aim.xyz), c2 = lamp.aim.w * lamp.aim.w;
+                float a = dv * dv - c2, b = dv * dm - c2 * dot(o, way), h = dm * dm - c2 * dot(o, o), root = b * b - a * h;
+                if (root <= 0.0) { if (a > 0.0 || h < 0.0 || dm < 0.0) continue; }
+                else if (abs(a) > 1e-6) {
+                    root = sqrt(root);
+                    float s0 = (-b - root) / a, s1 = (-b + root) / a;
+                    if (s0 > s1) { float z = s0; s0 = s1; s1 = z; }
+                    if (a > 0.0) { if (dv > 0.0) near = max(near, s1); else last = min(last, s0); }
+                    else { if (dm + .5 * (s0 + s1) * dv < 0.0) continue; near = max(near, s0); last = min(last, s1); }
+                }
+                if (last <= near) continue;
+            }
+            float t0 = atan((near - along) / miss), t1 = atan((last - along) / miss);
+            vec3 p = eye + way * (along + miss * tan(mix(t0, t1, share))), d = q - p;
+            float d2 = max(1e-6, dot(d, d));
+            vec3 e = lampLight(lamp, d * inversesqrt(d2), 1.0) * (thick * .25 * lamp.energy.w * (t1 - t0) / miss);
+            float w = dot(e, vec3(.3, .5, .2));
+            total += w;
+            if (w <= 0.0) continue;
+            if (dice * total <= w) { dice = saturate(dice * total / w); drawn = e; chance = w; place = p; target = i; }
+            else dice = saturate((dice * total - w) / max(1e-9, total - w));
+        }
+        if (chance > 0.0) {
+            // Dust hangs in slow clouds.
+            float t = view.zenithAndTime.w;
+            float dust = .45 + 1.1 * coreGrain(place * 1.3 + vec3(t * .10, 0.0, -t * .16)) * (.6 + .8 * coreGrain(place * 4.1 - vec3(0.0, t * .12, 0.0)));
+            sum += drawn * (total / chance) * dust * lampSeen(target, place, vec3(0.0), vec2(coreShuffle(at + 29.0, turn), .5), 1);
+        }
+    }
+    vec4 c = texelFetch(litMap, g, 0);
+    sum /= float(looks);
+#if ASHEN_LINEAR
+    c.rgb += sum;
+#else
+    c.rgb = pow(1.0 - (1.0 - pow(min(c.rgb, .9999), vec3(2.2))) * exp(-sum), vec3(1.0 / 2.2));
+#endif
+    fragColor = c;
 }
 
 //// integrate.frag

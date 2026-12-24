@@ -8,7 +8,8 @@ import sys
 import numpy as np
 
 from ashen_core import Camera, Mesh, Scene, Sun, triangles
-from .scene import Surface, glow
+from ashen_core.scene import Instance
+from .scene import Surface, bulb, glow
 from .world import geometry, settle, Sparks
 from . import dynamics
 from .sculpt import rotate, triangle_count
@@ -23,6 +24,18 @@ def primitive(shape, seed, count, tube):
     if count is not None:
         item["count"] = count
     return settle(geometry(item))
+
+
+class Placed(Instance):
+    """An object of a shot. It says so when a setting has another name, instead of taking it in silence."""
+    called = {"shadow": "casts_shadow", "pos": "position", "rot": "transform", "rotation": "transform", "scale": "transform",
+              **dict.fromkeys(("color", "emission", "roughness", "metallic", "tag", "reflection", "grain"), "material")}
+
+    def __setattr__(self, name, value):
+        if name in self.called:
+            instead = self.called[name]
+            raise AttributeError(f"Give {name} to s.add, or set {instead}"+(" with dataclasses.replace(o.material, ...)" if instead == "material" else ", a 3x3 matrix," if instead == "transform" else ""))
+        super().__setattr__(name, value)
 
 
 class Stage:
@@ -45,19 +58,35 @@ class Stage:
 
     def light(self, direction=Sun.direction, power=2, color=Sun.color,
               ambient=.39, fog=.009, horizon=Scene.horizon, zenith=Scene.zenith,
-              clouds=0, stars=0, wind=(0,0), area_position=(0,0,0), area_radius=0):
+              clouds=0, stars=0, wind=(0,0), area_position=(0,0,0), area_radius=0, air=0, softness=.27):
+        """`air` is dust that shows beams of light, about 1 in a hazy room. `softness` is how wide the sun is, in degrees."""
+        if not 0 <= air <= 50 or not 0 <= softness <= 20:
+            raise ValueError("Use air from 0 to 50 and softness from 0 to 20 degrees")
         s = self.scene
         s.sun = Sun(direction, power, color)
         s.ambient, s.fog, s.horizon, s.zenith = ambient, fog, horizon, zenith
         s.clouds, s.stars = clouds, stars
         s.wind, s.area_position, s.area_radius = wind,area_position,area_radius
+        s.air, s.softness = air, softness
 
-    def lamp(self, pos, color="#ffd2a0", power=1, radius=.03, to=None):
-        """Light the scene from a glowing ball, or from a tube that ends at `to`. Add the bulb itself separately."""
+    def lamp(self, pos, color="#ffd2a0", power=1, radius=.03, to=None, *, aim=None, spread=60, air=1, show=False):
+        """Light the scene from a glowing ball, or from a tube that ends at `to`.
+
+        `aim` is a place to point a spotlight at and `spread` how wide it opens, in degrees.
+        `show` adds the bulb or tube itself. `air` is how much this lamp shows in dusty air."""
         ends = np.array([pos, pos if to is None else to], float)
         if ends.shape != (2, 3) or not np.isfinite(ends).all() or not 0 < radius <= 10 or not 0 <= power <= 1e6:
             raise ValueError("A lamp needs finite positions, a radius up to 10 metres and a positive power")
-        self.scene.lamps = getattr(self.scene, "lamps", [])+[glow(ends[0], color, power, radius, ends[1])]
+        if aim is not None and (np.shape(aim) != (3,) or not np.isfinite(np.asarray(aim, float)).all() or not 1 <= spread <= 175):
+            raise ValueError("Aim a lamp at a point (x, y, z) and open it from 1 to 175 degrees")
+        if not 0 <= air <= 100:
+            raise ValueError("Use air from 0 to 100 for a lamp")
+        lamps = getattr(self.scene, "lamps", [])
+        self.scene.lamps = lamps+[glow(ends[0], color, power, radius, ends[1], aim, spread, air)]
+        if show:
+            mesh, look, at, turn = bulb(ends[0], color, power, radius, ends[1])
+            one = self.add(mesh, color, at, name=f"lamp{len(lamps)}", emission=look.emission, shadow=False, traced=False)
+            one.transform = turn
 
     def add(self, shape, color="#ffffff", pos=(0, 0, 0), scale=1, rot=(0, 0, 0),
             *, name=None, tag=0, emission=0, roughness=.55, metallic=0, grain=0,
@@ -80,6 +109,7 @@ class Stage:
         mat = Surface(color, roughness, metallic, grain, reflection, emission, tag,transmission,brush,thickness)
         self.meshes[key] = mesh
         instance = self.scene.add(mesh, mat, pos, rot, scale, shadow)
+        instance.__class__ = Placed
         instance.traced = traced
         if isinstance(shape, str):
             instance.studio_primitive = (shape, tube)
@@ -157,7 +187,7 @@ class Stage:
 
     def model(self, model, pos=(0,0,0), *, clip=None, shapes=None, pose=None, heading=0, scale=1, color="#ffffff",
               emission=0, name=None, shadow=True, tag=0):
-        """Add a model from an .fbx file, by its path or by the name `./run.sh agent bring FILE.fbx` gave it. It
+        """Add a model from a .glb, .gltf, .fbx, .obj, .stl or .ply file, by its path or by the name `./run.sh agent bring FILE` gave it. It
         plays its first clip unless `clip` names another, or lists some with `from` and `to` in seconds, or is
         "none". `shapes` sets its face shapes from 0 to 1 and `pose` turns bones in degrees on top of the clip.
         Give N positions, and headings if you like, for a crowd that moves as one. Returns its parts by name,
@@ -186,6 +216,38 @@ class Stage:
             for one in out.values(): one.joints = joints
         return out
 
+    def text(self, text, pos=(0,0,0), size=1, *, font="Helvetica Neue Bold", depth=.12, bevel=.012, align="center",
+             spacing=0, line=1.25, letters=False, heading=0, rot=(0,0,0), name=None, **look):
+        """Stand solid letters in the scene, in any font on this Mac by its name. `size` is the height of a capital
+        in metres. `depth`, `bevel` and `spacing` are shares of it. Every "\\n" starts a line, `line` font sizes further
+        down. `look` is what s.add takes: color, roughness, metallic, emission, shadow, tag. `letters=True` returns a
+        list with one object for each letter, turning around its own middle, already where it belongs."""
+        from .letters import singles, solid
+        settings, turn = dict(font=font, depth=depth, bevel=bevel, align=align, spacing=spacing, line=line), (*rot[:2], rot[2]+heading)
+        if not letters:
+            return self.add(solid(text, **settings), pos=pos, scale=size, rot=turn, name=name, **look)
+        name = name or f"text{len(self.meshes)}"
+        return [self.add(mesh, pos=pos+rotate(*turn) @ middle*size, scale=size, rot=turn, name=f"{name}.{k}", **look)
+                for k, (mesh, middle) in enumerate(singles(text, **settings))]
+
+    def title(self, text, place="bottom", size=.05, color="#ffffff", *, opacity=1, **look):
+        """Lay words on the finished picture: a title, a name or a caption. `place` is center, top, bottom left and so on,
+        or (x, y) from 0 to 1 from the top left. `size` is the height of a capital as a share of the picture. Fade them
+        with `opacity`. Also takes font, align, spacing, line and shade, the soft dark behind them."""
+        from .titles import title
+        self.scene.titles = [*getattr(self.scene, "titles", ()), title(text, place, size, color, opacity=opacity, **look)]
+
+    def picture(self, source, pos=(0,0,0), width=1, *, glow=0, start=0, speed=1, height=None, corner=0, depth=.004, heading=0, rot=(0,0,0),
+                roughness=.55, metallic=0, name=None, shadow=True, tag=0, traced=True):
+        """Stand a picture in the scene, the middle of its lower edge at `pos`: a PNG or JPEG by its path, a Pillow
+        image or a uint8 array of RGB or RGBA. A movie plays, from its second `start`, again and again. Lengths are
+        metres and the height follows from the picture. The scene lights it like a print. `glow` makes it a screen, and
+        1 shows it about as bright as it is."""
+        from .pictures import panel, playing, shine
+        source = playing(source, start+self.t*speed)
+        return self.add(panel(source, width, height, corner, depth, roughness, metallic), pos=pos, rot=(*rot[:2], rot[2]+heading),
+                        name=name, shadow=shadow, tag=tag, traced=traced, **shine(glow))
+
     def water(self, z=0, size=120, color="#072439", **kwargs):
         self.scene.reflection_z = z
         return self.add("box", color, (0, 0, z-.05), (size, size, .05),
@@ -193,7 +255,7 @@ class Stage:
 
 
 class Script:
-    def __init__(self, path):
+    def __init__(self, path, *, sound=False):
         if path == "-":
             filename = "<shot.py>"
             self.text = sys.stdin.buffer.read()
@@ -203,12 +265,16 @@ class Script:
                 raise ValueError("Pass a trusted .py shot")
             filename = str(file)
             self.text = file.read_bytes()
+            if str(file.parent) not in sys.path:
+                sys.path.append(str(file.parent))       # a shot can import what lies beside it
         module = {"__file__": filename, "__name__": "__shot__"}
         with redirect_stdout(sys.stderr):
             exec(compile(self.text, filename, "exec"), module)
         self.build = module.get("build")
         self.score = module.get("score")
         self.soundtrack = module.get("SOUNDTRACK")
+        if sound:
+            return
         if not callable(self.build):
             raise ValueError("Define build(s, t) in your shot")
         self.data = dict(duration=module.get("DURATION", 4), aspect=module.get("ASPECT", "wide"))

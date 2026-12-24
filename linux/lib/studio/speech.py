@@ -241,7 +241,7 @@ def execute(engine, args, field):
     return result
 
 
-def speak(line, folder, run, field):
+def speak(line, folder, field):
     """Speak one line into folder and return the path of a mono WAV at the engine's own rate."""
     name = pick(line, mode(), field)
     voice = VOICES[name]

@@ -23,7 +23,7 @@ from scipy.spatial import cKDTree
 
 from . import bones as bones_, clay as clay_, human, match as match_, rig, strands, whole as whole_
 from .bones import BIND, Bent, Binding, lumps, outer, smooth, told
-from .clay import KEPT, LIBRARY, LOOKS, VERBS, VIEWS, Clay, coat, keep, normals, pieces
+from .clay import KEPT, LOOKS, VERBS, VIEWS, Clay, coat, keep, normals, pieces
 from .figures import font
 from .schema import Problem
 from .sculpt import Figure, indices
@@ -33,7 +33,7 @@ HOME, SHIPPED = ROOT/"takes/sculptures", ROOT/"examples/sculptures"
 NAME = r"[a-z0-9][a-z0-9_-]{0,39}"
 READY = {"body": human.body, "suit": human.suit, "shirt": human.shirt, "jeans": human.jeans, "shoes": human.shoes, "teeth": human.teeth}
 GROWN = ("hair", "brows", "lashes", "beard", "fur")
-CODE = "".join(str(Path(q).stat().st_mtime_ns) for q in (__file__, *(m.__file__ for m in (bones_, clay_, human, rig, strands))))      # what is kept is made again when any of these changes
+CODE, FIT = (hashlib.sha1(b"".join(Path(q).read_bytes() for q in made)).hexdigest() for made in ((__file__, *(m.__file__ for m in (bones_, clay_, human, rig, strands)), ROOT/"mac/metal/Clay.cpp"), (match_.__file__,)))      # what is kept is made again when any of these says something else
 PROBE = np.stack(np.meshgrid(np.linspace(-40, 40, 9), np.linspace(-20, 20, 7), np.linspace(0, 190, 24), indexing="ij"), -1).reshape(-1, 3)      # where a change of shape is looked at to know it again
 PLAIN = {"look", "color", "from", "worn", "slack", "stiff", "gap", "grow", "on", "length", "part", "wave", "sweep", "volume", "count", "lie", "width", "spread", "curl", "bun", "locks", "loose", "drawn", "streaks",
          "eye", "lids", "size", "iris", "gaze", "pupil", "mirror", "roughness", "metalness", "grain", "finest", "coarse", "whole"}
@@ -384,10 +384,10 @@ def flat(f): return f.positions*100, f.normals, f.surface, np.asarray(f.corners,
 
 @lru_cache(maxsize=6)
 def _build(text):
-    doc = json.loads(text); parts, m = expand(doc); c = None; out = {}; o = np.array([0, 0, human.EYES]); stamp = LIBRARY.stat().st_mtime_ns; code = CODE
+    doc = json.loads(text); parts, m = expand(doc); c = None; out = {}; o = np.array([0, 0, human.EYES])
     def told_(names, seen=()): return {n: (parts[n], {q: told_([q], (*seen, n)) for k in ("on", "worn") for q in ([parts[n][k]] if isinstance(parts[n].get(k), str) else parts[n].get(k, ())) if q not in seen}) for n in names}
     for n in layers(parts, parts):
-        p = parts[n]; kept = KEPT/hashlib.sha1((json.dumps([told_(parts if p.get("grow") == "fur" else [n]), [[v["grow"], v.get("color")] for v in parts.values() if "grow" in v and v.get("on") == n], doc.get("measures"), [q.get("from") for q in parts.values()], stamp, code, *([doc.get("match"), Path(match_.__file__).stat().st_mtime_ns] if p.get("drawn") else ())], sort_keys=True)+n).encode()).hexdigest()[:20]
+        p = parts[n]; kept = KEPT/hashlib.sha1((json.dumps([told_(parts if p.get("grow") == "fur" else [n]), [[v["grow"], v.get("color")] for v in parts.values() if "grow" in v and v.get("on") == n], doc.get("measures"), [q.get("from") for q in parts.values()], CODE, *([doc.get("match"), FIT] if p.get("drawn") else ())], sort_keys=True)+n).encode()).hexdigest()[:20]
         try: out[n] = tuple(np.load(kept/f"{k}.npy") for k in "pqsic"); continue
         except (OSError, ValueError, EOFError): pass
         if "eye" in p:
@@ -413,7 +413,7 @@ def _build(text):
             if beard and p.get("from") == "body": q = (q[0], q[1], human.stubbled(q[2], q[0], np.asarray(Clay.tint(beard["color"])), o), q[3])
         if "from" not in p and any(v.get("grow") == "fur" and v.get("on") == n for v in parts.values()): s = q[2].copy(); s[:, :3] *= .5; q = (q[0], q[1], s, *q[3:])      # the skin under fur is in shade
         q = q if len(q) == 5 else (*q, np.zeros((0, 3), "f4")); keep(kept, dict(zip("pqsic", q))); out[n] = q
-    key = hashlib.sha1((json.dumps([told_(parts), doc.get("measures"), doc.get("bones"), stamp, code])).encode()).hexdigest()[:20]; done = whole_.embodied(doc, out, key) or Sculpture(doc, out, key); done.key = key; return done
+    key = hashlib.sha1((json.dumps([told_(parts), doc.get("measures"), doc.get("bones"), CODE])).encode()).hexdigest()[:20]; done = whole_.embodied(doc, out, key) or Sculpture(doc, out, key); done.key = key; return done
 
 
 def along(bone, move):

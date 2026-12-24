@@ -1,6 +1,7 @@
 """Data-only shots. No evaluation of user code or paths."""
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import lru_cache
 import math
 import numpy as np
 
@@ -8,7 +9,7 @@ from ashen_core import Scene, Camera, Sun, Material
 from .schema import check, Problem
 from .world import geometry, settle, Sparks
 from . import dynamics
-from .sculpt import rotate
+from .sculpt import rotate, triangle_count
 
 
 @dataclass(frozen=True)
@@ -37,10 +38,33 @@ def sample(keys, t, smooth):
     return keys[-1][1]
 
 
-def glow(position, color="#ffd2a0", power=1, radius=.03, to=None):
-    """Pack one lamp for the renderer: two ends of a capsule, then its light."""
+def glow(position, color="#ffd2a0", power=1, radius=.03, to=None, aim=None, spread=60, air=1):
+    """Pack one lamp for the renderer: two ends of a capsule, its light, and the way it shines."""
     light = power*np.array(Surface(color).linear_rgb())
-    return (*position,radius),(*(position if to is None else to),0),(*light,0)
+    middle = np.asarray(position,float) if to is None else (np.asarray(position,float)+to)/2
+    way = (0,0,-1) if aim is None else np.asarray(aim,float)-middle
+    way = np.asarray(way,float)/max(1e-9,np.linalg.norm(way))
+    return ((*position,radius),(*(position if to is None else to),0),(*light,air),
+            (*way,-1 if aim is None else np.cos(np.radians(spread)/2)))
+
+
+@lru_cache(maxsize=None)
+def _bulb(shape):
+    return settle(geometry(dict(shape=shape)))
+
+
+def bulb(position, color="#ffd2a0", power=1, radius=.03, to=None, **_):
+    """The glowing thing itself: a mesh, its material, where it is and how it is turned."""
+    a = np.asarray(position,float)
+    along = np.asarray(position if to is None else to,float)-a
+    long = float(np.linalg.norm(along))
+    turn = np.eye(3)*radius
+    if long > 1e-6:
+        z = along/long
+        x = np.cross([0,1,0] if abs(z[1]) < .9 else [1,0,0],z)
+        x /= np.linalg.norm(x)
+        turn = np.column_stack([2*x*radius,2*np.cross(z,x)*radius,along])
+    return _bulb("cylinder" if long > 1e-6 else "sphere"),Surface(color,emission=min(12,.5+power)),a,turn
 
 
 def pose(data, time):
@@ -146,13 +170,33 @@ class Shot:
             elif item["shape"] == "model":
                 from .models import load
                 if "model" not in item:
-                    raise Problem(f"$.objects.{key}.model", "Name a model brought in with ./run.sh agent bring FILE.fbx")
+                    raise Problem(f"$.objects.{key}.model", "Name a model brought in with ./run.sh agent bring FILE.glb")
                 made = self.models[key] = load(item["model"])
                 self.meshes[key] = list(made.meshes.values())[0]
                 try:
                     made.at(0, item.get("clip"), item.get("shapes"), item.get("pose"))
                 except (ValueError, TypeError) as e:
                     raise Problem(f"$.objects.{key}", str(e)) from None
+            elif item["shape"] == "text":
+                from .letters import FONT, face, solid
+                try:
+                    face(item.get("font",FONT))
+                except ValueError as e:
+                    raise Problem(f"$.objects.{key}.font", str(e)) from None
+                try:
+                    mesh = self.meshes[key] = solid(item["text"], **{k:item[k] for k in ("font","depth","bevel","align","spacing","line") if k in item})
+                except ValueError as e:
+                    raise Problem(f"$.objects.{key}", str(e)) from None
+                self.triangles += triangle_count(mesh)
+            elif item["shape"] == "picture":
+                from .pictures import panel
+                look = data["materials"][item["material"]]
+                try:
+                    mesh = self.meshes[key] = panel(item["picture"], **{k:item[k] for k in ("width","height","corner","depth") if k in item},
+                                                    **{k:look[k] for k in ("roughness","metallic") if k in look})
+                except ValueError as e:
+                    raise Problem(f"$.objects.{key}", str(e)) from None
+                self.triangles += triangle_count(mesh)
             else:
                 signature = (item["shape"],item.get("seed"),item.get("count"),item.get("tube"),
                              repr(item.get("splashes")))
@@ -175,7 +219,7 @@ class Shot:
                          made.moving and data["objects"][k].get("clip") != "none" for k,made in self.models.items())
         self.static = (not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES)
                        for item in data["objects"].values()) and not any(
-                       key.startswith(("objects.","materials.","light.direction")) for key in data.get("tracks",{})))
+                       key.startswith(("objects.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
         self.has_focus = (any("focus" in view for view in [data["camera"],*data.get("views",{}).values()])
                           or any(k.endswith(".focus") for k in data.get("tracks",{})))
 
@@ -196,10 +240,12 @@ class Shot:
         clouds, stars = light.pop("clouds", 0), light.pop("stars", 0)
         wind = light.pop("wind",[0.,0.])
         lamp = light.pop("area_position",(0,0,0)),light.pop("area_radius",0)
+        air, softness = light.pop("air",0), light.pop("softness",.27)
         scene = Scene(sun=sun, surface_time=time, **light)
         scene.clouds, scene.stars = clouds, stars
         scene.area_position,scene.area_radius = lamp
-        scene.lamps = [glow(v["position"],**{k:v[k] for k in v if k!="position"}) for v in p.get("lamps",{}).values()]
+        scene.air, scene.softness = air, softness
+        scene.lamps = [glow(**{k:v[k] for k in v if k!="show"}) for v in p.get("lamps",{}).values()]
         view = self.interval(time)[0]
         camera = dict(p["camera"] if view=="camera" else p["views"][view])
         scene.focus_m = camera.pop("focus",None)
@@ -249,6 +295,13 @@ class Shot:
             look = materials[item["material"]]
             if item["shape"] == "model":                                  # it brings its own colours
                 look = Surface("#ffffff", emission=look.emission)
+            if item["shape"] == "picture":
+                from .pictures import panel, shine
+                if f"materials.{item['material']}.roughness" in self.data.get("tracks",{}) or f"materials.{item['material']}.metallic" in self.data.get("tracks",{}):
+                    mesh = panel(item["picture"], **{k:item[k] for k in ("width","height","corner","depth") if k in item}, roughness=look.roughness, metallic=look.metallic)
+                look = Surface(**shine(item.get("glow",0)))
+            if item["shape"] == "text":
+                item = dict(item, scale=np.multiply(item.get("scale",1),item.get("size",1)))
             instance = scene.add(mesh, look,
                                  **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
             if item["shape"] == "model":
@@ -264,6 +317,11 @@ class Shot:
                 from .person import rig
                 rig(instance)
                 dynamics.wet_shoes(instance,p)
+        for lamp in p.get("lamps",{}).values():
+            if lamp.get("show"):
+                mesh, look, at, turn = bulb(**lamp)
+                one = scene.add(mesh,look,at,casts_shadow=False)
+                one.transform, one.traced = turn, False
         for key, made in self.sculptures.items():                       # the largest part stands in for the whole above
             item = p["objects"][key]
             for part, mesh in shaped[key][0].items():

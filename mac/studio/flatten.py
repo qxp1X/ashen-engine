@@ -11,8 +11,7 @@ from copy import copy
 
 import numpy as np
 
-EYES = -4, -10  # studio.sculpt surface kinds are negative. An eye runs down to -4.45. A sculpture's is -10.
-SHADED = -8.5  # core.glsl knows the kinds above this. A sculpture's own are below.
+EYE = -4  # studio.sculpt surface kinds are negative. An eye runs down to -4.45.
 LIMIT = 8_000_000  # triangles, about 1.5 GB of rows
 
 
@@ -24,18 +23,17 @@ def _bent(item):
     return item
 
 
-def _figure(surface, known=0):
+def _figure(surface):
     """Plain materials for a generated character.
 
     Its finish holds local coordinates and a negative surface kind that only
     Core.metal shades. Use the matte finish Metal gives figures in reflections
     and colour the pupil and the white of the eye from the iris coordinates.
-    Kinds from known up stay as they are.
     """
     out = np.array(surface, "f4")
     kind = out[:, 5]
-    figure = kind < known
-    eye = figure & np.isin(np.round(kind), EYES)
+    figure = kind < 0
+    eye = figure & (np.round(kind) == EYE)
     radius = np.hypot(out[eye, 3], out[eye, 4])[:, None]
     colour = np.where(radius < .38, (.003, .002, .005), out[eye, :3])
     out[eye, :3] = np.where(radius > .97, (.54, .50, .47), colour)
@@ -79,6 +77,8 @@ def flatten(scene, shadows=True, local=False, optics=False):
     """
     width = 15+optics+3*local
     items = [_bent(item) for item in scene.objects if optics or not hasattr(item.mesh, "smoke")]
+    if not optics and any(getattr(item.mesh, "paint", None) for item in items):
+        raise RuntimeError("Pictures need the Metal or the OpenGL renderer")
     if not items:
         return np.empty((0, width), "f4"), None
     corners = [getattr(item.mesh, "corners", None) for item in items]
@@ -97,7 +97,7 @@ def flatten(scene, shadows=True, local=False, optics=False):
             continue
         (_swarm if hasattr(item, "records") else _single)(chunk, item, pick, optics)
         if hasattr(mesh, "surface"):
-            surface = _figure(mesh.surface, SHADED if optics else 0)
+            surface = np.asarray(mesh.surface, "f4") if optics else _figure(mesh.surface)
             chunk[:, 6:12] = np.tile(surface[pick], (count, 1))
         if hasattr(mesh, "smoke"):
             chunk[:, 11] = 2+np.asarray(mesh.smoke, "f4")[pick]

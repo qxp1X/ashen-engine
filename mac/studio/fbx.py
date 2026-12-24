@@ -4,20 +4,21 @@ Binary and text files from FBX 6.0 (2004) to 7.7. The file is data. Nothing in
 it is run, and every length it states is checked against what is really there.
 """
 import base64
+from pathlib import Path, PureWindowsPath
 import re
 import struct
 import zlib
 
 import numpy as np
 
+from .found import Broken, Drawn, Form, Found, clip, held, turn
+from .paint import straight, told
+
 MAGIC = b"Kaydara FBX Binary  \x00"
 SCALARS = {b"Y": "<h", b"C": "<B", b"B": "<B", b"I": "<i", b"F": "<f", b"D": "<d", b"L": "<q"}
 ARRAYS = {b"f": "<f4", b"d": "<f8", b"l": "<i8", b"i": "<i4", b"b": "u1", b"c": "u1"}
 DEEP, LARGE = 48, 1 << 33
-
-
-class Broken(ValueError):
-    pass
+TICKS = 46186158000
 
 
 class Array:
@@ -490,3 +491,377 @@ def content(video):
         except ValueError:
             return None
     return raw if isinstance(raw, bytes) and len(raw) > 16 else None
+
+
+# ---- what model.py asks for -------------------------------------------------------------
+def role(where):
+    """What a picture linked to a setting of a material is for. Every program has its own words."""
+    w = where.split("|")[-1].lower().replace("_", "")
+    for found, marks in (("normal", ("normal", "bump")), ("glow", ("emis", "emit", "incandes", "selfillum")), ("gloss", ("gloss",)),
+                         ("rough", ("rough", "shininess")), ("metal", ("metal", "reflectionfactor")),
+                         ("opacity", ("opacity", "transparen", "cutout", "alpha")), ("ao", ("aomap", "occlusion")),
+                         ("base", ("diffusecolor", "basecolor", "colormap", "albedo", "diffusemap", "maincolor")), ("base", ("diffuse",))):
+        if any(m in w for m in marks):
+            return found
+    return None
+
+
+class Source:
+    """Where a picture linked in the file really is."""
+
+    def __init__(self, file, texture, shelf):
+        if texture.kind == "LayeredTexture":
+            inside = file.under(texture, "Texture")
+            texture = inside[0][0] if inside else texture
+        clips = [v for v, _ in file.under(texture, "Video")]
+        paths = [n.value(k) for n in [texture.node, *(v.node for v in clips)] for k in ("RelativeFilename", "FileName", "Filename")]
+        self.paths = [p for p in paths if isinstance(p, str) and p]
+        self.name = PureWindowsPath(self.paths[0]).name if self.paths else texture.name
+        self.raw = next((c for v in clips if (c := content(v))), None)
+        self.path = shelf.find(self.paths)
+        self.sheet = texture.get("UVSet", [""])[0]
+        size, move = texture.three("Scaling", (1, 1, 1)), texture.three("Translation")
+        old = texture.node.get("ModelUVScaling"), texture.node.get("ModelUVTranslation")
+        if (size[:2] == 1).all() and old[0] is not None and len(old[0].values) > 1:
+            size = np.array([*old[0].values[:2], 1.], float)
+        if (move[:2] == 0).all() and old[1] is not None and len(old[1].values) > 1:
+            move = np.array([*old[1].values[:2], 0.], float)
+        self.scale = np.diag(np.where(np.abs(size[:2]) < 1e-9, 1, size[:2])), move[:2]
+
+    @property
+    def picture(self):
+        return self.raw if self.raw is not None else self.path
+
+
+def number(thing, *names, other=None):
+    """The first of some settings that the file itself gives, by the last word of its name."""
+    own = {k.split("|")[-1].lower().replace("_", ""): v for k, v in thing.own.items()}
+    for name in names:
+        v = own.get(name)
+        if v and isinstance(v[0], (int, float)):
+            return [float(x) for x in v if isinstance(x, (int, float))]
+    return other
+
+
+def spread(node, data, index, corners, points, faces, width):
+    """A layer of a mesh as one row for every corner, or None when it has none."""
+    if node is None:
+        return None
+    values = node.numbers(data, "f4" if data != "Materials" else "i4")
+    if values is None or len(values) < width:
+        return None
+    how = str(node.value("MappingInformationType", "")).lower()
+    if how == "bypolygonvertex":
+        at = corners
+    elif how in ("byvertice", "byvertex", "bycontrolpoint"):
+        at = points
+    elif how == "bypolygon":
+        at = faces
+    elif how == "allsame":
+        at = np.zeros(len(corners), "i4")
+    else:
+        return None
+    if str(node.value("ReferenceInformationType", "")).lower() in ("indextodirect", "index") and data != "Materials":
+        table = node.numbers(index, "i4")
+        if table is not None and len(table):
+            at = table if at is corners and len(table) == len(at) else np.where(at < len(table), table[np.minimum(at, len(table)-1)], -1)
+    values = values[:len(values)//width*width].reshape(-1, width)
+    if at is corners and len(values) >= len(at):
+        return values[:len(at)]
+    if len(values) and at.min(initial=0) >= 0 and at.max(initial=0) < len(values):
+        return values[at]
+    good = (at >= 0) & (at < len(values))
+    return np.where(good[:, None], values[np.where(good, at, 0)], values.dtype.type(0))
+
+
+def curve(thing, second):
+    """The keys of one curve: times, values, how each goes on to the next, and its slopes and weights."""
+    t, v = thing.node.numbers("KeyTime", "f8"), thing.node.numbers("KeyValueFloat", "f8")
+    if t is None or v is None or not len(t) or len(t) != len(v):
+        return None
+    flags, count = thing.node.numbers("KeyAttrFlags", "i8"), thing.node.numbers("KeyAttrRefCount", "i8")
+    raw = thing.node.get("KeyAttrDataFloat")
+    n = len(t)
+    f, d = np.full(n, 4), np.zeros((n, 4))
+    if flags is not None and count is not None and len(flags) == len(count) and count.sum() == n and (count >= 0).all():
+        f = np.repeat(flags, count)
+        if raw is not None and raw.values and isinstance(raw.values[0], Array):
+            d_ = raw.values[0].numbers().astype("f4")
+            if len(d_) == 4*len(flags):
+                d = np.repeat(d_.reshape(-1, 4), count, 0)
+    t = t/second
+    order = np.argsort(t, kind="stable")
+    t, v, f, d = t[order], np.where(np.isfinite(v[order]), v[order], 0), f[order], d[order]
+    gap = np.maximum(np.diff(t, append=t[-1]+1), 1e-9)
+    # 0 holds, 1 goes straight, 2 bends, 3 takes the next value at once.
+    mode = np.select([(f & 2 > 0) & (f & 0x100 > 0), f & 2 > 0, f & 4 > 0, f & 8 > 0], [3, 0, 1, 2], 1)
+    out, into = d[:, 0].astype("f8"), d[:, 1].astype("f8")
+    after = np.append(v[1:], v[-1])
+    if n > 1:
+        # Curves that ease by themselves may leave their slopes for the reader to work out.
+        step = (after-v)/gap
+        before = np.append(step[0], step[:-1])
+        own = (f & 0x100 > 0) & (f & 0x400 == 0)
+        wide, last = gap, np.append(gap[0], gap[:-1])
+        smooth = np.where(before*step <= 0, 0, (before*last+step*wide)/(last+wide))
+        smooth = np.sign(smooth)*np.minimum(np.abs(smooth), 3*np.minimum(np.abs(before), np.abs(step)))
+        smooth[0], smooth[-1] = step[0], before[-1]
+        bare = own & (out == 0) & (into == 0)
+        out, into = np.where(bare, smooth, out), np.where(bare, np.append(smooth[1:], 0), into)
+    w = np.ascontiguousarray(d[:, 2].astype("<f4")).view("<i2").reshape(-1, 2)/9999.
+    heavy = np.stack((np.where(f & 0x1000000 > 0, w[:, 0], 1/3), np.where(f & 0x2000000 > 0, w[:, 1], 1/3)), 1)
+    return t, v, mode, out, into, np.clip(heavy, 1e-4, 1)
+
+
+def tree(file, models):
+    at = {m.id: i for i, m in enumerate(models)}
+    above = np.array([next((at[p.id] for p, where in file.over(m, "Model") if not where), -1) for m in models], int)
+    seen = np.zeros(len(models), int)
+    for i in range(len(models)):                       # a node cannot stand on itself
+        k, steps = i, 0
+        while k >= 0 and not seen[k]:
+            k, steps = above[k], steps+1
+            if steps > len(models):
+                raise Broken("The file is damaged: two nodes stand on each other")
+        k = i
+        while k >= 0 and not seen[k]:
+            seen[k], k = 1, above[k]
+    turned = np.array([bool(m.get("RotationActive", [0])[0]) if "RotationActive" in m.own else "PreRotation" in m.own or "PostRotation" in m.own for m in models], bool)
+    three = lambda name, other=(0, 0, 0): np.array([m.three(name, other) for m in models]).reshape(-1, 3)
+    enum = lambda name, most: np.array([int(m.real(name, 0)) if 0 <= m.real(name, 0) <= most else 0 for m in models], int)
+    return dict(above=above, order=enum("RotationOrder", 5)*turned, how=enum("InheritType", 2), T=three("Lcl Translation"), R=three("Lcl Rotation"), S=three("Lcl Scaling", (1, 1, 1)),
+                pre=three("PreRotation")*turned[:, None], post=three("PostRotation")*turned[:, None], Roff=three("RotationOffset"), Rp=three("RotationPivot"), Soff=three("ScalingOffset"), Sp=three("ScalingPivot"))
+
+
+def axes(file):
+    """What takes the file's own units and directions to metres with Z up and the front at -Y."""
+    B = np.zeros((3, 3))
+    for row, axis, sign, other in ((0, "CoordAxis", 1, 0), (1, "FrontAxis", -1, 2), (2, "UpAxis", 1, 1)):
+        k = int(file.setting(axis, other))
+        s = file.setting(axis+"Sign", 1)
+        B[row, k if 0 <= k < 3 else other] = sign*(-1 if s < 0 else 1)
+    if abs(np.linalg.det(B)) < .5:
+        B = np.array([[1., 0, 0], [0, 0, -1], [0, 1, 0]])
+    size = file.setting("UnitScaleFactor", 1.)
+    A = np.eye(4)
+    A[:3, :3] = B*(size if size > 0 else 1.)/100
+    return A
+
+
+def square(node, name):
+    """A matrix of the file, which writes them by column."""
+    v = node.numbers(name, "f8")
+    return v.reshape(4, 4).T if v is not None and len(v) == 16 and np.isfinite(v).all() else None
+
+
+def still(T, R, S):
+    """Matrices of the settings that move the shape of a node but not what hangs from it."""
+    M = np.zeros((len(T), 4, 4))
+    M[:, :3, :3] = turn(R, "XYZ")*S[:, None, :]
+    M[:, :3, 3], M[:, 3, 3] = T, 1
+    return M
+
+
+def skins(file, geo, at, points):
+    """Which bones hold every point of a shape, as rows of bones and shares, with the matrix of each bone."""
+    who, share, bones, binds = [], [], [], []
+    for skin, _ in file.under(geo, "Deformer"):
+        if skin.sort != "Skin":
+            continue
+        for cluster, _ in file.under(skin, "Deformer"):
+            bone = next((at[b.id] for b, _ in file.under(cluster, "Model")), None)
+            index, weight = cluster.node.numbers("Indexes", "i8"), cluster.node.numbers("Weights", "f8")
+            if bone is None or index is None or weight is None or len(index) != len(weight):
+                continue
+            bind, link = square(cluster.node, "Transform"), square(cluster.node, "TransformLink")
+            if bind is None:
+                if link is None:
+                    continue
+                bind = np.linalg.inv(link)
+            good = (index >= 0) & (index < points) & (weight > 1e-6) & np.isfinite(weight)
+            who.append(index[good])
+            share.append(weight[good])
+            bones.append(bone)
+            binds.append(bind)
+    if not bones:
+        return None
+    p, w, b = np.concatenate(who), np.concatenate(share), np.repeat(np.arange(len(bones)), [len(x) for x in who])
+    return held(p, w, b, points, len(bones)), np.array(bones), np.array(binds)
+
+
+def faces(file, geo, points, channels):
+    """The face shapes of a mesh: for each its channel, and every step with the points it moves."""
+    out = []
+    for blend, _ in file.under(geo, "Deformer"):
+        if blend.sort != "BlendShape":
+            continue
+        for channel, _ in file.under(blend, "Deformer"):
+            steps = []
+            full = channel.node.numbers("FullWeights", "f8")
+            for k, (shape, _) in enumerate(file.under(channel, "Geometry")):
+                index, move, tilt = shape.node.numbers("Indexes", "i8"), shape.node.numbers("Vertices", "f8"), shape.node.numbers("Normals", "f8")
+                if index is None or move is None or len(move) < 3*len(index):
+                    continue
+                move = move[:3*len(index)].reshape(-1, 3)
+                tilt = tilt.reshape(-1, 3) if tilt is not None and len(tilt) == 3*len(index) else np.zeros_like(move)
+                good = (index >= 0) & (index < points) & np.isfinite(move).all(1)
+                steps.append((float(full[k]) if full is not None and k < len(full) else 100., index[good], move[good], tilt[good]))
+            if steps:
+                out.append((channels[channel.id], sorted(steps, key=lambda s: s[0])))
+    return out
+
+
+def clips(file, models, channels, second, stem):
+    """Every animation of the file, each with all its curves in one table."""
+    at = {m.id: i for i, m in enumerate(models)}
+    n, out = len(models), []
+    first = {"Lcl Translation": 0, "Lcl Rotation": 3, "Lcl Scaling": 6}
+    whole = [s.name for s in file.of("AnimationStack")]
+    for stack in file.of("AnimationStack"):
+        rows, layers = [], []
+        for layer, _ in file.under(stack, "AnimationLayer"):
+            if layer.real("Mute"):
+                continue
+            k = len(layers)
+            layers.append((float(np.clip(layer.real("Weight", 100)/100, 0, 1)), int(layer.real("BlendMode", 0)) == 0))
+            for node, _ in file.under(layer, "AnimationCurveNode"):
+                for thing, where in file.over(node):
+                    if thing.id in at and where in first:
+                        base, axis = 9*at[thing.id]+first[where], {"d|X": 0, "d|Y": 1, "d|Z": 2}
+                    elif thing.id in at and where == "Visibility":
+                        base, axis = 9*n+len(channels)+at[thing.id], {"d|Visibility": 0}
+                    elif thing.id in channels and where == "DeformPercent":
+                        base, axis = 9*n+channels[thing.id], {"d|DeformPercent": 0}
+                    else:
+                        continue
+                    linked = set()
+                    for c, slot in file.under(node, "AnimationCurve"):
+                        if slot in axis and (keys := curve(c, second)):
+                            linked.add(slot)
+                            rows.append((base+axis[slot], k, keys))
+                    for slot in set(axis)-linked:        # a constant the file did not write as a curve
+                        v = node.own.get(slot)
+                        if v and isinstance(v[0], (int, float)):
+                            rows.append((base+axis[slot], k, tuple(np.array([q]) if not isinstance(q, list) else np.array([q]) for q in (0., float(v[0]), 0, 0., 0., [1/3, 1/3]))))
+        if not rows:
+            continue
+        out.append(clip(stack.name, whole, stem, out, stack.real("LocalStart")/second, stack.real("LocalStop")/second, layers, rows))
+    return out
+
+
+def look(file, thing, shelf):
+    """What the file says about one material."""
+    blender = "blender" in file.maker.lower()
+    found, missing = {}, []
+    for t, where in file.under(thing) if thing is not None else ():
+        if t.kind not in ("Texture", "LayeredTexture") or not (use := role(where)):
+            continue
+        s = Source(file, t, shelf)
+        if s.picture is None:
+            missing.append((use, s.name))
+            continue
+        if use == "rough" and not blender and "shininess" in where.lower() and (told(Path(s.name).stem)[1] or "gloss") != "rough":
+            use = "gloss"
+        if use == "base" and "base" in found:
+            continue
+        found[use] = s
+    get = (lambda *names, other=None: number(thing, *names, other=other)) if thing is not None else (lambda *names, other=None: other)
+    pbr = get("basecolor", "metalness", "metallic", "roughness", "baseweight") is not None
+    color = get("basecolor", "color", other=None) if pbr else None
+    if color is None or len(color) < 3:
+        color = list(thing.three("DiffuseColor", (.8, .8, .8))*thing.real("DiffuseFactor", 1)) if thing is not None else [.72]*3
+    color = np.asarray(color[:3], float)
+    if not blender and not pbr:
+        color = straight(color)
+    opacity = 1.
+    if (v := get("opacity")) is not None:
+        opacity = v[0]
+    elif thing is not None:
+        opacity = 1-thing.real("TransparencyFactor", 0)*float(np.mean(thing.three("TransparentColor", (1, 1, 1) if "TransparencyFactor" in thing.own else (0, 0, 0))))
+    rough = get("roughness", "specularroughness")
+    if rough is None:
+        shine = get("shininessexponent", "shininess")
+        if shine is None:
+            rough = .65
+        else:
+            rough = 1-np.sqrt(np.clip(shine[0], 0, 100))/10 if blender else np.sqrt(2/(max(shine[0], 0)+2))
+    else:
+        rough = rough[0]
+    metal = get("metalness", "metallic")
+    metal = metal[0] if metal is not None else thing.real("ReflectionFactor", 0) if blender and thing is not None else 0.
+    glow = thing.three("EmissiveColor")*thing.real("EmissiveFactor", 1) if thing is not None else np.zeros(3)
+    if pbr and (e := get("emissioncolor", "emissivecolor", "emissive", "emitcolor")) is not None and len(e) >= 3:
+        glow = np.array(e[:3])*(get("emission", "emissionweight", "emissiveintensity", other=[1.])[0])
+    k = thing.real("EmissiveFactor", 1) if thing is not None else 1.
+    s = found.get("base") or next(iter(found.values()), None)
+    more = dict(sheet=s.sheet, scale=s.scale) if s else {}
+    return dict(pictures={use: (s.picture, s.name) for use, s in found.items()}, missing=missing, color=color, opacity=opacity if .004 < opacity < 1 else 1.,
+                rough=rough, metal=metal, glow=glow, bright=np.full(3, k if k > 0 else 1.), **more)
+
+
+def form(file, geo, at, channels):
+    """The surface of one Geometry with everything its corners carry, or None when there is nothing to see."""
+    P, index = geo.node.numbers("Vertices", "f8"), geo.node.numbers("PolygonVertexIndex", "i4")
+    if P is None or index is None or len(P) < 9 or len(index) < 3:
+        return None
+    P = P[:len(P)//3*3].reshape(-1, 3)
+    ends = index < 0
+    points = np.where(ends, ~index, index)
+    if points.max() >= len(P) or not np.isfinite(P).all():
+        raise Broken(f"The shape {geo.name or geo.id} is damaged: a face uses a point that is not there")
+    stops = (np.flatnonzero(ends)+1).astype("i4")
+    sizes = np.diff(stops, prepend=np.int32(0))
+    points = points[:stops[-1]] if len(stops) else points[:0]
+    corners, whose = np.arange(len(points), dtype="i4"), np.repeat(np.arange(len(sizes), dtype="i4"), sizes)
+    layer = lambda node, data, table, width: spread(node, data, table, corners, points, whose, width)
+    smooth, sheets = geo.node.get("LayerElementSmoothing"), {}
+    groups = smooth.numbers("Smoothing", "i8") if smooth is not None and smooth.value("MappingInformationType") == "ByPolygon" else None
+    for node in geo.node.all("LayerElementUV"):
+        if (uv := layer(node, "UV", "UVIndex", 2)) is not None:
+            sheets[str(node.value("Name", ""))] = uv
+    slots = layer(geo.node.get("LayerElementMaterial"), "Materials", "", 1)
+    return Form(P, points, sizes, normals=layer(geo.node.get("LayerElementNormal"), "Normals", "NormalsIndex", 3),
+                groups=groups if groups is not None and len(groups) == len(sizes) else None, sheets=sheets,
+                colors=layer(geo.node.get("LayerElementColor"), "Colors", "ColorIndex", 4), slots=None if slots is None else slots[:, 0],
+                skin=skins(file, geo, at, len(P)), looks=faces(file, geo, len(P), channels))
+
+
+def read(data, path):
+    file = File(data)
+    header = file.root.get("FBXHeaderExtension")
+    other = header.get("OtherFlags") if header is not None else None
+    second = 141120000 if file.version >= 8000 and (other is None or other.value("TCDefinition") != 127) else TICKS
+    models = file.of("Model")
+    if not models:
+        raise Broken("There is nothing to see in this file: it has no models")
+    at = {m.id: i for i, m in enumerate(models)}
+    T = tree(file, models)
+    three = lambda name, other=(0, 0, 0): np.array([m.three(name, other) for m in models])
+    channels, names, amounts = {}, [], []
+    for c in file.of("Deformer"):
+        if c.sort == "BlendShapeChannel":
+            channels[c.id] = len(channels)
+            name = c.name.split(".")[-1]
+            names.append(name if name not in names else c.name)
+            amounts.append(c.real("DeformPercent"))
+    dim = {i for i, m in enumerate(models) if "Show" in m.own and not m.own["Show"][0]
+           or "Visibility" in m.own and isinstance(m.own["Visibility"][0], (int, float)) and m.own["Visibility"][0] <= 0}
+    levels, skipped, holders, notes = {}, {}, {}, []
+    for i, m in enumerate(models):
+        if any(a.sort == "LodGroup" for a, _ in file.under(m, "NodeAttribute")):
+            levels[i] = np.flatnonzero(T["above"] == i)[1:].tolist()
+        for geo, _ in file.under(m, "Geometry"):
+            if geo.sort == "Mesh":
+                holders.setdefault(geo.id, []).append(i)
+            else:
+                skipped[geo.sort or "other"] = skipped.get(geo.sort or "other", 0)+1
+    if any(d.sort == "Skin" and str(d.node.value("SkinningType", "")) in ("DualQuaternion", "Blend") for d in file.of("Deformer")):
+        notes.append("Made for dual quaternion skinning. Bones bend it the usual way here, so a joint that twists far may look thinner")
+    wears = lambda i: [m.id for m, _ in file.under(models[i], "Material")]
+    drawn = [Drawn(file.things[k].name, where, lambda geo=file.things[k]: form(file, geo, at, channels), wears) for k, where in holders.items()]
+    return Found(file.version, file.form, file.maker, axes(file), [m.name for m in models], T,
+                 still(three("GeometricTranslation"), three("GeometricRotation"), three("GeometricScaling", (1, 1, 1))),
+                 np.concatenate((np.concatenate((T["T"], T["R"], T["S"]), 1).reshape(-1), np.array(amounts, float), np.ones(len(models)))),
+                 drawn, {m.id: m.name for m in file.of("Material")}, lambda key, shelf: look(file, file.things.get(key), shelf),
+                 shapes=names, clips=clips(file, models, channels, second, path.stem), dim=dim, levels=levels, skipped=skipped, notes=notes,
+                 cameras=[m.name for m in models if m.sort == "Camera"], lights=[m.name for m in models if m.sort == "Light"], closed=False)

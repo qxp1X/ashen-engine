@@ -20,7 +20,7 @@ cd ashen-engine
 ./run.sh agent preview start --quality film
 ```
 
-embwl0x also offers the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/download/studio-film/Ashen-Linux-Engine.tar.gz) as a 4 MB download. It draws the same pictures, but has neither Bridge nor [what this fork adds](https://github.com/qxp1X/ashen-engine/blob/main/LINUX-PORT.md#what-this-fork-adds).
+embwl0x also offers the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/download/studio-crew/Ashen-Linux-Engine.tar.gz) as a 4 MB download. It draws the same pictures, but has neither Bridge nor [what this fork adds](https://github.com/qxp1X/ashen-engine/blob/main/LINUX-PORT.md#what-this-fork-adds).
 
 On Linux `./run.sh` hands over to [linux/run.sh](linux/run.sh). The launcher creates `.python/`, `.venv-linux/`, `.build/` and `takes/` locally. It installs CPython 3.14.11 and the hash-locked packages in [linux.lock](linux.lock): the versions pinned by the original Bridge kit (Pillow, NumPy, SciPy, ModernGL and glcontext) plus imageio-ffmpeg, which bundles the FFmpeg used for MP4 export. `./run.sh setup` and `./run.sh doctor` print the OpenGL device and render a small shadowed test scene. `./run.sh test` runs the Linux checks on the device that Ashen would draw with. `ASHEN_RENDERER=software ./run.sh test` is the reference run.
 
@@ -33,7 +33,7 @@ On aarch64 the launcher builds ModernGL and glcontext from their pinned source r
 | `ASHEN_RENDERER=software` | Draw with llvmpipe, also on a machine with a GPU. Ignores `ASHEN_EGL_DEVICE` |
 | `ASHEN_GL_BACKEND=x11` | Use the X display in `DISPLAY` instead of EGL. Works with all three modes |
 | `ASHEN_EGL_DEVICE=1` | Pick another EGL device when a machine exposes several. They count from 0 |
-| `ASHEN_FFMPEG=/usr/bin/ffmpeg` | Use only this FFmpeg. It needs libx264 for MP4 on the CPU |
+| `ASHEN_FFMPEG=/usr/bin/ffmpeg` | Use only this FFmpeg. It needs libx264 for MP4 on the CPU, and libx265 for HEVC and the small copies of a film |
 | `ASHEN_ENCODER=auto` | Choose the [movie encoder](#movies) |
 | `ASHEN_SPEECH=piper` | Let an engine speak [dialogue lines](#spoken-lines) |
 
@@ -93,19 +93,34 @@ Linux runs the original Reach passes and GLSL shaders from `Ashen Bridge/` throu
 ./run.sh gallery scene "Take 2" --film
 ```
 
-Python shots, the data-only agent and MCP server, Core scenes, `./run.sh script` and the gallery behave as described in [STUDIO.md](STUDIO.md) and [AGENTS.md](AGENTS.md). They render with [linux/core.glsl](linux/core.glsl), an OpenGL translation of the Mac's `Core.metal`: the same light, clouds, skin, glass tint, brushed metal, lamps, smoke and shader hooks. Eighteen example stills drawn with both renderers at 1280 × 720 differ by at most 1.3 levels of 255 on average in standard and 2 in film, mostly along thin edges and grass. The Meridian House test checks that the mean absolute difference from the original rc6 render stays below 1 on the same scale. [Movies](#movies) are H.264 MP4 or ProRes 422. A shot's `score(t)` is mixed in as AAC.
+Python shots, the data-only agent and MCP server, Core scenes, `./run.sh script` and the gallery behave as described in [STUDIO.md](STUDIO.md) and [AGENTS.md](AGENTS.md). They render with [linux/core.glsl](linux/core.glsl), an OpenGL translation of the Mac's `Core.metal`: the same light, clouds, skin, glass tint, brushed metal, up to 64 lamps, beams in dusty air, wet floors, pictures, smoke and shader hooks. Example stills drawn with both renderers at 640 × 360 differ by under 1.5 levels of 255 on average in standard and film. Scenes full of metal, glass and mirrors differ by 2 to 6, for the reasons [below](#what-differs-from-the-mac). The Meridian House test checks that the mean absolute difference from the original rc6 render stays below 3 on the same scale, most of it in metal that now mirrors the scene. [Movies](#movies) are H.264 MP4, HEVC or ProRes 422. Sound goes in as AAC, and `agent score` works on finished movies.
 
 The launcher translates a subset of Metal in `COMMON`, `SKY`, `MOVE`, `MATERIAL`, `SURFACE` and `POST` hooks to GLSL. The translation handles the vector and matrix types, `constexpr`, `saturate`, `f` and `h` literal suffixes, scalar vector and array initialisers, `in.field` and `image.read`. It cannot translate everything Metal allows, such as comparisons between whole vectors. If a hook fails to compile, the error names the line. Add a `GLSL_SKY`, `GLSL_MOVE`, `GLSL_MATERIAL`, `GLSL_SURFACE`, `GLSL_POST` or `GLSL_COMMON` string to the shot with a GLSL version of that hook. Linux uses it and the Mac ignores it. In GLSL hooks write `vec3` and `fragIn.tag`, and read the frame with `imageRead(uvec2)`.
 
+## Films and titles
+
+```sh
+./run.sh agent film lightkeeper
+./run.sh agent watch movie.mp4
+```
+
+[Films](FILMS.md) are made as on the Mac: the same list of shots, answers, sheet and `--stop`. A finished film draws 24 subframes a frame, which takes long without a GPU. Put `"look": {"subframes": 8}` in `film.json` for about a third of the time.
+
+Finished pieces are kept, and `ASHEN_ENCODER` is part of what a piece is made from: after a change the film is encoded again, so it never mixes two encoders. The renderer is not. Keep one `ASHEN_RENDERER` for a film, or delete its `pieces` folder when you change it.
+
+Titles use the fonts in `/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts` and `~/.fonts`, by name. A name close to one you have is an error that lists the close ones. A font with nothing like it here, such as Futura from a film made on a Mac, is replaced by a plain one such as Liberation Sans or DejaVu Sans, and a line on stderr says so (for a film, in `pieces/log.txt`). A computer with no fonts uses the one Pillow carries, which has English letters only. Arabic, Hebrew and Indic titles need FriBidi: `sudo apt install libfribidi0`.
+
 ## Quality
 
-Shots and agent scenes take `--quality standard`, `film` or `high`.
+Shots and agent scenes take `--quality standard`, `film` or `high`. Film is the default.
+
+The times are from before lamp shadows and metal that mirrors the scene, which add to them.
 
 | Quality | What it adds | 1080p `halo` frame, 4 cores, no GPU |
 | --- | --- | ---: |
 | `standard` | One pass with the Mac's standard shading | 1.7 s |
 | `film` | Four subframes for antialiasing and 180° shutter motion, bloom, local detail and exposure in linear light. This is the Mac's film look. | 5.7 s |
-| `high` | Film plus screen-space lighting: ambient occlusion in corners and under objects, reflections of what is on screen, see-through glass, and light collected from the sky and nearby surfaces | 10.6 s |
+| `high` | Film plus screen-space lighting: ambient occlusion in corners and under objects, reflections of what is on screen, and light collected from the sky and nearby surfaces | 10.6 s |
 
 ```sh
 ./run.sh agent preview halo --quality high
@@ -113,22 +128,22 @@ Shots and agent scenes take `--quality standard`, `film` or `high`.
 ./run.sh agent preview person --quality film --aperture 40 --focus 3
 ```
 
-`--subframes`, `--shutter`, `--aperture`, `--focus`, `--bloom`, `--detail` and `--exposure` work as on the Mac. `--lighting reflections` or `--lighting gi` with `--gi-samples N` choose the screen-space passes directly. On a Mac the same names trace rays. Here they can only use what is on screen: a reflection of something off-screen or hidden behind another object falls back to the sky sheen the standard pass draws, and a bounce only comes from visible surfaces. Rough surfaces read a blurred copy of the image instead of averaging noisy rays, so frames stay clean with four subframes. A `SURFACE` hook works on the finished color, as on the Mac: a color it sets outright stays exact, and a tint or glow is applied over the occlusion and reflections. Glass in high shows the picture behind it, bent and tinted. It does not show other glass, and its inner walls are not drawn.
+`--subframes`, `--shutter`, `--aperture`, `--focus`, `--bloom`, `--detail` and `--exposure` work as on the Mac. `--lighting reflections` or `--lighting gi` with `--gi-samples N` choose the screen-space passes directly. On a Mac the same names trace rays. Here they can only use what is on screen: a reflection of something off-screen or hidden behind another object falls back to the sky, and a bounce only comes from visible surfaces. Rough surfaces read a blurred copy of the image instead of averaging noisy rays, so frames stay clean with four subframes. A `SURFACE` hook works on the finished color, as on the Mac: a color it sets outright stays exact, and a tint or glow is applied over the occlusion and reflections. Glass in high shows the picture behind it, bent and tinted.
 
 A lens draws eight subframes, also when only `--aperture` asks for it. If strongly blurred edges show copies of themselves, add `--subframes 16` or 32. A scene with a focus distance or a focus track, such as `reverse`, opens a 6 mm lens in every quality, as on the Mac. Its `standard` pictures therefore take eight draws. `--aperture 0` closes the lens and draws once.
 
 ## Movies
 
-Movies are H.264 MP4 (High profile, BT.709), or ProRes 422 with `--codec prores`, written by FFmpeg. H.264 gets about 26 Mbit/s at 1080p30 and 52 at 1080p60, by the Mac's formula. The limit here is 80 Mbit/s and on the Mac 150, so 4K and 1080p120 movies get fewer bits than there.
+Movies are H.264 MP4 (High profile, BT.709), HEVC with `--codec hevc` or ProRes 422 with `--codec prores`, written by FFmpeg. H.264 gets about 26 Mbit/s at 1080p30 and 52 at 1080p60, by the Mac's formula, and HEVC 60 % of that. The limit here is 80 Mbit/s and on the Mac 150, so 4K and 1080p120 movies get fewer bits than there.
 
-MP4 is encoded on the CPU unless you choose otherwise:
+MP4 is encoded on the CPU unless you choose otherwise. The codec decides the format, and this setting what encodes it:
 
 | `ASHEN_ENCODER` | Effect |
 | --- | --- |
-| `libx264` | Default. H.264 on the CPU |
-| `auto` | H.264 on an NVIDIA card (NVENC) if a test encode of four frames works, otherwise libx264 with the reason. Never HEVC |
-| `h264_nvenc` | H.264 on an NVIDIA card. Stops before the first frame if that does not work |
-| `hevc_nvenc` | HEVC on an NVIDIA card. Stops in the same way. Not every player opens HEVC |
+| `libx264` | Default. On the CPU, with libx264 for H.264 and libx265 for HEVC |
+| `auto` | On an NVIDIA card (NVENC) if a test encode of four frames works, otherwise on the CPU with the reason |
+| `h264_nvenc` | On an NVIDIA card. Stops before the first frame if that does not work. A HEVC movie gets `hevc_nvenc` |
+| `hevc_nvenc` | The same, and always HEVC, also for a movie that would have been H.264. Not every player opens HEVC |
 
 **Until 24 December 2026 this fork used `auto` by default.** Set `ASHEN_ENCODER=auto` to keep encoding on the card.
 
@@ -145,7 +160,7 @@ The test cannot tell whether the card will last. If it fails later in the movie,
 
 FFmpeg 7 and 8 both write complete BT.709 colour tags. FFmpeg 8 ignores two of them when they are only given as output options, so Ashen sets them on the frames.
 
-One clip of 120 frames at 1280 × 720 with the same target bit rate, measured on 23 December 2026 on an Intel Core i5-14400F with an RTX 5060 under WSL2, while the computer was busy:
+One clip of 120 frames at 1280 × 720 with the same target bit rate, before HEVC got a lower one, measured on 23 December 2026 on an Intel Core i5-14400F with an RTX 5060 under WSL2, while the computer was busy:
 
 | Encoder | Time | PSNR | SSIM |
 | --- | ---: | ---: | ---: |
@@ -208,16 +223,19 @@ Measured on 22 December 2026 in a 4-core x86_64 cloud VM without a GPU (Mesa 25.
 
 Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per take. At the photo's 36 seconds per 1080p frame, `./run.sh full` would take about 2.4 hours and `./run.sh full --fps 60` about 4.8 hours on this VM. Peak memory for the photo was 1.3 GB.
 
-On an RTX 5060 through WSL2 (Intel Core i5-14400F, 23 December 2026, other work running), `./run.sh photo` took 19.3 s. Drawing was 0.79 s of that. Shots and agent scenes have not been timed on a card since they gained the film and high qualities.
+On an RTX 5060 through WSL2 (Intel Core i5-14400F, 23 December 2026, other work running), `./run.sh photo` took 19.3 s. Drawing was 0.79 s of that. Shots and agent scenes have not been timed on a card since they gained lamp shadows and metal that mirrors the scene.
 
 ## What differs from the Mac
 
 - Bridge uses the original OpenGL renderer, not the Mac's Metal port, so lighting and effects follow the original rc6 release.
-- Export uses FFmpeg instead of VideoToolbox, with libx264 unless you choose [NVENC](#movies). H.264 files carry the same codec, profile, colour tags and keyframe interval.
-- Standard and film match the Mac's. High stands in for cinema with screen-space passes, so mirrors, glass and lit rooms look different from the Mac's traced rays. Glass in standard and film shows a tinted sky, as on the Mac.
-- [Bringing in a picture](PICTURES.md) or an [`.fbx` model](MODELS.md) and [sculpting](SCULPTING.md) need the Mac. A figure that was brought in from a picture also bends, moves and draws here.
+- Export uses FFmpeg instead of VideoToolbox, with libx264 and libx265 unless you choose [NVENC](#movies). Files carry the same codec, profile, colour tags and keyframe interval.
+- Metal, mirrors and clear glass show what is in the picture. Where a ray leaves the picture or passes behind something, they show the sky, or below the horizon the colour at the picture's lower edge. The Mac traces rays through the whole scene. Glass seen through glass is left out.
+- Lamp shadows come from shadow maps instead of rays. A spotlight takes one map and any other lamp six, and 48 fit at a time. When a scene needs more, the lamps take turns of four subframes, so use `--subframes 24` or more for many bulbs. The weakest lamps that get no turn cast no shadow. Spread a spotlight up to 120 degrees to keep it at one map.
+- High stands in for cinema with screen-space passes, so mirrors, glass and lit rooms look different from the Mac's traced rays.
+- Letters that stand in the scene, `s.text` and the shape `text`, need the Mac. Use `s.title`, or a picture of the words with `s.picture`.
+- `./run.sh agent film` and `watch` work as on the Mac. The [NVIDIA backend](gpu/README.md) draws single shots only.
+- [Bringing in a picture](PICTURES.md) or a [3D model](MODELS.md) and [sculpting](SCULPTING.md) need the Mac. A figure that was brought in from a picture also bends, moves and draws here.
 - Dialogue uses [Piper or eSpeak NG](#spoken-lines) instead of the macOS voice, and is off by default.
-- Lamps light surfaces without casting shadows. On the Mac that is also true of the raster presets, and ray-lit ones add the shadows.
 - Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with the standard, film and high presets and `--geometry auto` or `--geometry original`. Ray-traced lighting, the cinema and master presets, HDR and MetalFX are Metal only; high is the closest Linux setting.
 - Plan a movie without rendering frames with `./run.sh agent render start --size 4k --fps 60 --dry-run`.
@@ -231,11 +249,12 @@ Since 24 December 2026 the picture comes from embwl0x's Linux renderer. It draws
 | Before | Now |
 | --- | --- |
 | `--figures shaded`, `--area-light disk`, `--glass tint`, `--smoke blend` | Always on, no option. Smoke is grainy with few draws. `--subframes 32` smooths much of the grain |
-| `--glass refract` | `--quality high` |
-| `--area-light soft` | Gone. The area light has sharp shadows along `light.direction` |
-| `--codec hevc10`, `--codec hdr` | Gone. Movies have 8 bits per channel, also inside ProRes |
+| `--glass refract` | Always on. Clear glass bends what the picture shows behind it, except other glass |
+| `--area-light soft` | Always on. The area light and lamps cast shadows of their own |
+| `--codec hevc10`, `--codec hdr` | Gone. Movies have 8 bits per channel, also inside ProRes and HEVC |
 | `--encoder` for `agent render` and `shot` | `ASHEN_ENCODER` |
 | NVENC by default | libx264 by default, see [Movies](#movies) |
+| `--quality standard` by default | `film` by default, with four draws a frame. Name `--quality standard` for a quick picture |
 | `--quality film` without glow | Glow and local detail are on. `--bloom 0 --detail 0` turns them off |
 | `lamps` and `MATERIAL` stopped with a message | They draw |
 

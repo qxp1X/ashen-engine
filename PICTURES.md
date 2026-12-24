@@ -4,7 +4,7 @@
 
 Give Ashen a drawing or photo of one figure. It cuts the figure out, builds it solid and makes it move. Everything runs on the Mac. Nothing is uploaded and no other model is used.
 
-For a person who holds up in a close-up from every side, [shape a sculpture after the picture](SCULPTING.md#make-it-look-like-a-picture) instead. That takes the face and the [whole figure](SCULPTING.md#the-whole-figure). For a finished 3D model, [bring in its `.fbx` file](MODELS.md).
+For a person who holds up in a close-up from every side, [shape a sculpture after the picture](SCULPTING.md#make-it-look-like-a-picture) instead. That takes the face and the [whole figure](SCULPTING.md#the-whole-figure). For a finished 3D model, [bring in its file](MODELS.md).
 
 ## One command, repeated
 

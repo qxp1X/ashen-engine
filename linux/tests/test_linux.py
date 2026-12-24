@@ -72,7 +72,7 @@ class CoreRenderer(unittest.TestCase):
         self.assertEqual(main(["doctor"]), 0)
 
     def test_matches_original_renderer(self):
-        """Meridian House looks as it did in rc6, but for the softer shadow edges the Mac has since gained."""
+        """Meridian House looks as it did in rc6, but for what the Mac has since gained: softer shadow edges and metal that mirrors."""
         from ashen_core import Renderer
         from ashen_core.examples import SCENES
         with Renderer(320, 180) as linux:
@@ -80,7 +80,7 @@ class CoreRenderer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             theirs = original_render(Path(folder) / "rc6.npy").astype(float)
         self.assertEqual(ours.shape, (180, 320, 3))
-        self.assertLess(np.abs(ours - theirs).mean(), 1)
+        self.assertLess(np.abs(ours - theirs).mean(), 3)
 
     def test_reflection_and_samples(self):
         from ashen_core import Renderer
@@ -232,7 +232,7 @@ class Studio(unittest.TestCase):
         self.assertEqual(caps["backend"], "OpenGL")
         self.assertEqual(caps["presets"], ["standard", "film", "high"])
         options = agent.inputs("render", backend=backend)["properties"]
-        self.assertEqual(options["codec"]["enum"], ["h264", "prores"])
+        self.assertEqual(options["codec"]["enum"], ["h264", "hevc", "prores"])
         self.assertNotIn("scale", options)
         for option in ({"quality": "cinema"}, {"codec": "hdr"}, {"scale": "performance"}):
             args = {"scene": "start", "dry_run": True, **option}
@@ -336,19 +336,22 @@ class ScreenLighting(unittest.TestCase):
         self.assertEqual(plan["lighting_method"], "screen space")
         plan, settings = backend.resolve({"quality": "film"}, "preview", "draft", 640, 360, 1, 60)
         self.assertEqual((settings["lighting"], settings["subframes"]), ("raster", 4))
-        plan, settings = backend.resolve({}, "preview", "draft", 640, 360, 1, 60)
+        self.assertEqual(plan["quality"], backend.resolve({}, "preview", "draft", 640, 360, 1, 60)[0]["quality"])
+        plan, settings = backend.resolve({"quality": "standard"}, "preview", "draft", 640, 360, 1, 60)
         self.assertEqual(settings, {"lighting": "raster", "exposure": 0, "samples": 1})
         with self.assertRaises(Problem):
             backend.resolve({"gi_samples": 4}, "preview", "draft", 640, 360, 1, 60)
 
 
 class Export(unittest.TestCase):
-    def test_h264(self):
+    def test_h264_and_hevc(self):
         import encode
         with tempfile.TemporaryDirectory() as folder:
-            frames = (np.full((36, 64, 3), i * 40, np.uint8) for i in range(6))
-            path = encode.write(Path(folder) / "film.mp4", frames, 30, 64, 36)
-            self.assertGreater(path.stat().st_size, 0)
+            for codec in ("h264", "hevc"):
+                frames = (np.full((36, 64, 3), i * 40, np.uint8) for i in range(6))
+                path = encode.write(Path(folder) / f"{codec}.mp4", frames, 30, 64, 36, codec)
+                self.assertGreater(path.stat().st_size, 0)
+
 
 class NvidiaEgl(unittest.TestCase):
     """An NVIDIA GPU whose EGL driver is not registered should get a clear hint, nothing else."""
