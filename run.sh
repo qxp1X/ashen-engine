@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 # Linux uses the headless OpenGL renderer in linux/. See LINUX.md.
 if [[ "$(uname -s)" == "Linux" ]]; then
-    exec ./linux/run.sh "$@"
+    exec bash linux/run.sh "$@"
 fi
 case "${1-}" in
     -h|--help|help)
