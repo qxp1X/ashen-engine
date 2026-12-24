@@ -2,7 +2,9 @@
 
 A skeleton is a set of named limbs. A limb is a line of joints that grows on another limb, and the
 one that grows on nothing is the trunk. Every point of a body follows the bones it lies along, so
-skin, clothes, hair, horns and eyes all move by the same rule."""
+skin, clothes, hair, horns and eyes all move by the same rule.
+
+Modified 2026-12-24 by qxp1X, unofficial Linux work: Bent.whole() bends every point without a GPU."""
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
@@ -16,7 +18,7 @@ from scipy.spatial.transform import Rotation
 
 from ashen_core import Mesh
 from .moves import Mover
-from .sculpt import rotate
+from .sculpt import Figure, rotate
 
 POOL = ThreadPoolExecutor()
 SPAN = 6                                         # samples between two joints
@@ -279,6 +281,26 @@ def bent(p, bind, bones):
     return np.einsum("nij,nj->ni", M[:, :, :3], c)+M[:, :, 3]+v*s+bind["loose"][:, None]*lag
 
 
+def turning(bind, bones):
+    """How far each point turns with its bones, as a quaternion. The same as in coreBend."""
+    q = bones[bind["bone"], 3].copy(); flip = (q*q[:, :1]).sum(2) < 0; q[flip] *= -1; q = (q*(bind["weight"]/np.float32(65535))[..., None]).sum(1)
+    return q/np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9)
+
+
+def turned(q, v): t = 2*np.cross(q[:, :3], v); return v+q[:, 3:]*t+np.cross(q[:, :3], t)
+
+
+def facing(p, corners):
+    """Which way the triangles around every point face, added up."""
+    t = np.asarray(corners).reshape(-1, 3); c = np.cross(p[t[:, 1]]-p[t[:, 0]], p[t[:, 2]]-p[t[:, 0]]); return np.stack([np.bincount(t.ravel(), np.repeat(c[:, k], 3), len(p)) for k in range(3)], 1)
+
+
+def stretched(n, a, b):
+    """Skin that stretches over a bend faces another way than its bones alone would turn it. The same as coreFacing."""
+    la, lb = (np.linalg.norm(v, axis=1, keepdims=True) for v in (a, b)); a, b = a/np.maximum(la, 1e-30), b/np.maximum(lb, 1e-30); c = (a*b).sum(1, keepdims=True); v = np.cross(a, b); w = np.cross(v, n)
+    out = n+w+np.cross(v, w)/np.maximum(1+c, .5); out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9); return np.where((la < 1e-15) | (lb < 1e-15) | (c > .99999) | (c < -.5), n, out)
+
+
 def outer(p, bind, count, ways=26):
     """A few points of a mesh that show how far it reaches in any pose."""
     rng = np.random.default_rng(4); d = rng.normal(size=(ways, 3)); d /= np.linalg.norm(d, axis=1, keepdims=True); most = bind["bone"][np.arange(len(p)), bind["weight"].argmax(1)]; order = np.argsort(most, kind="stable"); at = np.searchsorted(most[order], np.arange(count+1)); keep = []
@@ -294,3 +316,14 @@ class Bent(Mesh):
     def __init__(self, rest, bind, bones, some):
         self.rest, self.bind, self.bones = rest, bind, bones; self.reach = self.positions = bent(rest.positions[some], bind[some], bones).astype("f4"); self.corners = rest.corners
         if hasattr(rest, "alive"): self.alive = rest.alive
+
+    def whole(self):
+        """Every point bent, for renderers whose GPU does not bend meshes. Kept, since a pose may be asked for twice."""
+        if not hasattr(self, "bent"):
+            rest, parts = self.rest, [slice(i, i+65536) for i in range(0, len(self.bind), 65536)]
+            p = np.concatenate([bent(rest.positions[q], self.bind[q], self.bones) for q in parts]).astype("f4")
+            q = np.concatenate([turning(self.bind[q], self.bones) for q in parts]); n = turned(q, rest.normals)
+            if getattr(rest, "alive", 0) != 11: n = stretched(n, turned(q, facing(rest.positions, rest.corners)), facing(p, rest.corners))
+            self.bent = Figure(p, n.astype("f4"), rest.surface, rest.corners)
+            if hasattr(rest, "alive"): self.bent.alive = rest.alive
+        return self.bent

@@ -1,0 +1,124 @@
+"""Checks for bodies that bend by their bones, drawn by renderers whose GPU does not bend them."""
+import unittest
+from unittest.mock import Mock, patch
+
+import numpy as np
+
+
+def tube(sides=16, rows=21):
+    """A standing tube of radius .1 from 0 to 1 with one bone below its middle and one above."""
+    from studio.bones import BIND, outer
+    from studio.sculpt import Figure, indices
+    a = np.linspace(-np.pi, np.pi, sides)
+    z, a = np.meshgrid(np.linspace(0, 1, rows), a, indexing="ij")
+    n = np.stack((np.cos(a), np.sin(a), 0*a), -1).reshape(-1, 3).astype("f4")
+    p = n*np.float32(.1)
+    p[:, 2] = z.ravel()
+    surface = np.tile(np.array([.8, .3, .1, 0, 0, -5], "f4"), (len(p), 1))
+    rest = Figure(p, n, surface, indices(rows, sides).astype("u4").ravel())
+    upper = np.clip((p[:, 2]-.35)/.3, 0, 1)
+    bind = np.zeros(len(p), BIND)
+    bind["weight"][:, 0], bind["weight"][:, 1] = np.round(65535*(1-upper)), np.round(65535*upper)
+    bind["bone"][:, 1] = 1
+    bind["middle"][:, 2] = p[:, 2]
+    return rest, bind, outer(p, bind, 2)
+
+
+def pose(angle, whole=False):
+    """The tube with its upper bone, or both, turned about X at half its height."""
+    from studio.bones import Bent, told
+    from studio.sculpt import rotate
+    rest, bind, some = tube()
+    turn, pivot = rotate(angle).astype(float), np.array([0, 0, .5])
+    R = np.stack((turn if whole else np.eye(3), turn))
+    T = np.stack([pivot-r@pivot for r in R])
+    return rest, Bent(rest, bind, told(R, T), some), turn, pivot
+
+
+def scene(mesh, **place):
+    from studio.direct import Stage
+    s = Stage(0, 1)
+    s.camera((3, -2, 1), (0, 0, .5), 30)
+    s.light((1, -.6, .8), 2, fog=0)
+    s.add(mesh, "#ffffff", **place)
+    return s
+
+
+class Bones(unittest.TestCase):
+    def test_a_rigid_turn_is_the_turned_mesh(self):
+        rest, bent, turn, pivot = pose(50, whole=True)
+        body = bent.whole()
+        np.testing.assert_allclose(body.positions, (rest.positions-pivot)@turn.T+pivot, atol=1e-5)
+        np.testing.assert_allclose(body.normals, rest.normals@turn.T, atol=2e-3)
+
+    def test_a_bend_keeps_the_ends_and_faces_with_its_triangles(self):
+        from studio.bones import facing
+        rest, bent, turn, pivot = pose(70)
+        body = bent.whole()
+        low, high = rest.positions[:, 2] < .3, rest.positions[:, 2] > .7
+        np.testing.assert_allclose(body.positions[low], rest.positions[low], atol=1e-5)
+        np.testing.assert_allclose(body.positions[high], ((rest.positions-pivot)@turn.T+pivot)[high], atol=1e-5)
+        np.testing.assert_allclose(np.linalg.norm(body.normals, axis=1), 1, atol=1e-5)
+        inner = (rest.positions[:, 2] > .02) & (rest.positions[:, 2] < .98)
+        inner &= np.abs(rest.positions[:, 1]) < .0999  # the seam has triangles on one side only
+        way = facing(body.positions, body.corners)
+        way /= np.linalg.norm(way, axis=1, keepdims=True)
+        self.assertGreater((way*body.normals).sum(1)[inner].min(), .97)
+
+    def test_the_reach_for_the_camera_stays(self):
+        """Framing uses a few points. They have to lie on the whole body."""
+        _, bent, _, _ = pose(70)
+        some = bent.positions
+        self.assertLess(len(some), len(bent.rest.positions))
+        gap = np.linalg.norm(some[:, None]-bent.whole().positions[None], axis=2).min(1)
+        self.assertLess(gap.max(), 1e-5)
+
+    def test_it_draws_like_the_same_mesh_turned_as_an_object(self):
+        from ashen_core import Renderer
+        rest, bent, turn, pivot = pose(50, whole=True)
+        with Renderer(160, 90, 256, 1) as r:
+            a = scene(bent)
+            b = scene(rest, pos=pivot-turn@pivot, rot=(50, 0, 0))
+            a, b = (r.render(s.scene, s.view).astype(int) for s in (a, b))
+        self.assertGreater((a != a[0, 0]).any(axis=2).mean(), .03)
+        self.assertLess(np.abs(a-b).mean(), .1)
+
+    def test_a_scene_with_a_figure_becomes_triangles(self):
+        """It stopped with an IndexError. The tube stands in for a picture, which takes a minute to bring in."""
+        from studio import figures
+        from studio.flatten import UNSHADED, flatten
+        from studio.surfaces import Refinement
+        from studio.scene import Shot
+        rest, bent, turn, pivot = pose(70)
+        bent.joints = {}
+        tube = Mock(skins=[{"f": rest.corners}]*2)
+        tube.mesh.return_value = bent
+        with patch.object(figures, "load", return_value=tube):
+            shot = Shot({"version": "1", "duration": 2, "materials": {"floor": {"color": "#bbaa99"}},
+                         "camera": {"eye": [0, -4, 1], "target": [0, 0, .5]},
+                         "objects": {"fox": {"shape": "figure", "figure": "fox", "material": "floor"}}})
+        scene, _ = shot.frame(0)
+        Refinement(shot.data, 360).apply(scene, shot.meshes)  # part of every still and movie
+        rows, casters = flatten(scene)
+        np.testing.assert_array_equal(rows[:, :3], bent.whole().positions[rest.corners])
+        np.testing.assert_array_equal(casters, rows[:, :3])
+        np.testing.assert_allclose(rows[:, 6:12], np.tile(np.array([.8, .3, .1, .57, 0, 0], "f4"), (len(rows), 1)))
+
+        rest.surface[:, 5] = -8  # as in bring.py. A shader that does not know it must not take it for skin
+        self.assertEqual(flatten(scene)[0][:, 11].min(), 0)
+        with self.assertRaisesRegex(ValueError, "figures=matte") as refused:
+            flatten(scene, figures=True)
+        self.assertEqual(str(refused.exception), UNSHADED)
+
+    def test_an_eye_of_a_sculpture_has_a_pupil_and_a_white(self):
+        from studio.flatten import _figure
+        surface = np.zeros((3, 6), "f4")
+        surface[:, :3], surface[:, 3], surface[:, 5] = (.1, .3, .5), (0, .6, 1.5), -10
+        colour = _figure(surface)[:, :3]
+        self.assertLess(colour[0].max(), .01)
+        np.testing.assert_allclose(colour[1], (.1, .3, .5), atol=1e-6)
+        self.assertGreater(colour[2].min(), .4)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -101,7 +101,7 @@ The code here is based on embwl0x's [Studio Sculpt](https://github.com/embwl0x/a
 
 | Feature | On Linux |
 | --- | --- |
-| [Figures from pictures](PICTURES.md), with their bones and moves | Does not work. A scene with `shape: figure` stops with an error |
+| [Figures from pictures](PICTURES.md), with their bones and moves | Drawn with a plain matte finish in the light of the scene, where the Mac shows the colours of the picture as they are. `--figures shaded` stops with a message |
 | [Sculpting](SCULPTING.md) and cloth | Stops with a message |
 | [`lamps`](STUDIO.md#lamps) | Ignored without a warning. The scene is lit by its sun, or by its area light if you ask for that |
 | The [`MATERIAL` shader hook](STUDIO.md#custom-metal) | Ignored without a warning. Surfaces stay solid |

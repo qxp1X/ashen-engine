@@ -27,6 +27,7 @@ Each line ends with the subject of its commit.
 - Soft shadows from that lamp: *Cast soft shadows from the lamp on Linux with area_light=soft*
 - Glass colour and brushed metal: *Tint glass and brush metal on Linux with glass=tint*
 - Seeing through glass: *Show what is behind glass on Linux with glass=refract*
+- Figures from pictures: *Draw bodies with bones on renderers that do not bend them*
 
 The formulas for film, the lens, characters, lamps, glass and metal were ported from embwl0x's Metal shader and renderer. Smoke blends the average of the grain that the Metal shader draws. Refraction uses the constants of the Metal shader, but follows light through the finished picture instead of tracing rays. Soft shadows were written for this fork and use shadow maps. The [licence of this fork's additions](#licences) does not cover what was ported.
 
@@ -76,13 +77,14 @@ The HDR conversion was ported from embwl0x's Metal shader, so the same limit app
 | `linux/gl.py`, `linux/main.py` | Device choice and messages |
 | `linux/bridge.py` | `--encoder` and the device line |
 | `linux/run.sh` | Help text |
-| `linux/tests/` | New: `test_area_light.py`, `test_combined.py`, `test_encode.py`, `test_figures.py`, `test_film.py`, `test_gl.py`, `test_glass.py`, `test_lens.py`, `test_options.py`, `test_refraction.py`, `test_smoke.py`, `test_soft_shadows.py`, `test_speech.py`. Changed: `test_linux.py` |
+| `linux/tests/` | New: `test_area_light.py`, `test_bones.py`, `test_combined.py`, `test_encode.py`, `test_figures.py`, `test_film.py`, `test_gl.py`, `test_glass.py`, `test_lens.py`, `test_options.py`, `test_refraction.py`, `test_smoke.py`, `test_soft_shadows.py`, `test_speech.py`. Changed: `test_linux.py` |
 | `gpu/kernels.py`, `gpu/backend.py` | Water reflections, sample positions and painted figures |
 | `gpu/parity.py`, `gpu/reference.py`, `gpu/test_parity.py`, `gpu/references/` | New. Comparison with OpenGL |
 | `mac/studio/agent.py` | Command-line flags and help for the options of a backend |
 | `mac/studio/speech.py` | New. The macOS `say` call, moved from the next two files |
 | `mac/studio/dialogue.py`, `mac/studio/sound.py` | Ask `speech.py` for the voice |
-| `mac/studio/flatten.py` | Optional data for characters, glass and smoke |
+| `mac/studio/flatten.py` | Optional data for characters, glass and smoke, and bodies bent by their bones |
+| `mac/studio/bones.py` | Bends a whole body on the processor, for renderers whose GPU does not. The Mac does not call it |
 | `LINUX.md`, `gpu/README.md`, `README.md` | Guides |
 | `LINUX-PORT.md` | New. This page |
 

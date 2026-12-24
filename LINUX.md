@@ -351,7 +351,7 @@ On the GPU most of each frame goes into preparing triangles on the CPU. Bridge's
 - Film, lens blur, character shading, lamps, glass and smoke are [options](#image-options) here and off by default. The table there says how each one differs.
 - Lamps cast [soft shadows](#soft-shadows) in film only, and glass casts a full shadow. Ray-traced reflections, bounced light and shadows that let light through glass need the Mac.
 - Dialogue uses [Piper or eSpeak NG](#spoken-lines) instead of the macOS voice, and is off by default.
-- [Bringing in a picture](PICTURES.md) and [sculpting](SCULPTING.md) need the Mac.
+- [Bringing in a picture](PICTURES.md) and [sculpting](SCULPTING.md) need the Mac. A figure that was brought in bends and moves here too, but with a plain matte finish in the light of the scene, where the Mac shows the colours of the picture as they are. `--figures shaded` stops with a message for it.
 - The `lamps` of a scene, the `MATERIAL` hook, `clear` and `mark` need the Mac. A shot that uses them still draws here, without that light and with solid surfaces. The area light of `light.area_position` is something else and works with `--area-light`.
 - Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders at native resolution with `--geometry auto` or `--geometry original`. The Mac's Quick, Cinema and Master presets and MetalFX are unavailable. HDR needs film.
