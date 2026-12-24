@@ -87,7 +87,11 @@ Linux runs the original Reach passes and GLSL shaders from `Ashen Bridge/` throu
 
 PNGs are compressed on up to four threads while the next frame is drawn, as on the Mac. By default one processor stays free for drawing if there is more than one. The files are the same bytes as with a single thread. `--png-writers N` sets the number, from 1 to 16. At most N + 3 finished 1080p frames of 6.2 MB wait in memory. If a file cannot be written, for example because the disk is full, the launcher names it, exits with an error and writes no receipt. In the receipt `save_s` is the time a frame took in its thread, so the sum can exceed the length of the render.
 
+On one PC under WSL2 (Core i5-14400F, RTX 5060), limited to 3 logical CPUs, two PNG threads cut a 1080p frame from 0.68 s to 0.33 s. This is the median of three runs of 40 frames spread over the flight on 24 December 2026, without movie export. With 1 logical CPU and one PNG thread it was 0.64 s instead of 0.68 s. The default of four threads on a computer with more processors has not been timed.
+
 `--png-level N` compresses the PNGs less (1, faster and larger) or more (9, slower and smaller). The pixels are the same at every level. Without it the files are byte for byte those of the original renderer.
+
+On the same PC, `--png-level 1` saved a 1080p frame in 0.12 s instead of 0.53 s, and the files were 11 % larger. We timed ten frames of the flight on 1 logical CPU, saved to memory instead of a disk. A whole flight with this option has not been timed.
 
 ## Shots, agent scenes and Core
 
@@ -229,7 +233,18 @@ Measured on 22 December 2026 in a 4-core x86_64 cloud VM without a GPU (Mesa 25.
 
 Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per take. At the photo's 36 seconds per 1080p frame, `./run.sh full` would take about 2.4 hours and `./run.sh full --fps 60` about 4.8 hours on this VM. Peak memory for the photo was 1.3 GB.
 
-On an RTX 5060 through WSL2 (Intel Core i5-14400F, 23 December 2026, other work running), `./run.sh photo` took 19.3 s. Drawing was 0.79 s of that. Shots and agent scenes have not been timed on a card since they gained lamp shadows and metal that mirrors the scene.
+On one RTX 5060 through WSL2, limited to 3 logical CPUs of an Intel Core i5-14400F, with two PNG threads and no other heavy work, on 24 December 2026:
+
+| Render | Runs | Time |
+| --- | ---: | ---: |
+| `./run.sh full --fps 60`, rendering 480 frames | 3 | 161 s (160 to 164), of which drawing 70 s |
+| the same, encoding the movie with libx264 | 3 | 35 s |
+| the same, encoding with `--encoder h264_nvenc` | 1 | 28 s |
+| `./run.sh photo`, the whole command | 1 | 8.0 s |
+
+For the Mac fork, [ashenengine.com/mac](https://ashenengine.com/mac/) gives 55.55 seconds for rendering and 15.56 for encoding, tested by embwl0x on an M5 Max. So our rendering took 2.9 times as long and our encoding 2.3 times. The Mac saves PNGs on up to four threads and has a renderer of its own, so the numbers do not compare the two computers.
+
+Shots and agent scenes have not been timed on a card since they gained lamp shadows and metal that mirrors the scene.
 
 ## What differs from the Mac
 

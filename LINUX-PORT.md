@@ -42,6 +42,8 @@ libx264 is the default again. Before 24 December 2026 it was `auto`, which uses 
 ### Studio
 
 - Figures from pictures on OpenGL and Warp: *Draw bodies with bones on renderers that do not bend them*
+- The same vertices for OpenGL and Warp in less time: *Pack vertices faster for OpenGL and Warp*
+- Sculptures in plain materials, with a pupil and a white in their eyes: *Give the eyes of a sculpture their pupil and white again*
 - `bash run.sh` works without the permission to execute, for example after unpacking a ZIP on Windows
 - What an edit changed, one line of JSON for each preview with `ASHEN_EDIT_LOG=takes/edits.jsonl`: *Log what each edit changed in the picture on Linux when ASHEN_EDIT_LOG is set*
 
@@ -84,7 +86,7 @@ Compared with embwl0x's commit `cd02b90`:
 | `linux/tests/` | New: `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_flicker.py`, `test_picture.py`, `test_png_writers.py`, `test_speech.py`. Changed: `test_linux.py` |
 | `gpu/kernels.py`, `gpu/backend.py` | Water reflections, sample positions and painted figures. Stops at lamps |
 | `gpu/studio_backend.py`, `gpu/test_backend.py` | Lamps, the message for shader hooks and tests of the corrections above |
-| `mac/studio/flatten.py` | Bodies arrive bent by their bones. The Mac does not use this file |
+| `mac/studio/flatten.py` | Bodies arrive bent by their bones and sculptures in plain materials. Vertices are packed in blocks. The Mac does not use this file |
 | `mac/studio/bones.py` | Bends a whole body on the processor. The Mac does not call it |
 | `mac/studio/speech.py` | New. The macOS `say` call, moved from the next two files |
 | `mac/studio/dialogue.py`, `mac/studio/sound.py` | Ask `speech.py` for the voice |

@@ -48,6 +48,14 @@ cd ashen-engine
 
 Every run makes a new folder in `takes/` and prints its path. For a scene that you can edit, continue with `bash run.sh agent preview start --quality film` and the [Studio guide](STUDIO.md).
 
+### How long the flight takes
+
+On one GeForce RTX 5060 under WSL2, the 480 frames took 161 seconds to render. Encoding them into a movie took another 35 seconds.
+
+These are the middle values of three full runs on 24 December 2026, with no other heavy work on the computer: 160 to 164 seconds for rendering and 35 for encoding. Ashen could use three logical processors, one on each of three cores of an Intel Core i5-14400F. Two threads saved the PNGs, and the processor encoded the movie. Rendering includes preparing the scene and saving every frame as a PNG.
+
+For the Mac fork, [ashenengine.com/mac](https://ashenengine.com/mac/) gives 55.55 seconds for rendering and 15.56 for encoding, tested by embwl0x on an M5 Max. So our rendering took 2.9 times as long and our encoding 2.3 times. The Mac saves PNGs on up to four threads and has a renderer of its own, so the numbers do not compare the two computers.
+
 ### Without an NVIDIA card
 
 The same commands work. If Ashen finds no graphics card it can use, it draws on the processor with Mesa's llvmpipe. A still is fine that way, but the whole flight takes hours. `bash run.sh doctor` shows which device Ashen will use.
@@ -61,6 +69,7 @@ This fork's choice of card and its NVIDIA encoding have been tried on one card, 
 | Drawing on the Windows graphics card under WSL2, through Mesa's d3d12 driver | On by default. `ASHEN_RENDERER=auto` uses a card if it can, `gpu` stops if there is none, `software` always uses the processor |
 | Movie encoding on NVIDIA cards (NVENC) | Off by default. Set `ASHEN_ENCODER=auto`, also for films and HEVC, or add `--encoder auto` to Bridge movies. It needs your distribution's `ffmpeg` package |
 | Safer export: an error instead of a shortened movie, no hang when FFmpeg prints many messages | Always on |
+| Saving the PNGs of Bridge on separate threads while the next frame is drawn. On the computer above with three logical processors, two such threads cut a 1080p frame from 0.68 to 0.33 seconds, without the movie | Always on. `--png-writers N` sets the number of threads, and `--png-level 1` makes [faster, larger files](LINUX.md#bridge) |
 | Measuring how much a finished movie flickers | `./run.sh flicker takes/NAME/film.mp4`. `--help` explains the numbers and limits |
 | Spoken lines in English and Czech | `ASHEN_SPEECH=piper` or `espeak`. You [install the speech program](LINUX.md#spoken-lines) yourself |
 | For agents: what an edit changed in the scene, where in the picture and how long it took, as a line of JSON for each preview | Off by default. Set `ASHEN_EDIT_LOG=takes/edits.jsonl` |
