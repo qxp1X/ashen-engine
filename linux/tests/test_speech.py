@@ -115,7 +115,8 @@ class Speech(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         mix = json.dumps(dict(dialogue=list(lines), **more))
         with patch.object(agent, "TAKES", self.folder), redirect_stdout(out), redirect_stderr(err):
-            code = agent.main(["sound", "2", "--mix", mix], backend=SimpleNamespace(options={}, codecs=["h264"]))
+            backend = SimpleNamespace(options={"quality": {"enum": ["standard"]}}, codecs=["h264"])
+            code = agent.main(["sound", "2", "--mix", mix], backend=backend)
         return code, json.loads(out.getvalue()), err.getvalue()
 
     # Off
