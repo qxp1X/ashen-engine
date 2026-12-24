@@ -167,19 +167,21 @@ def join(paths, dest, sound=None):
             listener.start()
             left, whole = round(ends[-1]*48000), False
             try:
-                for block in [sound] if isinstance(sound,np.ndarray) else sound if sound is not None else ():
-                    block = np.asarray(block, "<f4")
-                    if block.ndim!=2 or block.shape[1]!=2:
-                        raise ValueError("Sound needs two channels")
-                    # Sound stops with the picture.
-                    movie.stdin.write(block[:left].tobytes())
-                    left -= min(left,len(block))
-                    if not left:
-                        break
-                movie.stdin.close()
-                whole = True
-            except BrokenPipeError:
-                pass
+                try:
+                    for block in [sound] if isinstance(sound,np.ndarray) else sound if sound is not None else ():
+                        block = np.asarray(block, "<f4")
+                        if block.ndim!=2 or block.shape[1]!=2:
+                            raise ValueError("Sound needs two channels")
+                        # Sound stops with the picture.
+                        movie.stdin.write(block[:left].tobytes())
+                        left -= min(left,len(block))
+                        if not left:
+                            break
+                    movie.stdin.close()
+                    whole = True
+                except BrokenPipeError:
+                    pass
+                listener.join()  # it ends with FFmpeg, and Ctrl-C still ends both
             except BaseException:
                 movie.kill()
                 raise
@@ -187,7 +189,7 @@ def join(paths, dest, sound=None):
                 # What is left in the buffer cannot be sent, and leaving `with` would try again.
                 with suppress(BrokenPipeError):
                     movie.stdin.close()
-                listener.join()  # it ends with FFmpeg
+                listener.join()
             reason = said.decode(errors="replace").strip()
             if not whole and not reason:
                 reason = "It stopped before it had all of the sound."

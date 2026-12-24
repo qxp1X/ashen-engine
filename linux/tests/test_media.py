@@ -10,6 +10,8 @@ from pathlib import Path
 import shlex
 import signal
 import sys
+from threading import Thread, get_ident
+from time import monotonic, sleep
 import unittest
 
 import numpy as np
@@ -94,6 +96,31 @@ class Joins(Fresh):
             with self.assertRaisesRegex(RuntimeError, "could not join these movies. No space left on device$"):
                 self.join(full, sound)
             self.nothing_left()
+
+    def test_ctrl_c_ends_an_ffmpeg_that_finishes_its_file(self):
+        """All of the sound is sent, or FFmpeg wants no more of it, and it goes on working for ten seconds."""
+        note, main, sent = self.folder / "pid", get_ident(), []
+
+        def interrupt():
+            while not (note.is_file() and note.read_text().endswith("\n")):
+                sleep(.02)
+            sleep(.5)  # join() waits for FFmpeg by now
+            sent.append(monotonic())
+            signal.pthread_kill(main, signal.SIGINT)
+
+        # A process started in the background of a script may ignore Ctrl-C.
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
+        for name, reads in (("has all of the sound", "/bin/cat >/dev/null"), ("stopped reading", "exec <&-")):
+            with self.subTest(name):
+                note.unlink(missing_ok=True)
+                hand = Thread(target=interrupt, daemon=True)
+                hand.start()
+                with self.assertRaises(KeyboardInterrupt):
+                    self.join(f'{reads}\nfor last; do :; done\necho half >"$last"\necho $$ >{shlex.quote(str(note))}\nexec /bin/sleep 10')
+                self.assertLess(monotonic()-sent.pop(), 3)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int(note.read_text()), 0)
+                self.nothing_left()
 
     def test_a_movie_without_all_of_its_sound_is_not_published(self):
         with self.assertRaisesRegex(RuntimeError, "could not join these movies. It stopped before it had all of the sound.$"):
