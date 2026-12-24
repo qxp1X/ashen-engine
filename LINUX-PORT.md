@@ -41,6 +41,7 @@ The groundwork for these options:
 ### Messages
 
 - Lamps and the `MATERIAL` hook, which need the Mac: *Stop at lamps and MATERIAL instead of drawing without them*
+- Plans of stills over MCP: *Answer a dry run of a preview over MCP with its plan*
 
 ### Warp
 
@@ -86,7 +87,7 @@ The HDR conversion was ported from embwl0x's Metal shader, so the same limit app
 | `gpu/kernels.py`, `gpu/backend.py` | Water reflections, sample positions and painted figures |
 | `gpu/test_backend.py` | Lamps and the message for shader hooks |
 | `gpu/parity.py`, `gpu/reference.py`, `gpu/test_parity.py`, `gpu/references/` | New. Comparison with OpenGL |
-| `mac/studio/agent.py` | Command-line flags and help for the options of a backend |
+| `mac/studio/agent.py` | Command-line flags and help for the options of a backend. A plan of a still over MCP no longer ends in an error |
 | `mac/studio/speech.py` | New. The macOS `say` call, moved from the next two files |
 | `mac/studio/dialogue.py`, `mac/studio/sound.py` | Ask `speech.py` for the voice |
 | `mac/studio/flatten.py` | Optional data for characters, glass and smoke, bodies bent by their bones, and messages for what these renderers do not draw |
