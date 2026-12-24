@@ -54,7 +54,7 @@ On one GeForce RTX 5060 under WSL2, the 480 frames took 161 seconds to render. E
 
 These are the middle values of three full runs on 24 December 2026, with no other heavy work on the computer: 160 to 164 seconds for rendering and 35 for encoding. Ashen could use three logical processors, one on each of three cores of an Intel Core i5-14400F. Two threads saved the PNGs, and the processor encoded the movie. Rendering includes preparing the scene and saving every frame as a PNG.
 
-For the Mac fork, [ashenengine.com/mac](https://ashenengine.com/mac/) gives 55.55 seconds for rendering and 15.56 for encoding, tested by embwl0x on an M5 Max. So our rendering took 2.9 times as long and our encoding 2.3 times. The Mac saves PNGs on up to four threads and has a renderer of its own, so the numbers do not compare the two computers.
+For the Mac fork, [ashenengine.com/mac](https://ashenengine.com/mac/) gives 55.55 seconds for rendering and 15.56 for encoding, measured by embwl0x in one run on an M5 Max, with the Mac's own video encoder. Ours are the middle values of three runs, with libx264 on the processor. So our rendering took 2.9 times as long and our encoding 2.3 times. The Mac saves PNGs on up to four threads and has a renderer of its own, so the numbers do not compare the two computers.
 
 ### Without an NVIDIA card
 

@@ -240,9 +240,9 @@ On one RTX 5060 through WSL2, limited to 3 logical CPUs of an Intel Core i5-1440
 | `./run.sh full --fps 60`, rendering 480 frames | 3 | 161 s (160 to 164), of which drawing 70 s |
 | the same, encoding the movie with libx264 | 3 | 35 s |
 | the same, encoding with `--encoder h264_nvenc` | 1 | 28 s |
-| `./run.sh photo`, the whole command | 1 | 8.0 s |
+| `./run.sh photo`, the whole command, while other programs kept about 2.5 of 16 logical processors busy | 1 | 8.0 s |
 
-For the Mac fork, [ashenengine.com/mac](https://ashenengine.com/mac/) gives 55.55 seconds for rendering and 15.56 for encoding, tested by embwl0x on an M5 Max. So our rendering took 2.9 times as long and our encoding 2.3 times. The Mac saves PNGs on up to four threads and has a renderer of its own, so the numbers do not compare the two computers.
+For the Mac fork, [ashenengine.com/mac](https://ashenengine.com/mac/) gives 55.55 seconds for rendering and 15.56 for encoding, measured by embwl0x in one run on an M5 Max, with the Mac's own video encoder. Ours are the middle values of three runs, with libx264 on the processor. So our rendering took 2.9 times as long and our encoding 2.3 times. The Mac saves PNGs on up to four threads and has a renderer of its own, so the numbers do not compare the two computers.
 
 Shots and agent scenes have not been timed on a card since they gained lamp shadows and metal that mirrors the scene.
 
