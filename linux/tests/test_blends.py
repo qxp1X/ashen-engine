@@ -1,7 +1,7 @@
 """Whole films, as they are drawn, encoded and joined: the frames where two shots meet.
 
 While one shot blends into the next, one process has a renderer for each. A frame of a blend has to be the mix of the
-two shots as they look when drawn alone.
+two shots as they look when drawn alone, and a frame beside a cut has to show nothing of the other side.
 
 Added 2026-12-24 by qxp1X, unofficial Linux work.
 """
@@ -17,6 +17,7 @@ import encode
 from test_encode import Fresh
 
 WIDTH, HEIGHT, FPS = 192, 108, 24
+LEAST = .05  # share of the other shot that counts. Compression alone comes to .015
 # Different in what their renderers hold: shader hook, lighting passes, subframes, glass, a lamp and a mirror.
 FIRST = '''
 DURATION = 1
@@ -38,6 +39,16 @@ def build(s, t):
     s.lamp((-1.6, -1.2, 2.8), "#ffd2a0", 14, .06)
 '''
 LOOKS = {"quality": "high", "subframes": 2}, {"quality": "standard"}
+# Nothing but a sky of one colour. It gets brighter with every frame, so that one left out or shown twice is noticed.
+PLAIN = '''
+DURATION = 1
+
+def build(s, t):
+    s.camera((0, -4, 1), (0, 0, 1), 40)
+    colour = tuple((.12+.6*t)*c for c in {colour})
+    s.light((0, 1, .3), 0, ambient=0, fog=0, horizon=colour, zenith=colour)
+'''
+
 
 class Films(Fresh):
     def setUp(self):
@@ -144,6 +155,46 @@ class Blends(Films):
             else:
                 wanted, where = self.shots[1][k-start], "after the blend"
             self.assertLess(np.abs(image-wanted).mean(), 3, f"frame {k}, {where}")
+
+
+class Cuts(Films):
+    def other_side(self, encoder, fade=0):
+        """How much of the other shot is in each frame of a finished film of two plain colours: 0 is none, 1 all."""
+        colours = (1, .25, .1), (.1, .3, 1)
+        film = self.film([PLAIN.format(colour=c) for c in colours], [{"subframes": 2}]*2, fade, encoder)
+        first, second = ([image.astype(float) for image in shot] for shot in self.alone(film))
+        cut, shares = film.shots[1]["start"], []
+        for k, image in enumerate(self.movie(film)):
+            shot, at, other = (first, k, second[0]) if k < cut else (second, k-cut, first[-1])
+            own = shot[at]
+            way = other-own
+            shares.append(((image-own)*way).sum()/(way*way).sum())
+            if abs(shares[-1]) < LEAST:
+                nearest = np.argmin([np.abs(image-one).mean() for one in shot])
+                self.assertEqual(nearest, at, f"frame {k} is the one of its time")
+        return cut, np.array(shares)
+
+    def test_a_cut_shows_one_shot_at_a_time(self):
+        cut, shares = self.other_side("libx264")
+        self.assertEqual((cut, len(shares)), (12, 24))
+        self.assertLess(np.abs(shares).max(), LEAST, shares.round(3))
+
+    def test_the_measure_sees_a_blend_of_one_frame(self):
+        cut, shares = self.other_side("libx264", fade=1)
+        self.assertAlmostEqual(shares[cut], .5, delta=LEAST)
+        self.assertLess(np.abs(np.delete(shares, cut)).max(), LEAST, shares.round(3))
+
+    def test_a_cut_encoded_on_the_card(self):
+        import gl
+        if gl.mode() == "software":
+            self.skipTest("ASHEN_RENDERER=software leaves the card alone")
+        try:
+            encode.select("h264", "h264_nvenc", WIDTH, HEIGHT, FPS)
+        except RuntimeError as exc:
+            self.skipTest(str(exc))
+        cut, shares = self.other_side("h264_nvenc")
+        self.assertEqual((cut, len(shares)), (12, 24))
+        self.assertLess(np.abs(shares).max(), LEAST, shares.round(3))
 
 
 if __name__ == "__main__":
