@@ -198,7 +198,7 @@ class Speech(unittest.TestCase):
             self.assertIn("not the approved ones", self.problem(line()))
             self.assertFalse(speech.available())
             with self.assertRaises(Problem):
-                speech.speak(line(), self.folder, None, "dialogue.0")
+                speech.speak(line(), self.folder, "dialogue.0")
         self.assertEqual(self.calls(path), [])
 
     def test_a_voice_swapped_between_two_uses_is_refused(self):
@@ -208,7 +208,7 @@ class Speech(unittest.TestCase):
             self.voice(JOE)
             speech.check([line()])
             with tempfile.TemporaryDirectory() as folder:
-                speech.speak(line(), Path(folder), None, "dialogue.0")
+                speech.speak(line(), Path(folder), "dialogue.0")
             file = self.folder / "home" / "voices" / (JOE + end)
             before = file.stat()
             file.write_bytes(file.read_bytes()[::-1])  # the same size, and below the same time
@@ -218,7 +218,7 @@ class Speech(unittest.TestCase):
             # The swap may also come right after that check.
             with patch.object(speech, "state", return_value="ready"), tempfile.TemporaryDirectory() as folder, \
                     self.assertRaisesRegex(Problem, "changed after the check"):
-                speech.speak(line(), Path(folder), None, "dialogue.0")
+                speech.speak(line(), Path(folder), "dialogue.0")
             self.assertEqual(len(self.calls(path)), spoken)
 
     def test_the_engine_reads_a_private_copy(self):
@@ -235,7 +235,7 @@ class Speech(unittest.TestCase):
                 seen.append((file.name, file.read_bytes(), file.stat().st_mode & 0o777))
             return execute(engine, args, field)
         with patch.object(speech, "execute", swap), tempfile.TemporaryDirectory() as folder:
-            speech.speak(line(), Path(folder), None, "dialogue.0")
+            speech.speak(line(), Path(folder), "dialogue.0")
         self.assertEqual(seen, [(JOE + end, f"{JOE}{end}".encode(), 0o400) for end in (".onnx", ".onnx.json")])
 
     def test_the_list_holds_full_hashes_and_licences(self):
@@ -361,25 +361,25 @@ class Mac(unittest.TestCase):
             seen.append((args, options))
             if args[0] != "/usr/bin/say":
                 return real(args, **options)
-            with wave.open(args[2], "wb") as out:  # FFmpeg looks at the content, not at .aiff
+            with wave.open(str(args[2]), "wb") as out:  # FFmpeg looks at the content, not at .aiff
                 out.setparams((1, 2, 22050, 0, "NONE", "not compressed"))
                 out.writeframes((9000*np.sin(np.arange(22050)*.06)).astype("<i2").tobytes())
             return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
         spoken = "Meet me at the lake."
-        with patch.object(self.dialogue.subprocess, "run", run):
-            samples = self.dialogue.spoken(dict(at=0, duration=1, text=spoken), encode.ffmpeg(), "dialogue.0")
+        with patch.object(self.speech.subprocess, "run", run):
+            samples = self.dialogue.spoken(dict(at=0, duration=1, text=spoken), "dialogue.0")
         self.assertEqual(samples.shape, (48000,))
         args, options = seen[0]
         self.assertEqual(args[:2] + args[3:], ["/usr/bin/say", "-o", "-f", "-"])
         self.assertEqual(Path(args[2]).name, "line.aiff")
-        self.assertEqual(options, dict(input=spoken.encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=35))
+        self.assertEqual(options, dict(input=spoken.encode(), capture_output=True, timeout=35, check=True))
         self.assertEqual(sum(args[0] == "/usr/bin/say" for args, _ in seen), 1)
 
     def test_the_mac_keeps_its_fields_messages_and_plan(self):
         self.assertEqual(set(self.sound.LINE["properties"]), {"at", "duration", "gain", "text"})
         self.assertEqual(self.sound.OPTIONS["dialogue"]["description"],
-                         "Plain text phrases. Each needs at, duration and text. Uses the installed macOS voice and FFmpeg.")
+                         "Plain text phrases. Each needs at, duration and text. Uses the installed macOS voice.")
         wanted = {"dialogue": [line()]}
         asked = []
 

@@ -58,6 +58,7 @@ class Plans(unittest.TestCase):
     def test_film_plans_are_the_macs(self):
         """Standard and film fill in what was left out as the Mac does, from subframes to local detail."""
         from studio import quality
+        quality = quality._metal  # the Mac's own file, which the Linux one starts from
         device = dict(device="test", ray_tracing=True, metalfx_spatial=True, hevc_hardware_1080p=True)
         shape = "render", "draft", 640, 360, 48, 24
         with patch.object(quality, "capabilities", lambda: device):
@@ -87,11 +88,16 @@ class Plans(unittest.TestCase):
 
     def test_a_focus_in_the_scene_opens_the_lens(self):
         """As on the Mac. A standard picture of such a scene is eight draws, and the plan says so."""
-        plan = self.plan("reverse")
+        plan = self.plan("reverse", quality="standard")
         self.assertEqual((plan["quality"], plan["aperture"], plan["subframes"], plan["focus"]),
                          ("standard", 6, 8, "scene"))
-        self.assertEqual(self.plan("reverse", aperture=0)["subframes"], 1)
-        self.assertNotIn("subframes", self.plan("start"))
+        self.assertEqual(self.plan("reverse", quality="standard", aperture=0)["subframes"], 1)
+        self.assertNotIn("subframes", self.plan("start", quality="standard"))
+
+    def test_film_is_what_you_get_without_a_word(self):
+        plan = self.plan("start")
+        self.assertEqual((plan["quality"], plan["subframes"], plan["output"]), ("film", 4, [1280, 720]))
+        self.assertEqual(plan, self.plan("start", quality="film"))
 
     def test_lamps_and_material_are_not_refused(self):
         """This fork stopped at both until the shader could draw them."""
@@ -101,7 +107,7 @@ class Plans(unittest.TestCase):
         build = 'def build(s, t):\n    s.lamp((0, -1, 2))\n    s.add("sphere", tag=1)\n'
         for hook in ('MATERIAL = "base *= .5f;"', 'GLSL_MATERIAL = "base *= .5;"', 'SURFACE = "mark = 1.f;"',
                      'SURFACE = "clear = .5f;"'):
-            self.assertEqual(self.shot(f"{hook}\n{build}")["quality"], "standard")
+            self.assertEqual(self.shot(f"{hook}\n{build}", quality="standard")["quality"], "standard")
 
     def test_every_example_has_a_plan_in_every_quality(self):
         from studio import agent
@@ -179,15 +185,16 @@ class Source(unittest.TestCase):
             self.assertEqual(doubles, set(), stage)
 
     def test_the_view_block_has_the_fields_of_the_mac(self):
+        """And after them, where the lamps drew their shadows. The Mac traces those."""
         from ashen_core.renderer import VIEW_VECTORS
         metal = (ROOT / "mac/metal/Core.metal").read_text()
         fields = []
         for text, start in ((metal, r"struct CoreView"), (self.text, r"uniform CoreView")):
             block = re.search(start+r" \{(.*?)\n\}", text, re.S)[1]
             found = re.findall(r"^\s*(\w+) (\w+)(?:\[(\d+)\])?;", block, re.M)
-            size = {"float4x4": 4, "mat4": 4, "float4": 1, "vec4": 1, "CoreLamp": 3}
+            size = {"float4x4": 4, "mat4": 4, "float4": 1, "vec4": 1, "CoreLamp": 4}
             fields.append([(name, size[kind]*int(count or 1)) for kind, name, count in found])
-        self.assertEqual(*fields)
+        self.assertEqual(fields[1], fields[0]+[("shade", 65), ("shades", 1)])
         self.assertEqual(sum(size for _, size in fields[1]), VIEW_VECTORS)
 
 
@@ -260,7 +267,8 @@ class Surfaces(unittest.TestCase):
             self.assertAlmostEqual(light_at(distance, radius)/expected, 1, delta=.04)
 
     def test_thicker_glass_is_darker_and_deeper_in_colour(self):
-        middle = [draw(ball(transmission=1, thickness=t))[40:56, 40:56].mean(axis=(0, 1)) for t in (.004, .05, .2)]
+        """The light passes two walls."""
+        middle = [draw(ball(transmission=1, thickness=t/2))[40:56, 40:56].mean(axis=(0, 1)) for t in (.004, .05, .2)]
         for thin, thick in zip(middle, middle[1:]):
             self.assertLess(thick.sum(), thin.sum()-20)
             self.assertGreater(thick[1]-thick[0], thin[1]-thin[0])  # greener

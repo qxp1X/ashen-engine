@@ -104,22 +104,11 @@ class Bones(unittest.TestCase):
         np.testing.assert_array_equal(casters, rows[:, :3])
         np.testing.assert_allclose(rows[:, 6:12], np.tile(np.array([.8, .3, .1, .57, 0, 0], "f4"), (len(rows), 1)))
 
-        # OpenGL knows the kinds of a character (-5) and of a picture (-8), but not those of a sculpture. Warp knows none.
-        for kind, kept in ((-5, True), (-8, True), (-9, False)):
+        # OpenGL gets the kinds of a character (-5) and of a picture (-8) as they are. Warp knows none.
+        for kind in (-5, -8):
             rest.surface[:, 5] = kind
-            np.testing.assert_allclose(flatten(scene, optics=True)[0][:, 9:12],
-                                       np.tile((0, 0, kind) if kept else (.57, 0, 0), (len(rows), 1)), atol=1e-6)
+            np.testing.assert_allclose(flatten(scene, optics=True)[0][:, 9:12], np.tile((0, 0, kind), (len(rows), 1)), atol=1e-6)
             self.assertEqual(flatten(scene)[0][:, 11].min(), 0)
-
-    def test_an_eye_of_a_sculpture_has_a_pupil_and_a_white(self):
-        from studio.flatten import SHADED, _figure
-        surface = np.zeros((3, 6), "f4")
-        surface[:, :3], surface[:, 3], surface[:, 5] = (.1, .3, .5), (0, .6, 1.5), -10
-        for known in (0, SHADED):  # Warp, then OpenGL
-            colour = _figure(surface, known)[:, :3]
-            self.assertLess(colour[0].max(), .01)
-            np.testing.assert_allclose(colour[1], (.1, .3, .5), atol=1e-6)
-            self.assertGreater(colour[2].min(), .4)
 
 
 if __name__ == "__main__":
