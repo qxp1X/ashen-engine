@@ -1,6 +1,6 @@
 # About this Linux fork
 
-This is an unofficial community fork for Linux and WSL, published at <https://github.com/qxp1X/ashen-engine>. It builds on [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine) at commit `8cf10e6`. That is an independent fork of [Nick's Ashen Engine](https://github.com/nkieswetter/ashen-engine). Neither of them is affiliated with this fork or endorses it. Please report problems with the Linux work here, not to them.
+This is an unofficial community fork for Linux and WSL, published at <https://github.com/qxp1X/ashen-engine>. It builds on [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine) at commit `8cf10e6`. That is an independent fork of [Nick's Ashen Engine](https://github.com/nkieswetter/ashen-engine). Neither of them is affiliated with this fork or endorses it. Please report problems with the Linux work in [the issues of this fork](https://github.com/qxp1X/ashen-engine/issues), not to them.
 
 [How to use it](LINUX.md)
 
