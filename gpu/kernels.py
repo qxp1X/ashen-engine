@@ -1,5 +1,7 @@
 """Ashen Core lighting adapted from mac/metal/Core.metal (Nick, Apache-2.0).
 Warp compiles these functions for CUDA or the explicit CPU reference device.
+Modified 2026-12-23 by qxp1X, unofficial Linux work: the mirror image, the
+sample pattern and painted figures follow linux/core.glsl.
 """
 import warp as wp
 
@@ -32,7 +34,9 @@ class World:
     casters: wp.uint64
     normals: wp.array(dtype=wp.vec3)
     # Three vectors per triangle: albedo, finish, reflection/emission/tag.
+    # A painted figure has them per corner instead.
     materials: wp.array2d(dtype=wp.vec3)
+    painted: int
 
 
 @wp.func
@@ -68,7 +72,7 @@ def grain(p: wp.vec3):
 
 
 @wp.func
-def sky(view: View, ray: wp.vec3):
+def sky(view: View, eye: wp.vec3, ray: wp.vec3):
     rgb = wp.lerp(view.horizon, view.zenith, wp.pow(wp.max(0.0, ray[2]), 0.58))
     sun = saturate(wp.dot(ray, view.sun))
     rgb += wp.vec3(0.25, 0.17, 0.08) * wp.pow(sun, 24.0)
@@ -83,7 +87,7 @@ def sky(view: View, ray: wp.vec3):
     if view.clouds <= 0.0 or ray[2] < 0.005:
         return rgb
 
-    p = view.eye * 0.018 + wp.vec3(0.012 * view.time, 0.0, 0.0)
+    p = eye * 0.018 + wp.vec3(0.012 * view.time, 0.0, 0.0)
     step = ray / wp.max(ray[2], 0.08)
     p += step * (1.2 - p[2])
     trans = float(1.0)
@@ -112,14 +116,32 @@ def tone(value: float):
 
 
 @wp.func
+def material(world: World, hit: wp.MeshQueryRay, k: int):
+    if world.painted == 0:
+        return world.materials[hit.face, k]
+    i = hit.face * 3
+    return (hit.u * world.materials[i, k] + hit.v * world.materials[i+1, k]
+            + (1.0-hit.u-hit.v) * world.materials[i+2, k])
+
+
+@wp.func
+def sunlit(world: World, view: View, p: wp.vec3, facet: wp.vec3):
+    # Bias along the actual facet facing the sun, not its interpolated normal.
+    bias = wp.max(0.00001, 0.000001 * wp.length(p))
+    offset = facet * wp.where(wp.dot(facet, view.sun) < 0.0, -bias, bias)
+    return world.casters == wp.uint64(0) or not wp.mesh_query_ray_anyhit(world.casters, p+offset, view.sun, 1.0e20)
+
+
+@wp.func
 def surface(world: World, view: View, hit: wp.MeshQueryRay, ray: wp.vec3, distance: float):
+    # The colour, then the share of it that a mirror image replaces.
     i = hit.face * 3
     n = wp.normalize(hit.u * world.normals[i] + hit.v * world.normals[i+1]
                      + (1.0-hit.u-hit.v) * world.normals[i+2])
     p = wp.mesh_eval_position(world.mesh, hit.face, hit.u, hit.v)
-    base = world.materials[hit.face, 0]
-    finish = world.materials[hit.face, 1]
-    extra = world.materials[hit.face, 2]
+    base = material(world, hit, 0)
+    finish = material(world, hit, 1)
+    extra = material(world, hit, 2)
     if finish[2] > 0.0:
         base *= 1.0 + finish[2] * (0.55*(grain(p*2.5)-0.5) + 0.38*(grain(p*18.0)-0.5))
     ambient = wp.lerp(wp.vec3(0.50, 0.43, 0.39), wp.vec3(0.81, 0.94, 1.13), 0.5+0.5*n[2])
@@ -127,53 +149,67 @@ def surface(world: World, view: View, hit: wp.MeshQueryRay, ray: wp.vec3, distan
     radiance = (view.ambient + finish[1]*(0.08+0.28*rim))*wp.cw_mul(ambient, base) + extra[1]*base
     nl = wp.dot(n, view.sun)
     if nl > 0.0:
-        # Bias along the actual facet facing the sun, not its interpolated normal.
-        bias = wp.max(0.00001, 0.000001 * wp.length(p))
-        offset = hit.normal * wp.where(wp.dot(hit.normal, view.sun) < 0.0, -bias, bias)
-        if world.casters == wp.uint64(0) or not wp.mesh_query_ray_anyhit(world.casters, p+offset, view.sun, 1.0e20):
+        if sunlit(world, view, p, hit.normal):
             shine = wp.pow(saturate(wp.dot(n, wp.normalize(view.sun-ray))),
                            wp.lerp(170.0, 5.0, finish[0]*finish[0]))
             spec = wp.lerp(wp.vec3(0.055), base, finish[1]) * (1.0-0.72*finish[0]) * shine
             radiance += view.power * nl * wp.cw_mul(view.sunlight, base+spec*2.8)
     rgb = wp.vec3(tone(radiance[0]), tone(radiance[1]), tone(radiance[2]))
-    return wp.lerp(view.horizon, rgb, wp.exp(-view.fog * distance))
+    rgb = wp.lerp(view.horizon, rgb, wp.exp(-view.fog * distance))
+    grazing = 1.0 - wp.abs(wp.dot(n, ray))
+    return wp.vec4(rgb[0], rgb[1], rgb[2], extra[0] * (0.20 + 0.79*grazing*grazing))
 
 
 @wp.func
-def trace(world: World, view: View, screen: wp.vec3):
+def trace(world: World, view: View, sx: float, sy: float):
+    # sx and sy run from -1 to 1 across the picture, as in OpenGL.
+    screen = view.forward + sx*view.right + sy*view.up
+    eye = view.eye
     # The camera's near/far distances are measured along its forward axis.
-    ray = wp.normalize(screen)
     extent = wp.length(screen)
+    ray = screen / extent
     distance = view.near * extent
-    start = view.eye + view.near * screen
     rgb = wp.vec3(0.0)
     weight = float(1.0)
+    mirrored = int(0)
     # Use one traversal site for both rays so CUDA need not inline a second
     # traversal and shading stack. A reflected ray never spawns another.
-    bounce = int(0)
-    while bounce <= view.mirror:
+    for _ in range(32):
         if world.mesh == wp.uint64(0):
             break
-        hit = wp.mesh_query_ray(world.mesh, start, ray, view.far*extent-distance)
+        hit = wp.mesh_query_ray(world.mesh, eye + distance*ray, ray, view.far*extent - distance)
         if not hit.result:
             break
         distance += hit.t
-        rgb += weight * surface(world, view, hit, ray, distance)
-        reflection = world.materials[hit.face, 2][0]
-        if bounce == view.mirror or reflection <= 0.0 or ray[2] >= 0.0:
+        p = eye + distance*ray
+        reflection = material(world, hit, 2)[0]
+        if mirrored == 1 and (reflection > 0.0 or p[2] < view.plane + 0.002):
+            # The mirror image leaves out reflective surfaces and all below the plane.
+            distance += wp.max(0.0001, 0.000001*distance)
+            continue
+        shade = surface(world, view, hit, ray, distance)
+        rgb += weight * wp.vec3(shade[0], shade[1], shade[2])
+        if mirrored == 1 or view.mirror == 0 or reflection <= 0.0:
             return rgb
-        grazing = 1.0 - wp.abs(ray[2])
-        weight = reflection * (0.20 + 0.79*grazing*grazing)
-        rgb *= 1.0-weight
-        p = start + hit.t*ray
+        weight = shade[3]
+        rgb *= 1.0 - weight
+        # Look up the image seen by the camera mirrored in the plane, moved by
+        # ripples and held just inside the picture like OpenGL's texture read.
         w1 = wp.sin(p[1]*4.3 + p[0]*0.69 + view.time*1.4)
         w2 = wp.sin(p[1]*11.7 - p[0]*1.4 - view.time*1.85)
-        ripple = (0.0036*(w1+w2*0.44)*view.right + 0.0104*(w1+w2*0.62)*view.up)/(1.0+0.025*distance)
-        direction = wp.normalize(screen + ripple)
-        ray = wp.vec3(direction[0], direction[1], -direction[2])
-        start = wp.vec3(p[0], p[1], wp.max(p[2], view.plane) + 0.002)
-        bounce += 1
-    return rgb + weight * sky(view, ray)
+        fade = 1.0 + 0.025*distance
+        u = wp.clamp(sx + 0.0036*(w1+w2*0.44)/fade, -0.996, 0.996)
+        v = wp.clamp(sy + 0.0104*(w1+w2*0.62)/fade, -0.996, 0.996)
+        screen = view.forward + u*view.right + v*view.up
+        extent = wp.length(screen)
+        ray = wp.vec3(screen[0], screen[1], -screen[2]) / extent
+        eye = wp.vec3(eye[0], eye[1], 2.0*view.plane - eye[2])
+        distance = view.near * extent
+        rise = view.plane + 0.002 - eye[2]
+        if ray[2] > 0.0 and rise > 0.0:
+            distance = wp.max(distance, rise/ray[2])
+        mirrored = 1
+    return rgb + weight * sky(view, eye, ray)
 
 
 @wp.func
@@ -193,8 +229,9 @@ def render(world: World, view: View, samples: int, pixels: wp.array3d(dtype=wp.u
     for i in range(samples):
         offset = sample_offset(i, samples)
         sx = 2.0*(float(x)+offset[0])/float(pixels.shape[1]) - 1.0
-        sy = 1.0 - 2.0*(float(y)+offset[1])/float(pixels.shape[0])
-        color = trace(world, view, view.forward + sx*view.right + sy*view.up)
+        # OpenGL counts rows from the bottom, and its sample pattern with them.
+        sy = 1.0 - 2.0*(float(y)+1.0-offset[1])/float(pixels.shape[0])
+        color = trace(world, view, sx, sy)
         rgb += wp.vec3(saturate(color[0]), saturate(color[1]), saturate(color[2]))
     for channel in range(3):
         pixels[y, x, channel] = wp.uint8(rgb[channel]*(255.0/float(samples))+0.5)

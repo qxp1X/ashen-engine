@@ -1,4 +1,8 @@
-"""Headless ray renderer for the shared Ashen scene and camera API."""
+"""Headless ray renderer for the shared Ashen scene and camera API.
+
+Modified 2026-12-23 by qxp1X, unofficial Linux work: world() uploads geometry
+for gpu/parity.py too, and keeps the materials of painted figures per corner.
+"""
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
@@ -88,6 +92,26 @@ class Renderer:
         with self._lock:
             self._pixels = None
 
+    @staticmethod
+    def world(vertices, casters):
+        """Upload flattened geometry. Retain the returned Mesh objects through
+        readback: the kernel only sees their IDs."""
+        world, meshes = kernels.World(), []
+        if len(vertices):
+            meshes.append(mesh(vertices[:, :3]))
+            world.mesh = meshes[0].id
+            if casters is not None:
+                if len(casters) != len(vertices):
+                    meshes.append(mesh(casters))
+                world.casters = meshes[-1].id
+            world.normals = wp.array(np.ascontiguousarray(vertices[:, 3:6]), dtype=wp.vec3)
+            # Only a painted figure varies inside a triangle. Send the rest a third of the rows.
+            mats = vertices[:, 6:].reshape(-1, 3, 9)
+            world.painted = int((mats[:, 1:] != mats[:, :1]).any())
+            mats = mats if world.painted else mats[:, 0]
+            world.materials = wp.array(np.ascontiguousarray(mats).reshape(-1, 3, 3), dtype=wp.vec3)
+        return world, meshes
+
     def render(self, scene, camera, *, shadows=True):
         view = view_for(scene, camera, self.width / self.height)
         vertices, casters = flatten(scene, shadows)
@@ -96,17 +120,7 @@ class Renderer:
         with self._lock, wp.ScopedDevice(self._device):
             if self._pixels is None:
                 raise RuntimeError("Renderer has been closed")
-            world = kernels.World()
-            # Retain the Mesh objects through readback. The kernel only sees IDs.
-            if len(vertices):
-                geometry = mesh(vertices[:, :3])
-                world.mesh = geometry.id
-                if casters is not None:
-                    shadow = geometry if len(casters) == len(vertices) else mesh(casters)
-                    world.casters = shadow.id
-                world.normals = wp.array(np.ascontiguousarray(vertices[:, 3:6]), dtype=wp.vec3)
-                mats = np.ascontiguousarray(vertices[::3, 6:]).reshape(-1, 3, 3)
-                world.materials = wp.array(mats, dtype=wp.vec3)
+            world, keep = self.world(vertices, casters)
             wp.launch(kernels.render, dim=(self.height, self.width), device=self._device,
                       inputs=[world, view, self.samples], outputs=[self._pixels])
             rgb = self._pixels.numpy()

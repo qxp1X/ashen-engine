@@ -24,14 +24,27 @@ Use ./run.sh full --help for the available camera and output options.
   ./run.sh agent preview start               Render a data-only scene
   ./run.sh agent serve                       Local MCP over stdio
 
+Image options for shot and agent, all off by default: --quality film, --subframes,
+--shutter, --exposure, --aperture, --focus, --smoke blend, --figures shaded,
+--area-light disk or soft, --glass tint or refract. ./run.sh agent --help explains
+each one.
+
   ./run.sh core render meridian --output takes/meridian.png
   ./run.sh core sequence mobile --frames 24 --fps 24 --output takes/mobile
   ./run.sh script path/to/my_scene.py
   ./run.sh gallery shot "Take 1"
   ./run.sh gallery scene "Take 2" --film
 
+ASHEN_RENDERER picks what draws: auto (default) uses a GPU if it can and Mesa llvmpipe
+if not, gpu stops if there is no GPU, and software uses llvmpipe even with one.
 ASHEN_GL_BACKEND=x11 uses an X display instead of EGL. ASHEN_EGL_DEVICE=N picks
 an EGL device. ASHEN_FFMPEG=/path/to/ffmpeg replaces the bundled FFmpeg.
+ASHEN_ENCODER picks the MP4 encoder: libx264, h264_nvenc, hevc_nvenc or auto, which
+uses an NVIDIA card if a test encode works. Studio renders, Bridge movies and
+encode take --encoder too. --quality film --codec hevc10 writes 10-bit HEVC,
+and --codec hdr Rec.2020 PQ, checked by its numbers but never on an HDR display.
+ASHEN_SPEECH=piper or espeak speaks dialogue lines through an engine you install yourself.
+If something is missing, the message says what to run, how big it is and its licence.
 Use a new name for each take. Relative paths start at the checkout root. See LINUX.md.
 HELP
         exit 0

@@ -32,6 +32,22 @@ def original_render(path):
     return np.load(path)
 
 
+class Launcher(unittest.TestCase):
+    def test_starts_without_execute_permission(self):
+        """A ZIP extracted on Windows loses it. bash run.sh still has to reach linux/run.sh."""
+        import shutil
+        import subprocess
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("run.sh", "linux/run.sh"):
+                copy = Path(folder) / name
+                copy.parent.mkdir(exist_ok=True)
+                shutil.copyfile(ROOT / name, copy)
+                copy.chmod(0o644)
+            done = subprocess.run(["bash", "run.sh", "help"], cwd=folder, capture_output=True, text=True, timeout=20)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertIn("Ashen for Linux", done.stdout)
+
+
 class Translation(unittest.TestCase):
     def test_metal_snippets(self):
         from studio.direct import metal_to_glsl
@@ -175,9 +191,9 @@ class Studio(unittest.TestCase):
         backend = OpenGLStudio()
         caps = agent.run("capabilities", {}, backend=backend)
         self.assertEqual(caps["backend"], "OpenGL")
-        self.assertEqual(caps["presets"], ["standard"])
+        self.assertEqual(caps["presets"], ["standard", "film"])
         options = agent.inputs("render", backend=backend)["properties"]
-        self.assertEqual(options["codec"]["enum"], ["h264", "prores"])
+        self.assertEqual(options["codec"]["enum"], ["h264", "prores", "hevc10", "hdr"])
         self.assertNotIn("scale", options)
         for option in ({"quality": "cinema"}, {"codec": "hdr"}, {"scale": "performance"}):
             args = {"scene": "start", "dry_run": True, **option}

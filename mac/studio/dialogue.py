@@ -1,15 +1,18 @@
-"""Optional local speech, dialogue automation and bounded stereo room tails."""
+"""Optional local speech, dialogue automation and bounded stereo room tails.
+
+Modified 2026-12-23 by qxp1X, unofficial Linux work: the voice comes from speech.py.
+"""
 from pathlib import Path
 import subprocess
 import tempfile
 
 import numpy as np
 
+from . import speech
 from .orchestra import RATE
 from .schema import Problem
 
 
-SAY = "/usr/bin/say"
 ROOMS = ("dry","studio","hall")
 
 
@@ -20,7 +23,7 @@ def spoken(line, ffmpeg, field):
             result = subprocess.run(args, input=data, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, timeout=35)
         except (OSError,subprocess.TimeoutExpired) as exc:
-            raise Problem(field,"Check the installed macOS speech voice and FFmpeg") from exc
+            raise Problem(field,speech.FAILED) from exc
         if result.returncode:
             raise Problem(field,result.stderr.decode(errors="replace")[-300:] or "Speech conversion failed")
         return result.stdout
@@ -30,13 +33,12 @@ def spoken(line, ffmpeg, field):
     output = ["-ac","1","-ar",str(RATE),"-f","f32le","pipe:1"]
     base = [ffmpeg,"-v","error","-nostdin","-protocol_whitelist","file,pipe"]
     with tempfile.TemporaryDirectory() as tmp:
-        path = str(Path(tmp)/"line.aiff")
-        run([SAY,"-o",path,"-f","-"],line["text"].encode("utf-8"))
+        path = speech.speak(line,Path(tmp),run,field)
         pcm = run(base+["-i",path,"-t","60",*output])
     samples = np.frombuffer(pcm,dtype="<f4")
     active = np.flatnonzero(np.abs(samples)>.001)
     if not len(active):
-        raise Problem(field,"The installed system voice returned silence. Check the text and macOS voice.")
+        raise Problem(field,speech.SILENT)
     samples = samples[max(0,active[0]-480):active[-1]+721]
     n = round(line["duration"]*RATE)
     ratio = len(samples)/n

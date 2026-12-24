@@ -1,4 +1,7 @@
-"""Local CLI and MCP tools share one operation table and error format."""
+"""Local CLI and MCP tools share one operation table and error format.
+
+Modified 2026-12-23 by qxp1X, unofficial Linux work: flags and help for the options of a backend.
+"""
 import argparse
 import base64
 from hashlib import sha256
@@ -177,6 +180,8 @@ def inputs(action, script=False, local=False, *, backend=None):
         fields.update(backend.options)
         if action == "render":
             fields["codec"] = choice(*backend.codecs)
+            if hasattr(backend, "codec_help"):
+                fields["codec"]["description"] = backend.codec_help
     if local and action in ("score","sound","render"):
         fields.update(sound.LOCAL)
     required = [] if script or standalone else ["scene"]
@@ -421,10 +426,14 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
     parser.add_argument("--size", choices=list(SIZES))
     parser.add_argument("--samples", type=int)
     parser.add_argument("--fps", type=int, choices=STUDIO_FPS, help="Output frame rate and shutter timing (default 60)")
-    parser.add_argument("--codec", choices=list(backend.codecs if backend else CODECS))
+    parser.add_argument("--codec", choices=list(backend.codecs if backend else CODECS),
+                        help=getattr(backend, "codec_help", None))
     parser.add_argument("--geometry", choices=OPTIONS["geometry"]["enum"], help=OPTIONS["geometry"]["description"])
     if backend:
-        parser.add_argument("--quality", choices=backend.options["quality"]["enum"])
+        for key, spec in backend.options.items():
+            if key not in ("geometry", "samples", "dry_run"):  # every backend has these
+                parser.add_argument("--"+key.replace("_","-"), type={"integer":int,"number":float}.get(spec["type"]),
+                                    choices=spec.get("enum"), help=spec.get("description","").replace("%","%%"))
     else:
         parser.add_argument("--quality", choices=list(PRESETS), help=OPTIONS["quality"]["description"])
         for key in ("subframes","shutter","aperture","focus","bloom","detail"):
