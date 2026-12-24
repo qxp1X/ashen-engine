@@ -103,8 +103,8 @@ The code here is based on embwl0x's [Studio Sculpt](https://github.com/embwl0x/a
 | --- | --- |
 | [Figures from pictures](PICTURES.md), with their bones and moves | Drawn with a plain matte finish in the light of the scene, where the Mac shows the colours of the picture as they are. `--figures shaded` stops with a message |
 | [Sculpting](SCULPTING.md) and cloth | Stops with a message |
-| [`lamps`](STUDIO.md#lamps) | Ignored without a warning. The scene is lit by its sun, or by its area light if you ask for that |
-| The [`MATERIAL` shader hook](STUDIO.md#custom-metal) | Ignored without a warning. Surfaces stay solid |
+| [`lamps`](STUDIO.md#lamps) | Stops with a message. A single area light is an [option](LINUX.md#image-options) |
+| The [`MATERIAL` shader hook](STUDIO.md#custom-metal) | Stops with a message, also for `clear` and `mark` in a `SURFACE` hook |
 | Ray-traced reflections and bounced light, MetalFX, and the Quick, Cinema and Master presets | Not available |
 | Film's glow and local contrast (`--bloom`, `--detail`) | Not available |
 

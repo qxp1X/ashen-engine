@@ -38,6 +38,10 @@ The groundwork for these options:
 - *Declare image options of the Linux backend in one line each*
 - *Keep focused scenes sharp on Linux until an aperture is set*
 
+### Messages
+
+- Lamps and the `MATERIAL` hook, which need the Mac: *Stop at lamps and MATERIAL instead of drawing without them*
+
 ### Warp
 
 - Closer to the OpenGL picture: *Trace the mirror image through the ripples as OpenGL reads it*, *Sample pixel edges where OpenGL does on Warp* and *Blend a painted figure's colours across its triangles on Warp*
@@ -72,18 +76,21 @@ The HDR conversion was ported from embwl0x's Metal shader, so the same limit app
 | `linux/lib/ashen_core/renderer.py` | Subframes, lens, smoke, lamp shadows, and the values the new shaders read |
 | `linux/lib/studio/opengl.py` | The image options and film settings |
 | `linux/lib/studio/export.py` | New. Settles the encoder and the bit depth before the first frame |
+| `linux/lib/studio/direct.py` | Finds `MATERIAL`, `clear` and `mark` in a shot |
 | `linux/lib/studio/speech.py` | New. Speech engines, approved voices and messages |
 | `linux/encode.py` | Encoder choice, test encode, colour tags, 10-bit and HDR movies |
 | `linux/gl.py`, `linux/main.py` | Device choice and messages |
 | `linux/bridge.py` | `--encoder` and the device line |
 | `linux/run.sh` | Help text |
-| `linux/tests/` | New: `test_area_light.py`, `test_bones.py`, `test_combined.py`, `test_encode.py`, `test_figures.py`, `test_film.py`, `test_gl.py`, `test_glass.py`, `test_lens.py`, `test_options.py`, `test_refraction.py`, `test_smoke.py`, `test_soft_shadows.py`, `test_speech.py`. Changed: `test_linux.py` |
+| `linux/tests/` | New: `test_area_light.py`, `test_bones.py`, `test_combined.py`, `test_encode.py`, `test_figures.py`, `test_film.py`, `test_gl.py`, `test_glass.py`, `test_lens.py`, `test_only_mac.py`, `test_options.py`, `test_refraction.py`, `test_smoke.py`, `test_soft_shadows.py`, `test_speech.py`. Changed: `test_linux.py` |
 | `gpu/kernels.py`, `gpu/backend.py` | Water reflections, sample positions and painted figures |
+| `gpu/test_backend.py` | Lamps and the message for shader hooks |
 | `gpu/parity.py`, `gpu/reference.py`, `gpu/test_parity.py`, `gpu/references/` | New. Comparison with OpenGL |
 | `mac/studio/agent.py` | Command-line flags and help for the options of a backend |
 | `mac/studio/speech.py` | New. The macOS `say` call, moved from the next two files |
 | `mac/studio/dialogue.py`, `mac/studio/sound.py` | Ask `speech.py` for the voice |
-| `mac/studio/flatten.py` | Optional data for characters, glass and smoke, and bodies bent by their bones |
+| `mac/studio/flatten.py` | Optional data for characters, glass and smoke, bodies bent by their bones, and messages for what these renderers do not draw |
+| `mac/studio/headless.py` | Stops at lamps before any work. The Mac does not use this file |
 | `mac/studio/bones.py` | Bends a whole body on the processor, for renderers whose GPU does not. The Mac does not call it |
 | `LINUX.md`, `gpu/README.md`, `README.md` | Guides |
 | `LINUX-PORT.md` | New. This page |

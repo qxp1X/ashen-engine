@@ -1,6 +1,7 @@
 """Run Ashen's original renderer tests and headless-specific checks on one device."""
 import argparse
 from functools import partial
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -39,10 +40,26 @@ class HeadlessTests(unittest.TestCase):
     def test_device_and_shader_boundaries(self):
         with self.assertRaisesRegex(RuntimeError, "unavailable"):
             backend.device_for("cuda:999999")
-        with self.assertRaisesRegex(ValueError, "Metal"):
+        with self.assertRaisesRegex(ValueError, "Metal.*MATERIAL"):
             self.renderer(source=b"custom Metal code")
         with self.assertRaises(ValueError):
             self.renderer(samples=8)
+
+    def test_lamps_do_not_go_missing_unseen(self):
+        """This renderer does not draw the lamps of a scene, and says so."""
+        from studio.scene import glow
+        scene = Scene()
+        scene.add(box(1, 1, 1), Material("#dd3300"))
+        camera = Camera.look_at((0, -3, 1), (0, 0, 0))
+        with self.renderer(16, 9, samples=1) as r:
+            r.render(scene, camera)
+            scene.lamps = [glow((0, -1, 1))]
+            with self.assertRaisesRegex(ValueError, "lamps"):
+                r.render(scene, camera)
+        data = {**json.loads((ROOT / "examples/start.json").read_text()), "lamps": {"bulb": {"position": [0, 0, 2]}}}
+        reply = agent.tool_result("ashen_preview", {"scene": data, "dry_run": True}, backend=WarpStudio(self.device))
+        self.assertTrue(reply["isError"])
+        self.assertIn("lamps", reply["content"][0]["text"])
 
     def test_studio_plan_and_capabilities(self):
         studio = WarpStudio(self.device)

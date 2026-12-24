@@ -65,7 +65,8 @@ class Renderer:
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *,
                  source=None, device="cuda:0"):
         if source is not None:
-            raise ValueError("Custom Metal shaders require ./run.sh shot on Apple Silicon")
+            raise ValueError("Warp runs no Metal shader hooks (COMMON, SKY, MOVE, MATERIAL, SURFACE, POST). Take them "
+                             "out of the shot, or use ./run.sh shot. MATERIAL needs a Mac")
         if not all(type(n) is int and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Dimensions and shadow size must be integers from 1 to 16384")
         if type(samples) is not int or samples not in (1, 2, 4):

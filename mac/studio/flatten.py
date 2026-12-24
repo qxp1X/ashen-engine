@@ -10,6 +10,9 @@ import numpy as np
 EYES = -4, -10  # studio.sculpt surface kinds are negative. An eye runs down to -4.45. A sculpture's is -10.
 UNSHADED = ("figures=shaded only knows generated characters so far. This scene has a figure from a picture or a "
             "sculpture, and only the Mac's Metal renderer shades those. Use figures=matte, or render it on a Mac")
+LAMPS = ("This scene has lamps, and so far only the Mac's Metal renderer draws them. Take the lamps out of the scene, or "
+         "render it on a Mac. The single area light of light.area_position is something else and works with --area-light "
+         "in the Linux OpenGL renderer")
 LIMIT = 8_000_000  # triangles, about 1.5 GB of rows
 
 
@@ -67,6 +70,8 @@ def flatten(scene, shadows=True, local=False, *, figures=False, optics=False, sm
     optics adds one last column with the packed glass and brush of each object.
     smoke returns the puffs of smoke for that pass, and nothing else.
     """
+    if len(getattr(scene, "lamps", ())):
+        raise ValueError(LAMPS)  # neither renderer knows them, and the picture would not show it
     width = (18 if local else 15)+bool(optics)
     items = [item for item in scene.objects if hasattr(item.mesh, "smoke") == smoke]
     if not items:

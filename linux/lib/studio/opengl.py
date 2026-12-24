@@ -109,6 +109,8 @@ class OpenGLStudio(Export, HeadlessStudio):
             if (action == "render" and args.get("codec") == "hdr"
                     and b"// POST from the shot" in getattr(shot, "source", b"")):
                 raise Problem("codec", "This shot has a POST hook, which grades the SDR picture. Choose hevc10")
+            if getattr(shot, "only_mac", None):
+                raise Problem(*shot.only_mac)
             return shared(shot, action, args, revision)
         self.render = render
 

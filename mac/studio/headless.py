@@ -2,9 +2,10 @@
 from functools import partial
 
 from frame_rates import STUDIO_FPS
+from .flatten import LAMPS
 from .quality import CODECS, OPTIONS
 from .render import render
-from .schema import choice
+from .schema import Problem, choice
 
 
 class HeadlessStudio:
@@ -13,7 +14,13 @@ class HeadlessStudio:
     options["quality"] = choice("standard")
 
     def __init__(self, renderer, writer):
-        self.render = partial(render, renderer_type=renderer, writer=writer, resolve_settings=self.resolve)
+        self.draw = partial(render, renderer_type=renderer, writer=writer, resolve_settings=self.resolve)
+
+    def render(self, shot, action, args, revision):
+        """Draw, or name the field that this renderer does not know. A Python shot shows its lamps in flatten()."""
+        if shot.data.get("lamps"):
+            raise Problem("lamps", LAMPS)
+        return self.draw(shot, action, args, revision)
 
     def capabilities(self):
         return dict(codecs=self.codecs, presets=["standard"], frame_rates=list(STUDIO_FPS),
