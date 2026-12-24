@@ -1,6 +1,6 @@
 """Isolated launcher for Linux checkouts. Run via ./run.sh (or linux/run.sh).
 
-Modified 2026-12-24 by qxp1X, unofficial Linux work: doctor names the kind of device.
+Modified 2026-12-24 by qxp1X, unofficial Linux work: doctor names the kind of device, and previews can be logged.
 """
 import importlib.util
 from pathlib import Path
@@ -89,8 +89,9 @@ def main(args):
         return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
     if command in ("agent", "shot"):
         from studio.agent import main as agent
+        from studio.edit_log import logged
         from studio.opengl import OpenGLStudio
-        return agent(rest, script=command == "shot", backend=OpenGLStudio())
+        return agent(rest, script=command == "shot", backend=logged(OpenGLStudio()))
     if command == "core":
         from ashen_core.cli import main as core
         return core(rest)

@@ -41,6 +41,7 @@ libx264 is the default again. Before 24 December 2026 it was `auto`, which uses 
 
 - Figures from pictures on OpenGL and Warp: *Draw bodies with bones on renderers that do not bend them*
 - `bash run.sh` works without the permission to execute, for example after unpacking a ZIP on Windows
+- What an edit changed, one line of JSON for each preview with `ASHEN_EDIT_LOG=takes/edits.jsonl`: *Log what each edit changed in the picture on Linux when ASHEN_EDIT_LOG is set*
 
 ### Sound
 
@@ -67,15 +68,16 @@ Compared with embwl0x's commit `cd02b90`:
 
 | File | Change |
 | --- | --- |
-| `linux/gl.py`, `linux/main.py` | Device choice and messages |
+| `linux/gl.py`, `linux/main.py` | Device choice and messages. `main.py` also starts the edit log |
 | `linux/encode.py` | Encoder choice, test encode, colour tags, errors of FFmpeg |
 | `linux/lib/studio/export.py` | New. Settles the encoder before the first frame |
 | `linux/lib/studio/opengl.py` | Takes the encoder from `export.py` |
+| `linux/lib/studio/edit_log.py` | New. Compares a preview with the one before and writes the log |
 | `linux/lib/studio/film.py` | New. Adds the encoder to the names of film pieces and to the record |
 | `linux/lib/studio/speech.py` | New. Speech engines, approved voices and messages |
 | `linux/bridge.py` | `--encoder` and the device line |
 | `linux/run.sh`, `run.sh` | Help text, and the start without the permission to execute |
-| `linux/tests/` | New: `test_bones.py`, `test_devices.py`, `test_encoders.py`, `test_picture.py`, `test_speech.py`. Changed: `test_linux.py` |
+| `linux/tests/` | New: `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_picture.py`, `test_speech.py`. Changed: `test_linux.py` |
 | `gpu/kernels.py`, `gpu/backend.py` | Water reflections, sample positions and painted figures. Stops at lamps |
 | `gpu/studio_backend.py`, `gpu/test_backend.py` | Lamps and the message for shader hooks |
 | `mac/studio/flatten.py` | Bodies arrive bent by their bones. The Mac does not use this file |

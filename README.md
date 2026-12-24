@@ -62,6 +62,7 @@ This fork's choice of card and its NVIDIA encoding have been tried on one card, 
 | Movie encoding on NVIDIA cards (NVENC) | Off by default. Set `ASHEN_ENCODER=auto`, also for films and HEVC, or add `--encoder auto` to Bridge movies. It needs your distribution's `ffmpeg` package |
 | Safer export: an error instead of a shortened movie, no hang when FFmpeg prints many messages | Always on |
 | Spoken lines in English and Czech | `ASHEN_SPEECH=piper` or `espeak`. You [install the speech program](LINUX.md#spoken-lines) yourself |
+| For agents: what an edit changed in the scene, where in the picture and how long it took, as a line of JSON for each preview | Off by default. Set `ASHEN_EDIT_LOG=takes/edits.jsonl` |
 | [Figures brought in from a picture](PICTURES.md) | Put `shape: figure` in a scene. Bringing in a new picture still needs the Mac |
 | Starting from a copy without the permission to execute, such as a ZIP unpacked on Windows | `bash run.sh` instead of `./run.sh` |
 | Corrections to nirzaf's CUDA renderer: water reflections, pixel edges and the colours of painted figures | Always on in the [CUDA renderer](gpu/README.md), which has its own setup. Its light and metal are those of an older version and no longer match the OpenGL picture |

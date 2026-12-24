@@ -24,6 +24,9 @@ Use ./run.sh full --help for the available camera and output options.
   ./run.sh agent guide                       JSON scene and command guide
   ./run.sh agent preview start               Render a data-only scene
   ./run.sh agent serve                       Local MCP over stdio
+  ASHEN_EDIT_LOG=takes/edits.jsonl ./run.sh agent preview start
+                                             Also note what an edit changed, as a line of JSON.
+                                             The file names scene objects and your graphics card
 
   ./run.sh core render meridian --output takes/meridian.png
   ./run.sh core sequence mobile --frames 24 --fps 24 --output takes/mobile
