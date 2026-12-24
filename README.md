@@ -110,7 +110,7 @@ The code here is based on embwl0x's [Studio Sculpt](https://github.com/embwl0x/a
 
 Bridge also looks different from the Mac version, because Linux uses Nick's original OpenGL shaders. The full list is in [What differs from the Mac](LINUX.md#what-differs-from-the-mac).
 
-For a Mac, use [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). Its downloads, films and Mac guide are there. This fork leaves the Metal renderers as they are, but it changes shared Python code in `mac/studio/`: four files are edited and one is new. None of that has been tested on a Mac.
+For a Mac, use [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). Its downloads, films and Mac guide are there. This fork leaves the Metal renderers as they are, but it changes shared Python code in `mac/studio/`: six files are edited and one is new. The [list](LINUX-PORT.md#files-changed) says what for. None of that has been tested on a Mac.
 
 ## Render times
 
