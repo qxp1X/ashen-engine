@@ -222,6 +222,16 @@ class Studio(unittest.TestCase):
             args = {"scene": "start", "dry_run": True, **option}
             self.assertTrue(agent.tool_result("ashen_render", args, backend=backend)["isError"])
 
+    def test_mcp_plans_come_without_a_picture(self):
+        import json
+        from studio import agent
+        from studio.opengl import OpenGLStudio
+        for name in ("ashen_preview", "ashen_board", "ashen_render"):
+            reply = agent.tool_result(name, {"scene": "start", "dry_run": True}, backend=OpenGLStudio())
+            self.assertFalse(reply["isError"], reply)
+            self.assertEqual([part["type"] for part in reply["content"]], ["text"])
+            self.assertTrue(json.loads(reply["content"][0]["text"])["dry_run"])
+
 
 def lighting_stage():
     """A glossy floor meeting a wall, and a bright box resting on the floor. Box scales are half sizes."""

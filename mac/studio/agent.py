@@ -307,7 +307,7 @@ def tool_result(name, args, *, backend=None):
         action = name[6:]
         result = run(action, args, backend=backend, way="mcp")
         content = [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}]
-        if action in ("preview", "board", "bring", "sculpt"):
+        if action in ("preview", "board", "bring", "sculpt") and not result.get("dry_run"):  # a plan has no picture
             with Image.open(result["look" if action in ("bring", "sculpt") else "file"]) as im:
                 im.thumbnail((960, 720))
                 buf = BytesIO()
