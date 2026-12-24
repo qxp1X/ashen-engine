@@ -127,7 +127,8 @@ class Choice(Fake):
         self.fails("Bridge", "need OpenGL 3.3", result=Exception("0x3009"), found="OpenGL 2.1 on old card", require=330)
 
     def test_summary(self):
-        with patch.dict(os.environ, ASHEN_RENDERER="auto"):
+        # An earlier test of the suite may have looked for a Windows GPU in vain, which the line would mention.
+        with patch.dict(os.environ, ASHEN_RENDERER="auto"), patch.object(gl, "_windows", None):
             self.assertEqual(gl.summary(CPU), f"OpenGL · {CPU} · software · ASHEN_RENDERER=auto")
             self.assertIn("· hardware ·", gl.summary(GPU))
         self.assertTrue(gl.is_software("D3D12 (Microsoft Basic Render Driver)"))
