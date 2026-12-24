@@ -1,7 +1,7 @@
 """Ashen Core lighting adapted from mac/metal/Core.metal (Nick, Apache-2.0).
 Warp compiles these functions for CUDA or the explicit CPU reference device.
-Modified 2026-12-23 by qxp1X, unofficial Linux work: the mirror image, the
-sample pattern and painted figures follow linux/core.glsl.
+Modified 2026-12-24 by qxp1X, unofficial Linux work: the mirror image, the
+sample pattern and painted figures follow linux/core.glsl as of 23 December.
 """
 import warp as wp
 

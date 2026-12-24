@@ -1,7 +1,7 @@
 """Headless ray renderer for the shared Ashen scene and camera API.
 
-Modified 2026-12-23 by qxp1X, unofficial Linux work: world() uploads geometry
-for gpu/parity.py too, and keeps the materials of painted figures per corner.
+Modified 2026-12-24 by qxp1X, unofficial Linux work: world() keeps the materials
+of painted figures per corner, and a scene with lamps stops.
 """
 from hashlib import sha256
 from pathlib import Path

@@ -1,5 +1,7 @@
 # Ashen Core on NVIDIA GPUs
 
+Modified 2026-12-24 by qxp1X, unofficial Linux work: what differs from the OpenGL picture, and one more tested card.
+
 Run Core 0.1.0rc6 scenes, Python shots or the data-only Studio tools on a CUDA worker. The backend uses [NVIDIA Warp](https://pypi.org/project/warp-lang/1.20.1/) and runs without a desktop or window server. The existing Mac launcher, Bridge and both upstream release trees remain separate.
 
 ## Setup on a Linux worker
@@ -39,35 +41,13 @@ For a trusted local [Python shot](../STUDIO.md#python-shots), use `python -I -B 
 2. Warp builds a triangle acceleration structure on the selected device. The ray kernel evaluates direct light, shadow visibility, material highlights, procedural sky, fog and one planar reflection. Choose 1, 2 or 4 spatial samples per pixel. Ray shadows ignore the Metal shadow-map resolution.
 3. The renderer returns RGB8 to Studio for image output or streaming through FFmpeg. A higher sample count can soften jagged edges. Detail and realism still depend on geometry, animation, lighting and the shader.
 
-Use the standard SDR preset at all sizes, including 4K. The CLI and MCP expose samples and geometry options for this backend. Use the [Linux OpenGL backend](../LINUX.md#quality) for Film and High, or the Mac launcher for Film, Cinema, Master, MetalFX and HDR. This backend implements its own shading, and [a test](#parity-with-opengl) measures how far it is from the OpenGL renderer's. Metal-specific `COMMON`, `SKY`, `MOVE`, `MATERIAL`, `SURFACE` and `POST` hooks require the Mac or Linux OpenGL launcher. The two renderers can produce different images. Generated characters get plain matte materials, glass draws as a solid surface, area lights fall back to the sun direction, and smoke and focus are left out. A scene with `lamps` and a shot with shader hooks stop with a message. Bridge is outside the CUDA port. Pictures, letters, models, sculptures and [whole films](../FILMS.md) need the Mac, and pictures and films also draw with the Linux OpenGL launcher.
+Use the standard SDR preset at all sizes, including 4K. The CLI and MCP expose samples and geometry options for this backend. Use the [Linux OpenGL backend](../LINUX.md#quality) for Film and High, or the Mac launcher for Film, Cinema, Master, MetalFX and HDR. This backend implements its own shading, which [no longer matches](#how-it-differs-from-the-opengl-picture) the OpenGL renderer's. Metal-specific `COMMON`, `SKY`, `MOVE`, `MATERIAL`, `SURFACE` and `POST` hooks require the Mac or Linux OpenGL launcher. The two renderers can produce different images. Generated characters get plain matte materials, glass draws as a solid surface, area lights fall back to the sun direction, and smoke and focus are left out. A scene with `lamps` and a shot with shader hooks stop with a message. Bridge is outside the CUDA port. Pictures, letters, models, sculptures and [whole films](../FILMS.md) need the Mac, and pictures and films also draw with the Linux OpenGL launcher.
 
-## Parity with OpenGL
+## How it differs from the OpenGL picture
 
-`gpu/test_parity.py` draws four stills and compares them with pictures that the Linux OpenGL renderer drew. Without CUDA it takes under half a minute:
+Warp does not match the current Linux picture. Its light, metal and grain are those of an older Core shader. Since then the OpenGL renderer has gained metal and mirrors that show the scene, shadows from lamps and area lights, dusty air, wet floors, pictures and filters for detail finer than a pixel, and none of them was brought here. Scenes with metal differ most, also in `standard`. Finish a film with the renderer you started with.
 
-```sh
-python -I -B gpu/test_parity.py --device cpu
-```
-
-Rays through the scene first sort the pixels into classes, so that a difference in shading cannot pass for a soft shadow or an outline. It also stops when the pictures come from another version of `linux/core.glsl`.
-
-What stays different, by design:
-
-- **Shadow edges.** OpenGL looks shadows up in a map and blurs them over a few texels. Warp casts one ray per sample, so its edges are sharp at any distance.
-- **Reflections.** OpenGL reads them from a picture of half the size. Warp traces them at full size.
-- **Fine detail.** OpenGL fades grain, ripples and narrow highlights that are smaller than a pixel. Warp draws them as they are, and shades every sample. The pictures with one sample check the formulas themselves, so `gpu/reference.py` draws them with these filters taken out of the shader. The picture with four samples has them.
-- **Characters.** OpenGL shades skin, hair and eyes. The portrait is compared with plain materials on both sides.
-
-After a deliberate change to `linux/core.glsl`, make the same change in `gpu/kernels.py` and draw the pictures again with the OpenGL environment from `./run.sh setup`:
-
-```sh
-for scene in meridian halo portrait water; do
-    LIBGL_ALWAYS_SOFTWARE=1 .venv-linux/bin/python -I -B gpu/reference.py $scene gpu/references/$scene-1.png --samples 1
-done
-LIBGL_ALWAYS_SOFTWARE=1 .venv-linux/bin/python -I -B gpu/reference.py meridian gpu/references/meridian-4.png
-```
-
-To look at one still, `python -I -B gpu/parity.py halo gpu/references/halo-1.png --samples 1 --save FOLDER` prints the numbers and writes the picture, the differences and the classes.
+What still works: Core scenes, Python shots without hooks and data-only scenes, as stills, boards and movies, with sun shadows, the planar reflection, painted figures and figures with bones. `gpu/test_backend.py` checks the renderer by itself. The tests that compared it with OpenGL pixel by pixel were removed with the pictures they needed, on 24 December 2026.
 
 ## Validation scope
 
