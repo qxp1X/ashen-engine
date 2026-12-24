@@ -23,7 +23,7 @@ import parity
 # One sample puts both renderers on the pixel centre, so interiors have to agree to rounding.
 # Those pictures leave out OpenGL's filters for fine detail, see gpu/reference.py. meridian-4 has them.
 # The other limits sit a quarter to a third above what the shadow map (edge, shadow) and the
-# half-size reflection (mirror) cost when the references were drawn.
+# half-size reflection (mirror) cost when the references were drawn. Set them again with new ones.
 FORMULA = (.02, .001)
 
 
@@ -48,17 +48,17 @@ class Parity(unittest.TestCase):
         self.check("portrait", 1, interior=FORMULA, edge=FORMULA)
 
     def test_stone_shadow_and_sky(self):
-        self.check("meridian", 1, interior=FORMULA, edge=(.9, .05), shadow=(2.5, .14), mirror=(2.2, .31))
+        self.check("meridian", 1, interior=FORMULA, edge=(.6, .039), shadow=(1.2, .088), mirror=(2.1, .3))
 
     def test_metal_and_emission(self):
-        self.check("halo", 1, interior=FORMULA, edge=(1.8, .19), shadow=(3.7, .29))
+        self.check("halo", 1, interior=FORMULA, edge=(1.2, .11), shadow=(2, .145))
 
     def test_mirror_image_and_ripples(self):
-        self.check("water", 1, interior=FORMULA, edge=(.2, .01), mirror=(.5, .035))
+        self.check("water", 1, interior=FORMULA, edge=(.17, .0057), mirror=(.48, .03))
 
     def test_sample_pattern(self):
         """Warp shades every sample, OpenGL each surface once per pixel. Outlines still line up."""
-        self.check("meridian", 4, interior=(.5, .06), edge=(2.5, .28))
+        self.check("meridian", 4, interior=(.47, .04), edge=(2.3, .24))
 
 
 if __name__ == "__main__":
