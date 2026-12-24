@@ -4,6 +4,7 @@ A stand-in complains and then hands over to the real FFmpeg, so a movie that com
 
 Added 2026-12-24 by qxp1X, unofficial Linux work.
 """
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import shlex
@@ -26,6 +27,20 @@ LIMIT = 30  # seconds until a join counts as stuck
 NOISE = '/usr/bin/yes "a warning about this packet" | /usr/bin/head -n 11000 >&2'  # 300 kB, a pipe holds 64
 
 
+@contextmanager
+def limit(seconds, what):
+    """Stop what takes longer, so that a hang fails the test and not the whole run."""
+    def stop(*_):
+        raise TimeoutError(f"{what} still hangs after {seconds} seconds")
+    previous = signal.signal(signal.SIGALRM, stop)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
 class Joins(Fresh):
     def setUp(self):
         super().setUp()
@@ -45,16 +60,8 @@ class Joins(Fresh):
             exe.write_text(f'#!/bin/sh\ncase " $* " in *" pipe:0 "*)\n{body}\n;; esac\nexec {shlex.quote(self.real)} "$@"\n')
             exe.chmod(0o755)
             os.environ["PATH"] = f"{folder}{os.pathsep}{os.environ['PATH']}"
-
-        def stop(*_):
-            raise TimeoutError(f"join() still hangs after {LIMIT} seconds")
-        previous = signal.signal(signal.SIGALRM, stop)
-        signal.alarm(LIMIT)
-        try:
+        with limit(LIMIT, "join()"):
             media.join([self.movie], self.whole, self.sound if sound is None else sound)
-        finally:
-            signal.alarm(0)
-            signal.signal(signal.SIGALRM, previous)
 
     def nothing_left(self):
         self.assertEqual([p.name for p in self.folder.iterdir() if p.name.startswith((".media-", "whole"))], [])
@@ -80,8 +87,16 @@ class Joins(Fresh):
                 self.join('echo "no room" >&2\nexit 1', sound)
             self.nothing_left()
 
+    def test_a_full_disk_is_named_when_nothing_can_be_written_at_all(self):
+        """Temporary files are often on the disk that is full. The reason must not need one."""
+        full = """trap "" XFSZ; ulimit -f 0\necho "No space left on device" >&2\nexit 1"""
+        for sound in (self.sound, self.sound[:500]):
+            with self.assertRaisesRegex(RuntimeError, "could not join these movies. No space left on device$"):
+                self.join(full, sound)
+            self.nothing_left()
+
     def test_a_movie_without_all_of_its_sound_is_not_published(self):
-        with self.assertRaisesRegex(RuntimeError, "could not join these movies"):
+        with self.assertRaisesRegex(RuntimeError, "could not join these movies. It stopped before it had all of the sound.$"):
             self.join('for last; do :; done\necho movie >"$last"\nexit 0')
         self.nothing_left()
 

@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from threading import Thread
 
 import numpy as np
 
@@ -20,6 +21,7 @@ from studio.schema import Problem
 # FFmpeg's sound encoder overshoots hard hits. Without these tools it does so far less.
 AAC = ["-c:a","aac","-aac_tns","0","-aac_is","0","-aac_ms","0","-aac_pns","0"]
 START = ["ffmpeg","-nostdin","-hide_banner","-y","-protocol_whitelist","file,pipe"]
+SAID = 2000  # last bytes of FFmpeg's errors that are kept while it reads sound
 
 
 def run(args, level="error", **options):
@@ -121,6 +123,13 @@ def sound(path, rate=48000, *, start=0, seconds=np.inf):
     return np.frombuffer(raw, "<f4").reshape(-1,2).copy()
 
 
+def _listen(pipe, said):
+    """Keep the end of what FFmpeg says while it works. A full pipe would stop it, and a file needs room on the disk."""
+    while data := pipe.read1(65536):
+        said += data
+        del said[:-SAID]
+
+
 def join(paths, dest, sound=None):
     """Put movies end to end without touching a frame. `sound` is stereo at 48 kHz, whole or in blocks."""
     dest = Path(dest)
@@ -151,10 +160,11 @@ def join(paths, dest, sound=None):
             args += ["-tag:v","hvc1"]
         if dest.suffix.lower() in (".mp4",".mov"):
             args += ["-video_track_timescale",scale,"-movflags","+faststart"]
-        # A file takes all that FFmpeg says. A full pipe would stop it while it still has sound to read.
-        with tempfile.TemporaryFile() as said, subprocess.Popen(
-                [*START[:1],*START[2:],"-v","error",*map(str,args),str(staging)],
-                stdin=subprocess.PIPE, stderr=said) as movie:
+        with subprocess.Popen([*START[:1],*START[2:],"-v","error",*map(str,args),str(staging)],
+                              stdin=subprocess.PIPE, stderr=subprocess.PIPE) as movie:
+            said = bytearray()
+            listener = Thread(target=_listen, args=(movie.stderr,said), daemon=True)
+            listener.start()
             left, whole = round(ends[-1]*48000), False
             try:
                 for block in [sound] if isinstance(sound,np.ndarray) else sound if sound is not None else ():
@@ -177,9 +187,10 @@ def join(paths, dest, sound=None):
                 # What is left in the buffer cannot be sent, and leaving `with` would try again.
                 with suppress(BrokenPipeError):
                     movie.stdin.close()
-            movie.wait()
-            said.seek(0)
-            reason = said.read().decode(errors="replace").strip()
+                listener.join()  # it ends with FFmpeg
+            reason = said.decode(errors="replace").strip()
+            if not whole and not reason:
+                reason = "It stopped before it had all of the sound."
         if movie.returncode or not whole:
             raise RuntimeError("FFmpeg could not join these movies. "+reason[-300:])
 
