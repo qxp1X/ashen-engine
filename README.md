@@ -115,11 +115,6 @@ For a Mac, use [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). 
 - **[nirzaf](https://github.com/nirzaf)** wrote the first Linux renderer, its film and high qualities, and the CUDA renderer.
 - **[qxp1X](https://github.com/qxp1X)** made the additions in this fork. [LINUX-PORT.md](LINUX-PORT.md#what-this-fork-adds) lists them.
 
-The Linux version is the work of two contributors:
-
-- [nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA, and added its Film and High quality.
-- [qxp1X](https://github.com/qxp1X) made movies keep their color with FFmpeg 8 and got X11 displays working.
-
 Ashen Bridge 0.1.0rc6 artwork © 2026 Nick, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), supplied without warranty. This also applies to the artwork visible in the Bridge pictures in `docs/`, which embwl0x rendered in Metal. The fictional terrain is adapted from U.S. Geological Survey 3DEP n44w111 20250122. No endorsement is implied.
 
 ## Licences

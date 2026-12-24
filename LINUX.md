@@ -285,4 +285,4 @@ Only the [Warp renderer](gpu/README.md) still stops at `lamps` and shader hooks.
 
 ## Who made it
 
-[nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA ([pull request 3](https://github.com/embwl0x/ashen-engine/pull/3)) and added Film and High quality ([4](https://github.com/embwl0x/ashen-engine/pull/4)). [qxp1X](https://github.com/qxp1X) made movies keep their color tags with FFmpeg 8 ([5](https://github.com/embwl0x/ashen-engine/pull/5)) and got X11 displays working ([6](https://github.com/embwl0x/ashen-engine/pull/6)). To help, read the [contributing guide](CONTRIBUTING.md).
+[LINUX-PORT.md](https://github.com/qxp1X/ashen-engine/blob/main/LINUX-PORT.md#who-made-what) says who made what.
