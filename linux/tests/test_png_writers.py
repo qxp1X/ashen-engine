@@ -1,4 +1,7 @@
-"""PNG writers of the Bridge flight. Nothing here draws: a stand-in hands ready frames to Core's own loop."""
+"""PNG writers of the Bridge flight. Nothing here draws: a stand-in hands ready frames to Core's own loop.
+
+Added 2026-12-24 by qxp1X, unofficial Linux work.
+"""
 from contextlib import redirect_stderr, redirect_stdout
 import errno
 import io

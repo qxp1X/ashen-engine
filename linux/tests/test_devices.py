@@ -1,4 +1,7 @@
-"""Choosing a GPU or software rendering. Mocked, except Headless, which uses Mesa llvmpipe."""
+"""Choosing a GPU or software rendering. Mocked, except Headless, which uses Mesa llvmpipe.
+
+Added 2026-12-23 by qxp1X, unofficial Linux work.
+"""
 from contextlib import redirect_stderr
 import io
 import json

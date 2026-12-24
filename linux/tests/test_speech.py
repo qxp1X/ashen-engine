@@ -1,6 +1,8 @@
 """Checks for spoken lines. Run with ./run.sh test.
 
 Small scripts stand in for Piper and eSpeak NG, so no test needs an engine, a voice or a network.
+
+Added 2026-12-23 by qxp1X, unofficial Linux work.
 """
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib

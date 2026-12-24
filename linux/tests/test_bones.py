@@ -1,4 +1,7 @@
-"""Checks for bodies that bend by their bones, drawn by renderers whose GPU does not bend them."""
+"""Checks for bodies that bend by their bones, drawn by renderers whose GPU does not bend them.
+
+Added 2026-12-24 by qxp1X, unofficial Linux work.
+"""
 import unittest
 from unittest.mock import Mock, patch
 

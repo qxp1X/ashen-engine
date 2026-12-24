@@ -2,6 +2,8 @@
 
 Real encodes use libx264 and libx265 on the CPU. Everything about NVENC runs against small shell
 scripts that answer like FFmpeg, so no test needs or touches a graphics card.
+
+Added 2026-12-23 by qxp1X, unofficial Linux work.
 """
 from contextlib import redirect_stderr
 import io

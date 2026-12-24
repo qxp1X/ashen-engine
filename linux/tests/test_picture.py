@@ -1,6 +1,8 @@
 """Checks of this fork that hold embwl0x's Linux picture to the Mac's plans, data and materials.
 
 Plans, Columns and Source draw nothing.
+
+Added 2026-12-24 by qxp1X, unofficial Linux work.
 """
 from collections import Counter
 from contextlib import redirect_stdout

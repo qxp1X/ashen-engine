@@ -1,4 +1,7 @@
-"""Checks for the flicker measurement. Nothing here draws or encodes: a script answers like FFmpeg."""
+"""Checks for the flicker measurement. Nothing here draws or encodes: a script answers like FFmpeg.
+
+Added 2026-12-24 by qxp1X, unofficial Linux work.
+"""
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json

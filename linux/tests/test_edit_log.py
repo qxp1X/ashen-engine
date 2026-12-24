@@ -1,4 +1,7 @@
-"""Checks for the log of what an edit changed. Nothing here draws: a stand-in paints one square per picture."""
+"""Checks for the log of what an edit changed. Nothing here draws: a stand-in paints one square per picture.
+
+Added 2026-12-24 by qxp1X, unofficial Linux work.
+"""
 from contextlib import redirect_stderr
 from io import StringIO
 import json
