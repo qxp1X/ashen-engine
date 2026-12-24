@@ -181,6 +181,7 @@ Pictures were made in software only, up to 640 × 360. Its tests also pass on an
 - At most four surfaces of glass count for one pixel, for example both walls of one bottle or two panes.
 - Smoke behind glass shows through it. The mirror image in water draws glass as `tint`.
 - Glass casts a full shadow. Rough glass does not blur the view.
+- What a `SURFACE` hook does to glass does not show where you see that glass through other glass. The Mac has the same limit.
 - Glass edges narrower than a pixel can show single bright dots.
 
 It takes time without a graphics card, most of all with 4 samples. `--quality film --samples 1` smooths the glass for less.
