@@ -17,11 +17,12 @@ This is an unofficial community fork for Linux and WSL, published at <https://gi
 
 **The picture on Linux is embwl0x's and nirzaf's.** This fork draws with their shader and renderer unchanged. Its own film, lens, character, glass, smoke and lamp options, and 10-bit and HDR movies, were removed on 24 December 2026, when theirs arrived. [What to use instead](LINUX.md#if-you-used-an-earlier-version-of-this-fork).
 
-Each line ends with the subject of its commit.
+Two fixes that began here are now part of embwl0x's version: complete colour tags in movies written by FFmpeg 8 ([#5](https://github.com/embwl0x/ashen-engine/pull/5)) and drawing through an X display with `ASHEN_GL_BACKEND=x11` ([#6](https://github.com/embwl0x/ashen-engine/pull/6)).
+
+Each line below ends with the subject of its commit.
 
 ### Devices
 
-- X11: *Open the X display when ASHEN_GL_BACKEND is x11*
 - GPU or software, with `ASHEN_RENDERER`: *Choose GPU or software rendering on Linux and say what is missing*
 - Windows GPU under WSL2: *Reach the Windows GPU on WSL and fall back to llvmpipe with the reason*
 - Bridge: *Show the rendering mode in Bridge and explain it in the Linux help* and *Name the device once in Bridge on WSL*
@@ -32,7 +33,6 @@ HEVC on the processor is embwl0x's. This fork adds:
 
 - NVIDIA encoding, when asked: *Encode movies on an NVIDIA card when asked* and *Say why NVENC did not work, in the words of a real card*
 - Only whole movies, also when FFmpeg writes many messages: *Stop with an error when FFmpeg does not finish a movie*
-- Colour tags with FFmpeg 8: *Keep colour tags in movies written by FFmpeg 8*
 - One encoder for all pieces of a film: *Keep the pieces of a film to one encoder*
 
 libx264 is the default again. Before 24 December 2026 it was `auto`, which uses an NVIDIA card if a test encode works.
@@ -52,6 +52,14 @@ libx264 is the default again. Before 24 December 2026 it was `auto`, which uses 
 - Lamps, which Warp does not draw: *Stop at lamps and MATERIAL instead of drawing without them*
 
 Warp no longer matches the OpenGL picture, which has changed since. The comparison of the two was removed. [What differs](gpu/README.md#how-it-differs-from-the-opengl-picture)
+
+## What does not work on Linux
+
+**Studio Places needs a Mac.** Places turns a whole picture into layers a camera can fly through. On Linux, `./run.sh agent bring PICTURE` and scenes with `"shape": "place"` stop with a message, including the bundled `citadel` example. The step that paints in what each object hid and sharpens the layers runs in the Mac's native library, and the OpenGL renderer does not yet draw those layers in the picture's own light or move them. Finding objects, joints and eyes automatically uses Apple's Vision framework, which has no Linux version. A finished `reading.json` does not get around this, because the layers are built from it on the machine that renders.
+
+Camera roll, up to 128 subframes and formula-based shot lengths from the same release work on Linux.
+
+[Everything else that differs](LINUX.md#what-differs-from-the-mac)
 
 ## Files changed
 

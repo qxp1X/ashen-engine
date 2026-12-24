@@ -235,6 +235,8 @@ On an RTX 5060 through WSL2 (Intel Core i5-14400F, 23 December 2026, other work 
 - Letters that stand in the scene, `s.text` and the shape `text`, need the Mac. Use `s.title`, or a picture of the words with `s.picture`.
 - `./run.sh agent film` and `watch` work as on the Mac. The [NVIDIA backend](gpu/README.md) draws single shots only.
 - [Bringing in a picture](PICTURES.md), as a figure or a place, or a [3D model](MODELS.md) and [sculpting](SCULPTING.md) need the Mac. A figure that was brought in from a picture also bends, moves and draws here.
+- [Studio Places](https://github.com/qxp1X/ashen-engine/blob/main/LINUX-PORT.md#what-does-not-work-on-linux) stops with a message, also for the bundled `citadel`.
+- Pictures on panels, `s.picture` and the shape `picture`, need a graphics card. Mesa's llvmpipe (26.0.8) draws the panel without its picture.
 - Dialogue uses [Piper or eSpeak NG](#spoken-lines) instead of the macOS voice, and is off by default.
 - Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with the standard, film and high presets and `--geometry auto` or `--geometry original`. Ray-traced lighting, the cinema and master presets, HDR and MetalFX are Metal only; high is the closest Linux setting.

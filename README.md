@@ -60,12 +60,13 @@ This fork's choice of card and its NVIDIA encoding have been tried on one card, 
 | --- | --- |
 | Drawing on the Windows graphics card under WSL2, through Mesa's d3d12 driver | On by default. `ASHEN_RENDERER=auto` uses a card if it can, `gpu` stops if there is none, `software` always uses the processor |
 | Movie encoding on NVIDIA cards (NVENC) | Off by default. Set `ASHEN_ENCODER=auto`, also for films and HEVC, or add `--encoder auto` to Bridge movies. It needs your distribution's `ffmpeg` package |
-| Safer export: an error instead of a shortened movie, no hang when FFmpeg prints many messages, complete colour tags with FFmpeg 8 | Always on |
-| Drawing through an X display | `ASHEN_GL_BACKEND=x11` |
+| Safer export: an error instead of a shortened movie, no hang when FFmpeg prints many messages | Always on |
 | Spoken lines in English and Czech | `ASHEN_SPEECH=piper` or `espeak`. You [install the speech program](LINUX.md#spoken-lines) yourself |
 | [Figures brought in from a picture](PICTURES.md) | Put `shape: figure` in a scene. Bringing in a new picture still needs the Mac |
 | Starting from a copy without the permission to execute, such as a ZIP unpacked on Windows | `bash run.sh` instead of `./run.sh` |
 | Corrections to nirzaf's CUDA renderer: water reflections, pixel edges and the colours of painted figures | Always on in the [CUDA renderer](gpu/README.md), which has its own setup. Its light and metal are those of an older version and no longer match the OpenGL picture |
+
+Two fixes that began here are now part of embwl0x's version: complete colour tags in movies written by FFmpeg 8 ([#5](https://github.com/embwl0x/ashen-engine/pull/5)) and drawing through an X display with `ASHEN_GL_BACKEND=x11` ([#6](https://github.com/embwl0x/ashen-engine/pull/6)).
 
 **If you used this fork before 24 December 2026:** movies were then encoded with `auto`, on an NVIDIA card if one worked. The default is now `libx264`, on the processor. The fork's own picture options (`--figures`, `--area-light`, `--glass`, `--smoke`) and its 10-bit and HDR movies are gone from here and stay on the [`linux-all`](https://github.com/qxp1X/ashen-engine/tree/linux-all) branch. [What to use instead](LINUX.md#if-you-used-an-earlier-version-of-this-fork).
 
@@ -83,6 +84,12 @@ Higher PSNR and SSIM mean closer to the source. The NVENC file is 9 % larger, so
 ## What differs from the Mac
 
 Ray-traced light, the Mac's `cinema` and `master` presets, HDR, sculpting, cloth, letters that stand in the scene and bringing in pictures or 3D models need the Mac. On Linux, `high` stands in for `cinema` with reflections and bounced light taken from what is on screen. Bridge looks different too, because Linux runs Nick's original OpenGL shaders. The [Linux guide](LINUX.md#what-differs-from-the-mac) has the full list.
+
+**Studio Places needs a Mac.** Places turns a whole picture into layers a camera can fly through. On Linux, `./run.sh agent bring PICTURE` and scenes with `"shape": "place"` stop with a message, including the bundled `citadel` example. The step that paints in what each object hid and sharpens the layers runs in the Mac's native library, and the OpenGL renderer does not yet draw those layers in the picture's own light or move them. Finding objects, joints and eyes automatically uses Apple's Vision framework, which has no Linux version. A finished `reading.json` does not get around this, because the layers are built from it on the machine that renders.
+
+Camera roll, up to 128 subframes and formula-based shot lengths from the same release work on Linux.
+
+Pictures on panels need a graphics card. Mesa's llvmpipe (26.0.8) draws the panel without its picture, in embwl0x's version too.
 
 For a Mac, use [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). This fork leaves the Metal renderers as they are, but in the shared Python code in `mac/studio/` it edits four files and adds one. The [list](LINUX-PORT.md#files-changed) says what for. None of that has been tested on a Mac.
 
