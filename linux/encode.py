@@ -9,8 +9,8 @@ ASHEN_ENCODER or --encoder picks the encoder. auto uses an NVIDIA card (NVENC) i
 short test encode works and the CPU otherwise. A HEVC movie gets the HEVC encoder of
 the same kind: libx265 for libx264 and hevc_nvenc for h264_nvenc.
 
-Modified 2026-12-24 by qxp1X, unofficial Linux work: the encoder choice, colour tags for FFmpeg 8
-and an error when FFmpeg does not finish a movie.
+Modified 2026-12-24 by qxp1X, unofficial Linux work: the encoder choice and an error
+when FFmpeg does not finish a movie.
 """
 import argparse
 from contextlib import suppress
@@ -87,13 +87,14 @@ def bitrate(width, height, fps):
 
 
 def command(exe, encoder, destination, fps, width, height):
+    codec = "prores" if encoder == "prores_ks" else "mp4"
     base = [exe, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-framerate", str(fps),
             "-i", "pipe:0", "-an", "-map_metadata", "-1"]
     # Tag the frames themselves. FFmpeg 8 ignores -color_primaries and -color_trc on the output.
     scale = ("scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,"
              "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709")
-    if encoder == "prores_ks":
+    if codec == "prores":
         return base + ["-vf", scale + ",format=yuv422p10le", "-c:v", "prores_ks", "-profile:v", "2",
                        "-vendor", "apl0", "-f", "mov", str(destination)]
     rate = bitrate(width, height, fps)

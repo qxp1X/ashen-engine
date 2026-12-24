@@ -67,7 +67,7 @@ Compared with embwl0x's commit `64ffce6`:
 | `linux/lib/studio/speech.py` | New. Speech engines, approved voices and messages |
 | `linux/bridge.py` | `--encoder` and the device line |
 | `linux/run.sh`, `run.sh` | Help text, and the start without the permission to execute |
-| `linux/tests/` | New: `test_bones.py`, `test_encode.py`, `test_gl.py`, `test_picture.py`, `test_speech.py`. Changed: `test_linux.py` |
+| `linux/tests/` | New: `test_bones.py`, `test_devices.py`, `test_encoders.py`, `test_picture.py`, `test_speech.py`. Changed: `test_linux.py` |
 | `gpu/kernels.py`, `gpu/backend.py` | Water reflections, sample positions and painted figures. Stops at lamps |
 | `gpu/studio_backend.py`, `gpu/test_backend.py` | Lamps and the message for shader hooks |
 | `mac/studio/flatten.py` | Bodies arrive bent by their bones. The Mac does not use this file |

@@ -23,7 +23,7 @@ registered with libglvnd, so EGL quietly falls back to llvmpipe. nvidia_egl_hint
 spots that case and says how to register it (found by halthinks/ashen-engineX).
 
 Modified 2026-12-24 by qxp1X, unofficial Linux work: the choice of the device,
-the Windows GPU, X11 and messages that say what is missing.
+the Windows GPU and messages that say what is missing.
 """
 import ctypes
 import functools
@@ -44,9 +44,14 @@ LIBRARIES = {"libegl": "libEGL.so.1", "libgl": "libGL.so.1"}
 PACKAGES = {"libEGL.so.1": "libegl1 (Debian, Ubuntu) or mesa-libEGL (Fedora)",
             "libGL.so.1": "libgl1 (Debian, Ubuntu) or mesa-libGL (Fedora)"}
 DRIVERS = "libgl1-mesa-dri (Debian, Ubuntu) or mesa-dri-drivers (Fedora)"
-_original = moderngl.create_standalone_context
+_moderngl = moderngl.create_standalone_context
 _windows = None  # Outcome of the one d3d12 attempt per process: "" worked, otherwise why not.
+_announce = False  # Name the device once, after that attempt.
 quiet = False    # doctor prints the device itself.
+
+
+class WrongDevice(RuntimeError):
+    """A context that works, but not on the kind of device that was asked for."""
 
 
 def mode():
@@ -104,7 +109,7 @@ def try_windows_gpu(require):
     os.environ["GALLIUM_DRIVER"] = "d3d12"
     _windows = ""
     try:
-        context = _original(require=require, **{**settings(), "backend": "egl", **LIBRARIES})
+        context = _moderngl(require=require, **{**settings(), "backend": "egl", **LIBRARIES})
     except Exception as exc:
         _windows = windows_reason(exc)
     else:
@@ -226,42 +231,57 @@ def advice(name):
     return "Check the GPU driver, access to /dev/dri/renderD*, and ASHEN_EGL_DEVICE if there are several devices."
 
 
-@functools.wraps(_original)
-def create_standalone_context(*args, **kwargs):
+def choose(require):
+    """Prepare the kind of device ASHEN_RENDERER asks for, before Mesa is asked for a context."""
+    global _announce
     choice = mode()
-    require = kwargs.get("require") or 330
-    first = choice != "software" and _windows is None and windows_gpu()
+    _announce = choice != "software" and _windows is None and windows_gpu()
     if choice == "software":
         force_software()
-    elif first:
+    elif _announce:
         try_windows_gpu(require)
+    elif _windows == "":
+        os.environ.setdefault("GALLIUM_DRIVER", "d3d12")
     if choice == "gpu" and _windows:
         raise RuntimeError(f"ASHEN_RENDERER=gpu, but the Windows GPU is not available. {_windows}.")
+
+
+@functools.wraps(_moderngl)
+def _original(*args, **kwargs):
+    """ModernGL's own function, and an error if the device is not of the kind that was asked for."""
+    context, choice = _moderngl(*args, **kwargs), mode()
+    name = context.info["GL_RENDERER"]
+    if _announce and not quiet:
+        print(summary(name), file=sys.stderr, flush=True)
+    if choice == "auto" or is_software(name) == (choice == "software"):
+        return context
+    context.release()
+    if choice == "gpu":
+        raise WrongDevice(f"ASHEN_RENDERER=gpu, but OpenGL offers only {name}, a software rasteriser. "
+                          f"{advice(name)}")
+    raise WrongDevice(f"ASHEN_RENDERER=software, but OpenGL returned {name}. Set the variable before "
+                      "the first context of the process and check that Mesa is installed.")
+
+
+@functools.wraps(_original)
+def create_standalone_context(*args, **kwargs):
+    require = kwargs.get("require") or 330
+    choose(require)
     for key, value in settings().items():
         kwargs.setdefault(key, value)
     egl = kwargs["backend"] == "egl"
     if not egl:
         del kwargs["backend"]  # glcontext only knows the name egl and uses X11 without one.
     try:
-        context = _original(*args, **kwargs)
+        return _original(*args, **kwargs)
+    except WrongDevice:
+        raise
     except Exception as exc:
         if egl:
-            message = explain(exc, require, kwargs.get("device_index", 0))
-        else:
-            message = (f"Could not create an OpenGL context on the X display ({exc}). "
-                       "Check DISPLAY, or unset ASHEN_GL_BACKEND to render without one.")
-        raise RuntimeError(message) from exc
-    name = context.info["GL_RENDERER"]
-    if first and not quiet:
-        print(summary(name), file=sys.stderr, flush=True)
-    if choice == "auto" or is_software(name) == (choice == "software"):
-        return context
-    context.release()
-    if choice == "gpu":
-        raise RuntimeError(f"ASHEN_RENDERER=gpu, but OpenGL offers only {name}, a software rasteriser. "
-                           f"{advice(name)}")
-    raise RuntimeError(f"ASHEN_RENDERER=software, but OpenGL returned {name}. Set the variable before "
-                       "the first context of the process and check that Mesa is installed.")
+            raise RuntimeError(
+                explain(exc, require, kwargs.get("device_index", 0))) from exc
+        raise RuntimeError(f"Could not create an OpenGL context on the X display ({exc}). "
+                           "Check DISPLAY, or unset ASHEN_GL_BACKEND to render without one.") from exc
 
 
 def install():
