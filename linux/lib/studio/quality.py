@@ -23,7 +23,7 @@ OPTIONS = {key: value for key, value in _metal.OPTIONS.items() if key != "scale"
 OPTIONS["quality"] = {**choice(*PRESETS), "description":
                       "Film, the default, has shutter motion, antialiasing, bloom and detail in linear light. Standard is one "
                       "raster pass. High adds screen-space ambient occlusion, reflections and one diffuse bounce to film."}
-OPTIONS["subframes"] = {**number(1, 32, "integer"), "description":
+OPTIONS["subframes"] = {**number(1, 128, "integer"), "description":
                         "Scene samples per frame, combined in linear light. From 12 up each needs one sample a pixel and they smooth the edges together."}
 OPTIONS["lighting"] = {**choice("raster", "reflections", "gi"), "description":
                        "On Linux, reflections and gi are screen-space passes: occlusion and on-screen reflections, and for gi one "

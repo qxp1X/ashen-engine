@@ -123,15 +123,29 @@ def read(path):
 
 # The list of shots.
 
-def tell(text, name, other):
-    """A constant that a Python shot sets, without running it."""
-    for node in ast.parse(text).body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == name for t in node.targets):
-            try:
-                return ast.literal_eval(node.value)
-            except ValueError:
-                return None
-    return other
+def tell(file):
+    """How long a Python shot is, and its shape. Plain values are read from its text. For anything else the shot is asked."""
+    told = {"DURATION": 4, "ASPECT": "wide"}
+    try:
+        for node in ast.parse(file.read_text()).body:
+            if isinstance(node, ast.Assign) and [getattr(q, "id", "") in told for q in node.targets] == [True]:
+                told[node.targets[0].id] = ast.literal_eval(node.value)
+            elif any(getattr(n, "name", "") in ("*", *told) or getattr(n, "id", "") in told and isinstance(n.ctx, ast.Store)
+                     for n in ast.walk(node)):
+                raise ValueError
+        return tuple(told.values())
+    except SyntaxError:
+        raise
+    except ValueError:
+        done = subprocess.run(python(f"length; length({str(file)!r})"), capture_output=True, text=True)
+    if done.returncode:
+        raise ValueError((done.stderr.strip().splitlines() or ["The shot did not start"])[-1])
+    return tuple(json.loads(done.stdout.strip().splitlines()[-1]))
+
+
+def length(file):
+    from .direct import Script
+    print(json.dumps(list(Script(file).data.values())))
 
 
 class Film:
@@ -207,11 +221,12 @@ class Film:
             one.update(kind="movie", file=str(file))
         elif kind == ".py":
             file = self.find(scene, path+".scene")
-            text = file.read_text()
             try:
-                whole, one["aspect"] = tell(text, "DURATION", 4), tell(text, "ASPECT", "wide")
+                whole, one["aspect"] = tell(file)
             except SyntaxError as exc:
                 raise Problem(path+".scene", f"{file.name} line {exc.lineno}: {exc.msg}") from None
+            except ValueError as exc:
+                raise Problem(path+".scene", f"{file.name}: {exc}") from None
             one.update(kind="shot", file=str(file))
         else:
             from .agent import decode, load, merge, own_pictures
@@ -358,6 +373,8 @@ class _Drawn:
         with redirect_stdout(sys.stderr):
             shot = Script(draw["file"]) if draw["kind"] == "shot" else Shot(draw["data"])
         look = dict(draw["look"])
+        if getattr(shot, "places", None) and look.get("subframes") == 24:
+            look["subframes"] = 48                                             # as many as the glow round a thing cut from a picture wants
         if getattr(shot, "has_focus", False) and look.get("subframes", 4) > 1:
             look.setdefault("aperture", 6)
         plan, settings = resolve(dict(look, codec=job["codec"]), "render", job["name"], w, h, 1, job["fps"])
@@ -787,6 +804,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     if not now and "failed" in done and done.get("film") in (None, key):      # it failed while nobody waited
         told(note, done)
     fresh = done.get("film") == key and film.movie.is_file() and all(p.good() for p in film.pieces()) and max((f.stat().st_mtime for f in film.heard), default=0) <= film.movie.stat().st_mtime
+    started = None
     if not now and not fresh:
         mine = read(folder/"pieces"/"made.json").get("files", [])
         for out in (film.movie, *film.copies.values()):
@@ -795,12 +813,12 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         write(folder/"pieces"/"made.json", {"files": sorted({*mine, film.movie.name, *(c.name for c in film.copies.values())})})
         note.unlink(missing_ok=True)
         with (folder/"pieces"/"lead.txt").open("w") as log:
-            subprocess.Popen(python(f"lead; lead({str(folder)!r}, {'final' if final else 'draft'!r}, {local})"), stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+            started = subprocess.Popen(python(f"lead; lead({str(folder)!r}, {'final' if final else 'draft'!r}, {local})"), stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
         time.sleep(.3)
     until = time.time()+(wait if wait is not None else 40 if way == "mcp" else 90)
     while not (done := read(note)) and time.time() < until:
         time.sleep(.2)
-        if not running(folder) and not read(note):
+        if not running(folder) and not read(note) and (started is None or started.poll() is not None):
             time.sleep(.6)
             if not running(folder) and not read(note):
                 raise Problem("film", f"Drawing stopped early. See {folder/'pieces'/'lead.txt'}")

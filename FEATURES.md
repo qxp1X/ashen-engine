@@ -9,6 +9,7 @@
 | A scene built from shapes, camera moves or precise edits | JSON through the CLI or [17 MCP tools](STUDIO.md#all-17-tools) | [Minimal scene](examples/start.json) · [Animated scene](examples/halo.json) |
 | A whole film of several shots, with music, titles and copies to share | [One command, repeated](FILMS.md). It draws, joins, scores and watches the film, and says what a person would notice. | `./run.sh agent film lightkeeper` |
 | To know how a movie looks and sounds without playing it | [One picture of the whole movie, and what stands out](FILMS.md#watch-any-movie) | `./run.sh agent watch movie.mp4` |
+| A whole picture turned into a place the camera flies through, with the people in it breathing and blinking | [A picture as a place](PICTURES.md#a-whole-picture-as-a-place) | `./run.sh agent bring citadel` |
 | A drawing or photo turned into a figure that walks, waves or dances | [One command, repeated](PICTURES.md) | `./run.sh agent bring fox` |
 | A model made in Blender, Maya or bought in a store, up to millions of polygons, with its pictures, bones, clips and face shapes | [Bring in its `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply` file](MODELS.md) | `./run.sh agent bring robot.glb` |
 | A lifelike person, an animal or any object made from scratch, standing, walking or flying | [Sculpt it with one command, repeated](SCULPTING.md) | `./run.sh agent sculpt sam --start person` |
@@ -64,6 +65,7 @@ For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent
 | Technique | Controls |
 | --- | --- |
 | [People](CHARACTERS.md) | `person` in JSON or `s.person()` in Python. Adjust build, waist, muscle volume, leg length and stride. Animate grips, wrists, gaze and expression. Inspect feet and timing with `agent inspect`. |
+| [Places from pictures](PICTURES.md#a-whole-picture-as-a-place) | `place` in JSON or `s.place()` in Python. Depth, hidden parts painted in, seven camera moves and seven kinds of life. |
 | [Figures from pictures](PICTURES.md) | `figure` in JSON or `s.bring()` in Python. Fourteen moves that add up, single joints with `pose`, and the light of the picture or of the scene. |
 | [Sculptures](SCULPTING.md) | `sculpture` in JSON or `s.sculpt()` in Python. Solid shapes from plain strokes with skin, eyes, hair, fur, hanging cloth, scales and hard edges. Bones are found from the strokes, so it takes the same `do`, `pose` and `life` as a figure. |
 | [Models from other programs](MODELS.md) | `model` in JSON or `s.model()` in Python. Clips that follow or blend into each other, face shapes, single bones with `pose`, crowds, and materials you can set by name. |

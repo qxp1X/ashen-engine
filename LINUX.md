@@ -20,7 +20,7 @@ cd ashen-engine
 ./run.sh agent preview start --quality film
 ```
 
-embwl0x also offers the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/download/studio-crew/Ashen-Linux-Engine.tar.gz) as a 4 MB download. It draws the same pictures, but has neither Bridge nor [what this fork adds](https://github.com/qxp1X/ashen-engine/blob/main/LINUX-PORT.md#what-this-fork-adds).
+embwl0x also offers the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/download/studio-places/Ashen-Linux-Engine.tar.gz) as a 4 MB download. It draws the same pictures, but has neither Bridge nor [what this fork adds](https://github.com/qxp1X/ashen-engine/blob/main/LINUX-PORT.md#what-this-fork-adds).
 
 On Linux `./run.sh` hands over to [linux/run.sh](linux/run.sh). The launcher creates `.python/`, `.venv-linux/`, `.build/` and `takes/` locally. It installs CPython 3.14.11 and the hash-locked packages in [linux.lock](linux.lock): the versions pinned by the original Bridge kit (Pillow, NumPy, SciPy, ModernGL and glcontext) plus imageio-ffmpeg, which bundles the FFmpeg used for MP4 export. `./run.sh setup` and `./run.sh doctor` print the OpenGL device and render a small shadowed test scene. `./run.sh test` runs the Linux checks on the device that Ashen would draw with. `ASHEN_RENDERER=software ./run.sh test` is the reference run.
 
@@ -234,7 +234,7 @@ On an RTX 5060 through WSL2 (Intel Core i5-14400F, 23 December 2026, other work 
 - High stands in for cinema with screen-space passes, so mirrors, glass and lit rooms look different from the Mac's traced rays.
 - Letters that stand in the scene, `s.text` and the shape `text`, need the Mac. Use `s.title`, or a picture of the words with `s.picture`.
 - `./run.sh agent film` and `watch` work as on the Mac. The [NVIDIA backend](gpu/README.md) draws single shots only.
-- [Bringing in a picture](PICTURES.md) or a [3D model](MODELS.md) and [sculpting](SCULPTING.md) need the Mac. A figure that was brought in from a picture also bends, moves and draws here.
+- [Bringing in a picture](PICTURES.md), as a figure or a place, or a [3D model](MODELS.md) and [sculpting](SCULPTING.md) need the Mac. A figure that was brought in from a picture also bends, moves and draws here.
 - Dialogue uses [Piper or eSpeak NG](#spoken-lines) instead of the macOS voice, and is off by default.
 - Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with the standard, film and high presets and `--geometry auto` or `--geometry original`. Ray-traced lighting, the cinema and master presets, HDR and MetalFX are Metal only; high is the closest Linux setting.

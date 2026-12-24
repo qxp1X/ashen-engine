@@ -6,6 +6,7 @@ record per object, and the GPU places, shades and traces the shared meshes.
 """
 import ctypes as ct
 from copy import copy
+from dataclasses import replace
 from functools import cache, lru_cache, partial
 from hashlib import sha256
 from itertools import product
@@ -286,8 +287,8 @@ class Renderer:
         self._hdr = hdr
         self._gi = gi_samples if lighting == "gi" else 0
         self._exposure = 2.0**exposure
-        if type(subframes)!=int or not 1<=subframes<=32 or not 0<=aperture<=150:
-            raise ValueError("Use 1–32 subframes and a lens opening from 0 to 150 mm")
+        if type(subframes)!=int or not 1<=subframes<=128 or not 0<=aperture<=150:
+            raise ValueError("Use 1–128 subframes and a lens opening from 0 to 150 mm")
         if (aperture and subframes<2) or (focus is not None and (not aperture or not .001<=focus<=10000)):
             raise ValueError("Lens focus requires a positive aperture and multiple subframes")
         if not 0<=detail<=1 or (bloom is not None and not 0<=bloom<=1):
@@ -558,8 +559,9 @@ class Renderer:
                     scene.area_position = tuple(between(first.area_position, last.area_position))
                 if None not in focus:
                     scene.focus_m = float(between(*focus))
-                camera = Camera(tuple(between(a.eye, b.eye)), tuple(between(a.target, b.target)),
-                                float(between(a.fov, b.fov)), a.near, a.far)
+                lean = {"roll": float(between(a.roll, b.roll))} if hasattr(a, "roll") else {}
+                camera = replace(a, eye=tuple(between(a.eye, b.eye)), target=tuple(between(a.target, b.target)),
+                                 fov=float(between(a.fov, b.fov)), **lean)
                 result = self._sample(scene, camera, shadows, i, frame_time, geometry, k, i*stride % total)
             return result
 

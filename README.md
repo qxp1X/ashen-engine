@@ -4,7 +4,7 @@
 
 Ashen Engine renders short 3D films on your own computer, from JSON scenes or Python shots. On Linux it draws with OpenGL and needs no display.
 
-This fork is based on embwl0x's version at commit [`ca17548`](https://github.com/embwl0x/ashen-engine/tree/ca17548). **The picture on Linux is the work of embwl0x and nirzaf.** Their shader and renderer are used here unchanged, with the `standard`, `film` and `high` [qualities](LINUX.md#quality). So are [films from a list of shots](FILMS.md), titles, pictures on panels and HEVC. This fork adds what surrounds them, mainly drawing on the Windows graphics card under WSL2, encoding movies on NVIDIA cards and fixes to the export. If you need none of [the additions](#what-this-fork-adds), use [embwl0x's version](https://github.com/embwl0x/ashen-engine).
+This fork is based on embwl0x's version at commit [`64ffce6`](https://github.com/embwl0x/ashen-engine/tree/64ffce6). **The picture on Linux is the work of embwl0x and nirzaf.** Their shader and renderer are used here unchanged, with the `standard`, `film` and `high` [qualities](LINUX.md#quality). So are [films from a list of shots](FILMS.md), titles, pictures on panels and HEVC. This fork adds what surrounds them, mainly drawing on the Windows graphics card under WSL2, encoding movies on NVIDIA cards and fixes to the export. If you need none of [the additions](#what-this-fork-adds), use [embwl0x's version](https://github.com/embwl0x/ashen-engine).
 
 [Set up Linux or WSL](LINUX.md) · [Who made what, and licences](LINUX-PORT.md) · [CUDA renderer](gpu/README.md) · [Mac build and downloads](https://github.com/embwl0x/ashen-engine)
 

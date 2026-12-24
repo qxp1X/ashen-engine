@@ -1,6 +1,6 @@
 # About this Linux fork
 
-This is an unofficial community fork for Linux and WSL, published at <https://github.com/qxp1X/ashen-engine>. It builds on [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine) at commit `ca17548`. That is an independent fork of [Nick's Ashen Engine](https://github.com/nkieswetter/ashen-engine). Neither of them is affiliated with this fork or endorses it. Please report problems with the Linux work in [the issues of this fork](https://github.com/qxp1X/ashen-engine/issues), not to them.
+This is an unofficial community fork for Linux and WSL, published at <https://github.com/qxp1X/ashen-engine>. It builds on [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine) at commit `64ffce6`. That is an independent fork of [Nick's Ashen Engine](https://github.com/nkieswetter/ashen-engine). Neither of them is affiliated with this fork or endorses it. Please report problems with the Linux work in [the issues of this fork](https://github.com/qxp1X/ashen-engine/issues), not to them.
 
 [How to use it](LINUX.md)
 
@@ -55,7 +55,7 @@ Warp no longer matches the OpenGL picture, which has changed since. The comparis
 
 ## Files changed
 
-Compared with embwl0x's commit `ca17548`:
+Compared with embwl0x's commit `64ffce6`:
 
 | File | Change |
 | --- | --- |

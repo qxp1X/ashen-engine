@@ -55,11 +55,12 @@ ACTIONS = {
                 "impacts":{"type":"boolean","description":"Score landings and bounces of dropped props."},
                 "reuse":{"type":"boolean","default":True,"description":"Reuse static geometry and shadows across camera samples."},
                 "footsteps":{"type":"boolean","description":"Add sound at each character's foot contacts. Optional with music."}}),
-    "bring": ("Bring in a 3D model (.glb, .gltf, .fbx, .obj, .stl or .ply) with its pictures, bones and clips, or turn a picture into a figure that moves. Pass the file, then run the `next` it answers with until ready is true. Every answer has the same fields.",
-              {"picture":{"type":"string","description":"Path of a PNG, JPEG or WebP, or the name of a figure already brought in."},
+    "bring": ("Bring in a 3D model (.glb, .gltf, .fbx, .obj, .stl or .ply) with its pictures, bones and clips, or turn a picture into a place a camera flies through with everyone in it alive, or a picture of one figure on a plain backdrop into a figure that walks and waves. Pass the file, then run the `next` it answers with until ready is true. Every answer has the same fields.",
+              {"picture":{"type":"string","description":"Path of a PNG, JPEG or WebP, or the name of a figure or place already brought in."},
                "model":{"type":"string","description":"Path of a .glb, .gltf, .fbx, .obj, .stl or .ply file, or the name of a model already brought in."},
                "set":{"type":"object","description":"For a picture: parts to correct, such as {\"right_arm\": [[x,y],[x,y],[x,y]]} in pixels, null removes a part. For a model: {\"turn\": [90,0,0]}, {\"materials\": {\"Body\": {\"base\": \"skin.png\", \"roughness\": 0.4}}} or {\"keep_origin\": true}."},
-               "kind":choice("person","animal","thing"), "height":number(.01,100)}),
+               "kind":choice("person","animal","thing","place"), "height":number(.01,100),
+               "near":{"anyOf":[{"type":"string"},array(number(-1e5,1e5),3,4)],"description":"A closer look at a place, with a fine ruler: one of its things by name, or [x, y, width] in pixels of the picture."}}),
     "sculpt": ("Sculpt anything, from a shoe to a dragon to a person. Pass a name, then follow `do` and `next` until ready is true. Every answer has the same fields.",
                {"sculpture":{"type":"string","description":"A name for it, such as dragon. The same name takes it further."},
                 "set":{"type":"object","description":"Parts to add or change, each an object of settings and named strokes, such as {\"body\": {\"color\": \"#7a8f5a\", \"tail\": {\"add\": \"limb\", \"path\": [[0,8,12,4],[0,30,8,1]]}}}. Centimetres. null removes."},
@@ -87,9 +88,9 @@ GUIDE = {
     "connect": "No plugin required. Run ./run.sh agent describe for actions, describe preview for its schema. Pipe one JSON object to ./run.sh agent call, e.g. {\"action\":\"preview\",\"scene\":\"start\"}.",
     "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
     "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light, hex materials.",
-    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person, mug, carrier, key, bottle, pool, spray, reeds, smoke, dust. Shape model draws a model file brought in with bring. Shape text stands solid letters in any font, shape picture shows a PNG or JPEG as a print or a screen. Use agent describe object text and object picture.",
+    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person, mug, carrier, key, bottle, pool, spray, reeds, smoke, dust. Shape model draws a model file brought in with bring. Shape place draws a picture turned into a place. Shape text stands solid letters in any font, shape picture shows a PNG or JPEG as a print or a screen. Use agent describe object text and object picture.",
     "model": "To use a model made elsewhere run bring with its .glb, .gltf, .fbx, .obj, .stl or .ply file. It finds the pictures and answers with the clips it can play. In a scene use shape model with model and clip. See MODELS.md.",
-    "picture": "To bring a drawing or photo to life use bring with its path, look at the sheet, then follow next until ready is true. Try bring fox. In a scene use shape figure with do. See PICTURES.md.",
+    "picture": "To bring a drawing or photo to life use bring with its path, look at the sheet, then follow next until ready is true. A whole scene becomes a place to fly through, try bring citadel. One figure on a plain backdrop becomes a figure that walks, try bring fox. In a scene use shape place, or shape figure with do. See PICTURES.md.",
     "sculpture": "To make a person, a creature or any object from scratch use sculpt with a name, and start person for a human, or start traveler for one in a jacket and boots. Look at the sheet, send set until it looks right. To make it look like a picture send set {\"match\": {\"face\": {\"picture\": \"face.jpg\"}}}, or body with a picture of the whole figure, and follow do. Try sculpt dragon. In a scene use shape sculpture. See SCULPTING.md.",
     "grasp": "Try pickup. Animate the prop and set person.grasp with prop, start, end and left or right handle coordinates. Inspect framing.hero.grasps during the hold for held and error_m.",
     "person": "Try arrival for a walk, turn, sit and stand. Validate routes for duration and end pose. Render with footsteps=true for contact sounds. Inspect person for gait, soles and fingertips. Try left_fingers and left_palm, frame hero.left_hand. Use agent describe person for ranges. See CHARACTERS.md.",
@@ -256,7 +257,7 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
             if params.get("kind"): raise Problem("kind", "Only pictures need a kind")
             return models.advance(what, params.get("set"), params.get("height"), way)
         from .figures import advance
-        return advance(params["picture"], params.get("set"), params.get("kind"), params.get("height"), way)
+        return advance(params["picture"], params.get("set"), params.get("kind"), params.get("height"), way, params.get("near"))
     if action == "sculpt":
         if backend: raise Problem("action", "Sculpt on a Mac. This backend does not draw sculptures yet")
         from .sculpture import advance
@@ -453,9 +454,9 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--wait", type=float, help="film: seconds to wait before answering. It goes on drawing either way")
         parser.add_argument("--stop", action="store_true", default=None, help="film: stop drawing and keep what is finished")
         parser.add_argument("--start", help="sculpt: person, blank or a finished sculpture to copy, such as traveler")
-        parser.add_argument("--near", help="film: look closer at a shot or a second. sculpt: at a part, face, or [x, y, z, width] in centimetres")
+        parser.add_argument("--near", help="film: look closer at a shot or a second. sculpt: at a part, face, or [x, y, z, width] in centimetres. bring: at a thing in a place, or [x, y, width] in pixels")
         parser.add_argument("--move", help="sculpt: see it move, such as walk, or a JSON list of moves with from and to in seconds")
-        parser.add_argument("--kind", choices=["person","animal","thing"], help="bring: what the picture shows")
+        parser.add_argument("--kind", choices=["person","animal","thing","place"], help="bring: what the picture shows")
         parser.add_argument("--height", type=float, help="bring: how tall it stands, in metres")
         parser.add_argument("--model", help="bring: a model file or a model by name, the same as giving it first")
         parser.add_argument("--subject")
@@ -539,6 +540,8 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
             args["picture"] = args.pop("scene")
             if "set" in args:
                 args["set"] = decode(Path(args["set"][1:]).read_bytes() if args["set"].startswith("@") else args["set"])
+            if args.get("near","").startswith("["):
+                args["near"] = decode(args["near"])
         if not script and action in ("sculpt","film","watch"):
             if "scene" in args:
                 args[{"sculpt":"sculpture","film":"film","watch":"movie"}[action]] = args.pop("scene")

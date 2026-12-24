@@ -95,7 +95,7 @@ library=.build/ashen.dylib
 sources=(mac/metal/*.mm mac/metal/*.cpp)
 flags=(-std=c++17 -O3 -fobjc-arc -dynamiclib -framework Metal -weak_framework MetalFX -framework Foundation
        -framework Accelerate -framework QuartzCore -framework AVFoundation -framework CoreMedia -framework CoreVideo
-       -framework VideoToolbox -framework ImageIO -framework CoreGraphics -framework CoreText -framework CoreFoundation)
+       -framework VideoToolbox -framework ImageIO -framework CoreGraphics -framework CoreText -framework CoreFoundation -framework Vision)
 shopt -s nullglob
 inputs=("${sources[@]}" mac/metal/*.h mac/metal/*.hpp)
 key=$(printf '%s\n' "${flags[@]}" "$(shasum -a 256 "${inputs[@]}")" | shasum -a 256)

@@ -5,11 +5,12 @@ from functools import lru_cache
 import math
 import numpy as np
 
-from ashen_core import Scene, Camera, Sun, Material
+from ashen_core import Scene, Sun, Material
 from .schema import check, Problem
 from .world import geometry, settle, Sparks
 from . import dynamics
 from .sculpt import rotate, triangle_count
+from .view import Camera
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,11 @@ class Surface(Material):
         super().__post_init__()
         if not (0<=self.transmission<=1 and 0<=self.brush<=1 and 0<=self.thickness<=.255):
             raise Problem("material","Use transmission and brush in 0..1, thickness in 0..0.255 metres")
+
+
+def pictured(bright=1.):
+    """The finish of a picture that keeps its own light."""
+    return Surface("#%02x%02x%02x" % ((round(255*bright),)*3), roughness=0)
 
 
 def sample(keys, t, smooth):
@@ -136,6 +142,7 @@ class Shot:
         self.meshes = {}
         self.sculptures = {}
         self.models = {}
+        self.places = {}
         self.routes = {}
         self.triangles = 0
         cache = {}
@@ -177,6 +184,16 @@ class Shot:
                     made.at(0, item.get("clip"), item.get("shapes"), item.get("pose"))
                 except (ValueError, TypeError) as e:
                     raise Problem(f"$.objects.{key}", str(e)) from None
+            elif item["shape"] == "place":
+                from .places import load
+                made = self.places[key] = load(item["place"])
+                try:
+                    mine = made.parts(item.get("only"), item.get("without",()))
+                except ValueError as e:
+                    raise Problem(f"$.objects.{key}", str(e)) from None
+                if not mine:
+                    raise Problem(f"$.objects.{key}.without", "Leave something of it in")
+                self.meshes[key] = made.solids[mine[0]["name"],"shut" if mine[0].get("eye") else ""]
             elif item["shape"] == "text":
                 from .letters import FONT, face, solid
                 try:
@@ -212,11 +229,12 @@ class Shot:
         brought = [m for k,m in self.meshes.items() if data["objects"][k]["shape"]=="figure"]
         self.coarse = sum(len(m.skins[0]["f"]) for m in brought)>4000000
         self.triangles += sum(len(m.skins[self.coarse]["f"]) for m in brought)
-        self.triangles += sum(m.triangles for m in self.sculptures.values())+sum(m.triangles for m in self.models.values())
+        self.triangles += sum(m.triangles for m in self.sculptures.values())+sum(m.triangles for m in self.models.values())+sum(m.triangles for m in self.places.values())
         self.drops = dynamics.prepare(data,self.meshes)
         moving = any(made.bones and (data["objects"][k].get("do") or isinstance(data["objects"][k].get("pose"),list) or data["objects"][k].get("life",made.living))
                      for k,made in self.sculptures.items()) or any(
                          made.moving and data["objects"][k].get("clip") != "none" for k,made in self.models.items())
+        moving = moving or any(made.moving and data["objects"][k].get("life",1) for k,made in self.places.items())
         self.static = (not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES)
                        for item in data["objects"].values()) and not any(
                        key.startswith(("objects.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
@@ -263,7 +281,7 @@ class Shot:
             prop = p["objects"][name]
             matrix = rotate(*prop.get("rotation",()))*np.asarray(prop.get("scale",1))
             return np.asarray(prop.get("position",[0,0,0])),matrix
-        shaped, modeled = {}, {}
+        shaped, modeled, shown = {}, {}, {}
         for key, item in p["objects"].items():
             mesh = self.meshes[key]
             if isinstance(mesh, Sparks):
@@ -293,6 +311,11 @@ class Shot:
                 parts, nodes = modeled[key] = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"))
                 mesh = parts[made.main][1]
             look = materials[item["material"]]
+            if item["shape"] == "place":
+                made = self.places[key]
+                shown[key] = made.at(time,item.get("life",1),item.get("only"),item.get("without",()),item.get("blinks"))
+                (_, mesh, bright, shift), look = shown[key][0], None
+                look = pictured(bright)
             if item["shape"] == "model":                                  # it brings its own colours
                 look = Surface("#ffffff", emission=look.emission)
             if item["shape"] == "picture":
@@ -309,6 +332,9 @@ class Shot:
                 instance.joints = {made.nodes[k]:turn @ nodes[k][:3,3]+at for k in made.bones}
                 instance.whole = np.concatenate([(m.positions if hasattr(m,"rest") else m.positions[::max(1,len(m.positions)//2000)]) @ M[:3,:3].T+M[:3,3] for _,m,M in parts]) @ turn.T+at
                 instance.transform, instance.position = turn @ parts[made.main][2][:3,:3], turn @ parts[made.main][2][:3,3]+at
+            if item["shape"] == "place":
+                instance.joints = {k:instance.transform @ v+instance.position for k,v in self.places[key].joints(item.get("only")).items()}
+                instance.position, instance.casts_shadow = instance.transform @ shift+instance.position, False
             if item["shape"] == "figure":
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in mesh.joints.items()}
             if item["shape"] == "sculpture" and places:
@@ -333,11 +359,18 @@ class Shot:
                 if k != made.main:
                     one = scene.add(mesh, Surface("#ffffff", emission=materials[item["material"]].emission), **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
                     one.transform, one.position = one.transform @ M[:3,:3], one.transform @ M[:3,3]+one.position
+        for key in self.places:
+            item = p["objects"][key]
+            for _, mesh, bright, shift in shown[key][1:]:
+                one = scene.add(mesh, pictured(bright), casts_shadow=False, **{k: item[k] for k in ("position","rotation","scale") if k in item})
+                one.position = one.transform @ shift+one.position
         return scene, self.lens(camera)
 
     def lens(self, camera):
         """A model can be a ring or a harbour, so its shots see as near and as far as they need to."""
-        if self.models:
+        if self.places:
+            camera = dict(camera, near=.03, far=max(250.,6*max(m.room.far for m in self.places.values())))
+        elif self.models:
             away = float(np.linalg.norm(np.subtract(camera["eye"],camera["target"])))
             camera = dict(camera, near=min(.08,away*.03), far=max(250.,away*8))
         return Camera(**camera)
@@ -394,7 +427,7 @@ def reframe(shot, subject, time, occupancy, aspect):
     data.pop("cuts",None)
     data.pop("views",None)
     data["tracks"] = {k:v for k,v in data.get("tracks",{}).items() if not k.startswith(("views.","camera."))}
-    data["camera"] = dict(eye=eye.round(6).tolist(), target=centre.round(6).tolist(), fov=camera.fov)
+    data["camera"] = dict(eye=eye.round(6).tolist(), target=centre.round(6).tolist(), fov=camera.fov, **({"roll": camera.roll} if camera.roll else {}))
     return data
 
 

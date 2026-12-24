@@ -7,13 +7,14 @@ import sys
 
 import numpy as np
 
-from ashen_core import Camera, Mesh, Scene, Sun, triangles
+from ashen_core import Mesh, Scene, Sun, triangles
 from ashen_core.scene import Instance
 from .scene import Surface, bulb, glow
 from .world import geometry, settle, Sparks
 from . import dynamics
 from .sculpt import rotate, triangle_count
 from .swarm import Swarm
+from .view import Camera
 
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
 
@@ -47,11 +48,12 @@ class Stage:
         self.meshes = {}
         self.camera((0, -6, 2))
 
-    def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None):
+    def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None, roll=0):
+        """`roll` leans the camera in degrees, to the right above zero, as in a right turn."""
         if focus is not None and not .001<=focus<=10000:
             raise ValueError("Choose a positive focus distance in metres")
         self.scene.focus_m = focus
-        self.view = Camera.look_at(eye, target, fov, near, far)
+        self.view = Camera(tuple(eye), tuple(target), fov, near, far, roll)
 
     def orbit(self, radius, azimuth, elevation=15, target=(0, 0, 0), fov=45):
         self.view = Camera.orbit(target, radius, azimuth, elevation, fov)
@@ -175,6 +177,18 @@ class Stage:
         instance.joints = {k: instance.transform @ p+instance.position for k,p in mesh.joints.items()}
         return instance
 
+    def place(self, place, pos=(0,0,0), *, only=None, without=(), life=1, blinks=None, heading=0, scale=1, name=None, tag=0):
+        """Add a picture turned into a place with `./run.sh agent bring PICTURE`, by its name. The camera that took it
+        stands at (0, 0, eye) and looks along +y. `only` takes a thing out of it, or a list of them. The first
+        then stands on `pos` and the others round it as they were. `without` leaves some out. `blinks` lists the seconds at which eyes close. Returns its parts by name."""
+        from .places import load
+        made, out = load(place), {}
+        for part, mesh, bright, shift in made.at(self.t, life, only, without, blinks):
+            one = out[part] = self.add(mesh, "#%02x%02x%02x" % ((round(255*bright),)*3), pos, scale, (0,0,heading), roughness=0, name=f"{name or place}.{part}", shadow=False, tag=tag.get(part, 0) if isinstance(tag, dict) else tag)
+            one.joints = {k: one.transform @ p+one.position for k,p in made.joints(only).items()}
+            one.position = one.transform @ shift+one.position
+        return out
+
     def sculpt(self, sculpture, pos=(0,0,0), *, do=(), pose=None, life=None, heading=0, scale=1, name=None, shadow=True, tag=0):
         """Add a sculpture made with `./run.sh agent sculpt NAME`, by its name or as its dictionary. `do`, `pose` and
         `life` move its bones as in `bring`. `tag` can be a dictionary with one for each part. Returns its parts by name,
@@ -271,6 +285,7 @@ class Script:
         with redirect_stdout(sys.stderr):
             exec(compile(self.text, filename, "exec"), module)
         self.build = module.get("build")
+        self.places = b".place(" in self.text           # a place wants more samples for its soft edges
         self.score = module.get("score")
         self.soundtrack = module.get("SOUNDTRACK")
         if sound:

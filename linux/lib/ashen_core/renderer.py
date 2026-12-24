@@ -158,8 +158,8 @@ class Renderer:
             raise ValueError("The OpenGL backend exports SDR only. Use codec h264, hevc or prores")
         if type(gi_samples) != int or not 1 <= gi_samples <= 64 or not -6 <= exposure <= 6:
             raise ValueError("Use 1 to 64 diffuse samples and exposure from -6 to 6")
-        if type(subframes) != int or not 1 <= subframes <= 32 or not 0 <= aperture <= 150:
-            raise ValueError("Use 1–32 subframes and a lens opening from 0 to 150 mm")
+        if type(subframes) != int or not 1 <= subframes <= 128 or not 0 <= aperture <= 150:
+            raise ValueError("Use 1–128 subframes and a lens opening from 0 to 150 mm")
         if (aperture and subframes < 2) or (focus is not None and (not aperture or not .001 <= focus <= 10000)):
             raise ValueError("Lens focus requires a positive aperture and multiple subframes")
         if not 0 <= detail <= 1 or (bloom is not None and not 0 <= bloom <= 1):
