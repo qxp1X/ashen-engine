@@ -309,8 +309,8 @@ class Smoke(unittest.TestCase):
         return gap(*(draw(self.stage(*solids, smoke=on, **view), size=self.SIZE, **options) for on in (True, False)))
 
     def test_solids_hide_smoke(self):
-        """A wall in front hides it. A wall over one half hides that half and leaves the other as it was."""
-        wall = lambda x: ((x, -1, -3), (6, .1, 6))  # six wide, so at 3 or -3 it ends in the middle of the picture
+        """A wall in front hides it, one behind does not. Over one half it hides that half and leaves the other."""
+        wall = lambda x, y=-1: ((x, y, -3), (6, .1, 6))  # six wide, so at 3 or -3 it ends in the middle of the picture
         left, right = np.s_[:, :79], np.s_[:, 81:]
         for options in ({}, dict(subframes=4, bloom=0)):
             with self.subTest(**options):
@@ -318,6 +318,7 @@ class Smoke(unittest.TestCase):
                 self.assertGreater((bare[left] > 1).sum(), 15)
                 self.assertGreater((bare[right] > 1).sum(), 200)  # the wind blows this way
                 self.assertEqual(self.change(wall(0), **options).max(), 0)
+                np.testing.assert_array_equal(self.change(wall(0, 1.5), **options) > 1, bare > 1)
                 for x, hidden, seen in ((3, right, left), (-3, left, right)):
                     half = self.change(wall(x), **options)
                     self.assertEqual(half[hidden].max(), 0)
