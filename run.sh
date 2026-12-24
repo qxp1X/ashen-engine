@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 # Linux uses the headless OpenGL renderer in linux/. See LINUX.md.
+# Modified 2026-12-24 by qxp1X, unofficial Linux work: no need for the permission to execute it.
 if [[ "$(uname -s)" == "Linux" ]]; then
     exec bash linux/run.sh "$@"
 fi

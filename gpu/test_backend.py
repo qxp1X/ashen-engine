@@ -1,4 +1,7 @@
-"""Run Ashen's original renderer tests and headless-specific checks on one device."""
+"""Run Ashen's original renderer tests and headless-specific checks on one device.
+
+Modified 2026-12-24 by qxp1X, unofficial Linux work: lamps and shader hooks stop with a message.
+"""
 import argparse
 from functools import partial
 import json

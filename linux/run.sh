@@ -1,5 +1,6 @@
 #!/bin/bash
 # Headless Linux renderer for Ashen. ./run.sh forwards here on Linux.
+# Modified 2026-12-24 by qxp1X, unofficial Linux work: help for the new settings.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1-}" in

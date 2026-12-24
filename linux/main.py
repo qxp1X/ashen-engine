@@ -1,4 +1,7 @@
-"""Isolated launcher for Linux checkouts. Run via ./run.sh (or linux/run.sh)."""
+"""Isolated launcher for Linux checkouts. Run via ./run.sh (or linux/run.sh).
+
+Modified 2026-12-24 by qxp1X, unofficial Linux work: doctor names the kind of device.
+"""
 import importlib.util
 from pathlib import Path
 import platform

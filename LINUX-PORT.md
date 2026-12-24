@@ -1,6 +1,6 @@
 # About this Linux fork
 
-This is an unofficial community fork for Linux and WSL, published at <https://github.com/qxp1X/ashen-engine>. It builds on [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine) at commit `23638b5`. That is an independent fork of [Nick's Ashen Engine](https://github.com/nkieswetter/ashen-engine). Neither of them is affiliated with this fork or endorses it. Please report problems with the Linux work in [the issues of this fork](https://github.com/qxp1X/ashen-engine/issues), not to them.
+This is an unofficial community fork for Linux and WSL, published at <https://github.com/qxp1X/ashen-engine>. It builds on [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine) at commit `ca17548`. That is an independent fork of [Nick's Ashen Engine](https://github.com/nkieswetter/ashen-engine). Neither of them is affiliated with this fork or endorses it. Please report problems with the Linux work in [the issues of this fork](https://github.com/qxp1X/ashen-engine/issues), not to them.
 
 [How to use it](LINUX.md)
 
@@ -9,7 +9,7 @@ This is an unofficial community fork for Linux and WSL, published at <https://gi
 | Who | What |
 | --- | --- |
 | [Nick](https://github.com/nkieswetter) | Created and directed Ashen Engine and Ashen Reach: the original Core and Bridge, their shaders, pictures and textures. Everything in `Ashen Core/` and `Ashen Bridge/` |
-| [embwl0x](https://github.com/embwl0x) | The Metal renderers, Studio with its agent and MCP tools, sound, characters, examples and guides. The Mac's look on Linux: characters, glass, metal, lamps, smoke and shader hooks |
+| [embwl0x](https://github.com/embwl0x) | The Metal renderers, Studio with its agent and MCP tools, sound, characters, examples and guides. The Mac's look on Linux: characters, glass, metal, lamps, smoke, films, titles, pictures and shader hooks |
 | [nirzaf](https://github.com/nirzaf) | The first headless Linux renderer through OpenGL, its film and high qualities, and the CUDA renderer through Warp |
 | [qxp1X](https://github.com/qxp1X), this fork | The additions listed below |
 
@@ -28,16 +28,18 @@ Each line ends with the subject of its commit.
 
 ### Movies
 
+HEVC on the processor is embwl0x's. This fork adds:
+
 - NVIDIA encoding, when asked: *Encode movies on an NVIDIA card when asked* and *Say why NVENC did not work, in the words of a real card*
 - Only whole movies, also when FFmpeg writes many messages: *Stop with an error when FFmpeg does not finish a movie*
 - Colour tags with FFmpeg 8: *Keep colour tags in movies written by FFmpeg 8*
+- One encoder for all pieces of a film: *Keep the pieces of a film to one encoder*
 
 libx264 is the default again. Before 24 December 2026 it was `auto`, which uses an NVIDIA card if a test encode works.
 
 ### Studio
 
 - Figures from pictures on OpenGL and Warp: *Draw bodies with bones on renderers that do not bend them*
-- Plans of stills over MCP: *Answer a dry run of a preview over MCP with its plan*
 - `bash run.sh` works without the permission to execute, for example after unpacking a ZIP on Windows
 
 ### Sound
@@ -47,28 +49,28 @@ libx264 is the default again. Before 24 December 2026 it was `auto`, which uses 
 ### Warp
 
 - Closer to the OpenGL picture: *Trace the mirror image through the ripples as OpenGL reads it*, *Sample pixel edges where OpenGL does on Warp* and *Blend a painted figure's colours across its triangles on Warp*
-- Comparison: *Compare Warp stills with OpenGL pixel by pixel class* and *Hold four Warp stills to the OpenGL picture*
 - Lamps, which Warp does not draw: *Stop at lamps and MATERIAL instead of drawing without them*
+
+Warp no longer matches the OpenGL picture, which has changed since. The comparison of the two was removed. [What differs](gpu/README.md#how-it-differs-from-the-opengl-picture)
 
 ## Files changed
 
-Compared with embwl0x's commit `23638b5`:
+Compared with embwl0x's commit `ca17548`:
 
 | File | Change |
 | --- | --- |
 | `linux/gl.py`, `linux/main.py` | Device choice and messages |
 | `linux/encode.py` | Encoder choice, test encode, colour tags, errors of FFmpeg |
 | `linux/lib/studio/export.py` | New. Settles the encoder before the first frame |
-| `linux/lib/studio/opengl.py` | Hands the encoder to the movie writer |
+| `linux/lib/studio/opengl.py` | Takes the encoder from `export.py` |
+| `linux/lib/studio/film.py` | New. Adds the encoder to the names of film pieces and to the record |
 | `linux/lib/studio/speech.py` | New. Speech engines, approved voices and messages |
 | `linux/bridge.py` | `--encoder` and the device line |
 | `linux/run.sh`, `run.sh` | Help text, and the start without the permission to execute |
 | `linux/tests/` | New: `test_bones.py`, `test_encode.py`, `test_gl.py`, `test_picture.py`, `test_speech.py`. Changed: `test_linux.py` |
 | `gpu/kernels.py`, `gpu/backend.py` | Water reflections, sample positions and painted figures. Stops at lamps |
 | `gpu/studio_backend.py`, `gpu/test_backend.py` | Lamps and the message for shader hooks |
-| `gpu/parity.py`, `gpu/reference.py`, `gpu/test_parity.py`, `gpu/references/` | New. Comparison with OpenGL |
-| `mac/studio/agent.py` | One line. A plan of a still over MCP no longer ends in an error |
-| `mac/studio/flatten.py` | Bodies arrive bent by their bones. Plain materials for sculptures. The Mac does not use this file |
+| `mac/studio/flatten.py` | Bodies arrive bent by their bones. The Mac does not use this file |
 | `mac/studio/bones.py` | Bends a whole body on the processor. The Mac does not call it |
 | `mac/studio/speech.py` | New. The macOS `say` call, moved from the next two files |
 | `mac/studio/dialogue.py`, `mac/studio/sound.py` | Ask `speech.py` for the voice |

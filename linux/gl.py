@@ -21,6 +21,9 @@ set, and auto returns to llvmpipe if that fails.
 On Google Colab and many GPU containers the NVIDIA EGL library is mounted but not
 registered with libglvnd, so EGL quietly falls back to llvmpipe. nvidia_egl_hint()
 spots that case and says how to register it (found by halthinks/ashen-engineX).
+
+Modified 2026-12-24 by qxp1X, unofficial Linux work: the choice of the device,
+the Windows GPU, X11 and messages that say what is missing.
 """
 import ctypes
 import functools
