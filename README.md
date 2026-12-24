@@ -1,204 +1,155 @@
-# Ashen Engine for Linux, WSL2 & NVIDIA
+# Ashen Engine for Linux and WSL2 (unofficial fork)
 
-Linux, WSL2, and NVIDIA fork of [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine) (originally based on [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine)).
+> **Unofficial community fork.** This is [qxp1X/ashen-engine](https://github.com/qxp1X/ashen-engine), a Linux and WSL2 fork of [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine), the Mac fork. That one is an independent fork of [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine), the original. This fork is not affiliated with either of them or endorsed by them.
 
-This fork focuses on native Linux / WSL2 rendering (OpenGL via RTX/D3D12, CUDA, Warp), hardware NVENC video encoding, and parity with the Apple Silicon Studio features.
+Ashen Engine renders short 3D films on your own computer, from JSON scenes or Python shots. The renderer here draws with OpenGL and needs no display. Under WSL2, Mesa's d3d12 driver takes it to the graphics card in Windows. Without a card, Mesa draws on the processor.
 
-> **Status:** Linux branches, benchmarks, and showcase are currently being reviewed and pushed. For the macOS / Apple Silicon build and releases, see [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine).
+This fork adds more image options to that renderer, drawing on the Windows card, and movie encoding on NVIDIA cards. It also brings the pictures of nirzaf's CUDA renderer, which uses NVIDIA Warp, closer to the OpenGL ones. Not every Mac feature is there. [The guide lists what differs](LINUX.md#what-differs-from-the-mac).
 
-[Linux setup](LINUX.md) · [Optional NVIDIA CUDA backend](gpu/README.md) · [Upstream Mac fork (`embwl0x`)](https://github.com/embwl0x/ashen-engine) · [Original repo (`nkieswetter`)](https://github.com/nkieswetter/ashen-engine)
+![A brass armillary sphere on a stone terrace above still water, with four towers behind it](gpu/references/meridian-4.png)
 
----
+*Meridian House, a scene by Nick from Ashen Core, drawn by the Linux renderer in software at 320 × 180. Scene © 2026 Nick, [Apache License 2.0](Ashen%20Core/LICENSE.txt).*
 
-## Upstream README (macOS / Apple Silicon — `embwl0x/ashen-engine`)
+[Set up Linux or WSL](LINUX.md) · [CUDA renderer](gpu/README.md) · [Who made what, and licences](LINUX-PORT.md) · [Mac build and downloads](https://github.com/embwl0x/ashen-engine)
 
-### Ashen Engine for Apple Silicon
+## Run it in three steps
 
-Make short films on a Mac with native Metal rendering. Give a local agent a brief, edit a JSON scene, or write a Python shot with custom Metal shaders and sound. This independent fork of [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine) includes the original Bridge flight.
+You need:
 
-[**Download Mac DMG**](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sculpt/Ashen-Mac-Engine.dmg) · [**Engine ZIP**](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sculpt/Ashen-Mac-Engine.zip) · [**Agent instructions**](AGENTS.md) · [**Features**](FEATURES.md) · [**Sound**](SOUND.md) · [**Mac setup**](ONBOARDING.md) · [**MCP tools**](STUDIO.md#connecting-an-mcp-client) · [**Python shots**](STUDIO.md#python-shots) · [Full source with Bridge](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip)
+- Linux, or Windows with WSL2, on an x86_64 computer. For aarch64 see the [Linux guide](LINUX.md#set-up)
+- git, and [uv](https://docs.astral.sh/uv/getting-started/installation/), which fetches Python and the packages
+- an internet connection for the first run
+- the OpenGL libraries. On Ubuntu or Debian:
 
-[Linux setup](LINUX.md) · [Optional NVIDIA CUDA backend](gpu/README.md)
+  ```sh
+  sudo apt install libegl1 libgl1 libgl1-mesa-dri
+  ```
 
-## Astra 6.3 · The Tidal Engine
+To encode movies on an NVIDIA card, also install your distribution's `ffmpeg` package. The FFmpeg that Ashen downloads can only encode on the processor.
 
-[![A traveler crosses a causeway under an eclipse, a brass instrument turns and the camera dives into a field of ice](docs/astra-tidal-engine.webp)](https://github.com/embwl0x/ashen-engine/releases/tag/astra-tidal-engine-4k60)
-
-[**4K60 original · 310 MiB**](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/Astra-6.3-The-Tidal-Engine-4K60.mp4) · [**1080p60 download · 40 MiB**](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/Astra-6.3-The-Tidal-Engine-1080p60.mp4) · [Editable source](examples/astra_tidal_engine.py) · [Recreate the film](ASTRA.md)
-
-The full 17.5-second film has a stereo score and 1,050 frames rendered on Apple Silicon. The silent animation above shows excerpts at about 15 fps. Listen for the mechanical pulse and the pause before the title. One Python shot builds the traveler, mechanism, ice field, eclipse and lettering. A single line selects the built-in `astra` score. The film uses no external art or audio files.
-
-## Give this repo to your agent
-
-**1. Set up once.** Send this to an agent with terminal access on your Apple Silicon Mac.
-
-> Set up https://github.com/embwl0x/ashen-engine on my Mac. Follow AGENTS.md, show me a Metal preview and ask for my idea when it’s ready.
-
-The agent checks your Mac, reuses an existing copy or installs Ashen, then renders one still. You may need to accept Apple’s developer tools installer. Keep the folder the agent gives you so you can reopen it in a new session.
-
-**2. Give it an idea.** A sentence is enough.
-
-> Here’s my idea. Skim across a black lake at dawn. As the camera rises, reveal a city of gold rings reflected in the water. Make a five-second widescreen film I can share.
-
-The agent can build the scene, check a storyboard and deliver the movie with editable source. For a revision, try “Keep the camera move, make the rings copper and slow the reveal.” Ashen runs locally without a model account or API key.
-
-For a character shot, try “Follow a walker from the side, then move in for a portrait.” Ashen generates [stylized adult characters](CHARACTERS.md) from geometry and motion controls. See [The Crossing](examples/crossing.py) for a tracking shot and [Afterglow](examples/afterglow.py) for a close-up. Both run without external models or motion clips.
-
-## Connect any agent with terminal access
-
-The [Studio Sculpt download](https://github.com/embwl0x/ashen-engine/releases/tag/mac-studio-sculpt) includes [people and creatures sculpted from scratch](SCULPTING.md), [pictures that come to life](PICTURES.md), [lamps](STUDIO.md#lamps), [wind and bending shapes](STUDIO.md#custom-metal), [swarms and cloth](STUDIO.md#swarms-and-cloth), [camera cuts and focus pulls](DIRECTING.md), [terrain and wind](MOVEMENT.md), [speaking portraits](PERFORMANCE.md), [water and falling props](DYNAMICS.md), [glass and area lights](OPTICS.md) and [dialogue mixing](SOUND.md#dialogue-and-room-sound).
-
-Studio defaults to 1080p60 and supports [up to 120 fps](STUDIO.md#render-at-120-fps). Direct [routes](CHARACTERS.md#direct-a-route), [prop handling](CHARACTERS.md#pick-up-a-prop) and [automatic footsteps](SOUND.md#follow-a-character). See [render checks and current limits](QUALITY.md).
-
-Use the launcher directly. Ashen accepts command flags or a [single JSON request](STUDIO.md#one-json-request) over standard input. MCP is optional. Run these commands after setup to list built-in scenes, inspect one control and preview a shot.
+Get the source:
 
 ```sh
-./run.sh agent describe
-./run.sh agent describe camera focus
-printf '%s\n' '{"action":"preview","scene":"reverse","at":1.2}' | ./run.sh agent call
-```
-
-## Render on Linux
-
-The Linux launcher renders Core, Studio and Bridge headlessly through OpenGL and EGL. It can use a GPU or Mesa llvmpipe on the CPU. Install the [Linux prerequisites](LINUX.md#set-up), then run `./run.sh setup`. For Core and Studio on NVIDIA workers, see the [CUDA guide](gpu/README.md). The Mac launcher continues to use Metal.
-
-## Manual setup
-
-You’ll need Apple Silicon, macOS 13 or later, Apple Command Line Tools or Xcode, and [uv](https://docs.astral.sh/uv/getting-started/installation/). [Start here if anything is missing](ONBOARDING.md).
-
-**Guided installation.** Open the [Mac DMG](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sculpt/Ashen-Mac-Engine.dmg), read `Start Here.html` and open `Install Ashen.command`. It creates a fresh folder at `~/Applications/Ashen Studio Director`, builds the renderer and opens a Metal preview. This is an unsigned source installer. If macOS blocks it, use the [manual setup](ONBOARDING.md#2-get-the-engine). Keep the installed folder after ejecting the disk.
-
-**Terminal installation.** Download the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sculpt/Ashen-Mac-Engine.zip) and extract it. The engine includes Metal, Studio, the agent tools, editable examples, sound synthesis and guides. First setup downloads Python and the pinned packages. For movies with audio, install FFmpeg. The original Bridge demo needs the [full source with artwork](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip).
-
-In Terminal, start in the folder containing the extracted `ashen-engine` directory.
-
-```sh
+git clone https://github.com/qxp1X/ashen-engine
 cd ashen-engine
-./run.sh setup
-./run.sh agent capabilities
-./run.sh agent preview start
 ```
 
-Open the PNG at `file` and check the Metal device in `receipt`. [Troubleshooting](MAC.md#troubleshooting)
+1. Render one still of Nick's Bridge scene, at 1920 × 1080. The first run also installs the renderer into this folder.
 
-## First render
+   ```sh
+   bash run.sh photo
+   ```
 
-For an optional example film, run
+2. Render the same moment with the camera 2.35 metres lower.
 
-```sh
-./run.sh agent board halo
-./run.sh agent render halo
-```
+   ```sh
+   bash run.sh photo --edit Lower.json
+   ```
 
-The board shows six moments from [Halo](examples/halo.json). The render creates a silent three-second H.264 movie at 1080p60. Each command that renders a shot prints JSON with a `file` path and a `receipt` under `takes/`.
+3. Render the whole flight: 480 frames, eight seconds at 60 fps, as PNGs and an MP4.
 
-## Music and sound effects
+   ```sh
+   bash run.sh full --fps 60
+   ```
 
-[**Listen to the Ashen theme**](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Ashen-Theme.wav) · [**Watch Bridge with sound**](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Bridge-Scored-1080p60.mp4)
+Every run makes a new folder in `takes/` and prints its path.
 
-Add `--soundtrack auto` to a render for orchestral music and accents timed to likely cuts. You can also score an existing video without redrawing a frame, or compose a theme with a few lines of notes.
+### Without an NVIDIA card
 
-```sh
-./run.sh agent render halo --soundtrack auto
-./run.sh agent sound 8 --mix @examples/ashen_theme.json
-./run.sh agent score /path/to/movie.mp4 --soundtrack cinematic --cue 2:reveal
-```
+The same commands work. If Ashen finds no graphics card it can use, it draws on the processor with Mesa's llvmpipe. A still is fine that way, but the whole flight takes hours.
 
-The engine synthesizes stereo WAVs locally. Movies with audio, imported clips and dialogue use FFmpeg. Dialogue uses the installed macOS voice. [Sound guide](SOUND.md) · [Editable theme](examples/ashen_theme.json) · [Bridge cue sheet](examples/bridge_sound.json)
-
-## Film on Metal
-
-Studio renders 4K movies with the Film preset by default. It samples the moving scene four times per frame and blends the light on the GPU. Use it for sweeping landscapes, fine lines, particles and custom shaders. The [mechanical dial](examples/escapement.py) demonstrates a moving focus plane.
-
-```sh
-./run.sh shot examples/escapement.py board --quality film --aperture 4
-./run.sh shot examples/escapement.py render --size 4k --fps 60 --aperture 4 --subframes 12
-```
-
-Use `--quality standard` for the faster single-pass look. [Film controls and render cost](STUDIO.md#film-and-focus) · [All presets](STUDIO.md#choosing-render-quality)
-
-## Cinema on Metal
-
-| Standard | Cinema |
+| Setting | Effect |
 | --- | --- |
-| [![Sphere in the Halo corridor with raster lighting](docs/halo-standard-preview.webp)](docs/halo-standard.webp) | [![The same sphere reflecting the corridor behind the camera](docs/halo-cinema-preview.webp)](docs/halo-cinema.webp) |
+| `ASHEN_RENDERER=auto` | Default. Use a graphics card if there is one, otherwise the processor |
+| `ASHEN_RENDERER=software` | Always use the processor |
+| `ASHEN_RENDERER=gpu` | Stop with an explanation if there is no usable card |
 
-Both SDR previews show Halo at 1.5 seconds. Open either image at native 4K to inspect the light strips in the sphere and the rings reflected in the floor.
+`bash run.sh doctor` shows which device Ashen will use. The Linux additions have been tried on the processor and on one graphics card, a GeForce RTX 5060 through WSL2. Linux with a card but without WSL2 is untested, and so are AMD and Intel graphics.
 
-Studio automatically smooths curves and rounds the edges of boxes and cylinders. [Geometry settings](STUDIO.md#automatic-geometry) apply across CLI, Python shots and MCP. Cinema combines four native-resolution samples per frame with adaptive ray-traced reflections, one diffuse bounce and 10-bit HDR video.
+## What this fork adds
 
-```sh
-./run.sh agent preview halo --quality cinema --size 4k --at 1.5
-./run.sh agent render halo --quality cinema --dry-run
-./run.sh agent render halo --quality cinema
-```
+Picture options work with `agent preview`, `agent board`, `agent render` and `shot`. **They are all off by default**, so a scene looks as it did before until you ask for one.
 
-Use `--quality quick` for MetalFX lighting drafts, `--quality master` for eight native samples or `--codec h264` for SDR delivery. [See how the presets work](STUDIO.md#choosing-render-quality).
+| To get | Add |
+| --- | --- |
+| Motion blur and smooth edges | `--quality film`, tuned with `--subframes`, `--shutter` and `--exposure` |
+| Lens blur and focus pulls | `--aperture 60`, and `--focus` for a fixed distance in metres |
+| Shaded skin, hair, eyes and fabric | `--figures shaded` |
+| Light from the scene's area light | `--area-light disk`, or `soft` with film for soft shadows |
+| Glass you can see through | `--glass refract`, or `tint` for colour only |
+| Smoke | `--smoke blend` |
+| 10-bit movies | `--quality film` with `--codec hevc10` or `prores` |
+| HDR movies | `--quality film --codec hdr`. Its numbers were checked, but nobody has viewed it on an HDR display |
+| Spoken lines in English and Czech | `ASHEN_SPEECH=piper` or `espeak`. You install the speech program yourself |
 
-## Films
-
-### Four techniques to try
-
-Each silent MP4 pairs with an editable example. The camera, motion, lighting and materials are in the source.
-
-| Film | Look for | Source |
-| --- | --- | --- |
-| [Halo · 1080p60](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/Halo-Native-Cinema-1080p60.mp4) | The light strips reflected in a moving view of the sphere | [JSON](examples/halo.json) |
-| [Escapement · 4K60](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/Escapement-4K60.mp4) | Focus shifting from the front of the dial to its gears | [Python](examples/escapement.py) |
-| [The Crossing · 4K60](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/The-Crossing-4K60.mp4) | A camera tracking a walking character above water | [Python](examples/crossing.py) |
-| [Afterglow · 4K60](https://github.com/embwl0x/ashen-engine/releases/download/astra-tidal-engine-4k60/Afterglow-4K60.mp4) | The eyes leading a head turn | [Python](examples/afterglow.py) |
-
-### Astra 6.3 Orrery
-
-[![A solar eclipse reveals a brass orrery with orbiting planets and the Astra 6.3 title](docs/astra-orrery.webp)](https://github.com/embwl0x/ashen-engine/releases/tag/astra-orrery-4k60)
-
-[**Download Astra in 4K60**](https://github.com/embwl0x/ashen-engine/releases/download/astra-orrery-4k60/Astra-6.3-Orrery-4K60.mp4) · 8 seconds · stereo · 95 MiB
-
-Astra is a showcase film made with Core, custom Metal shaders and FFmpeg. For an editable film with a score, try [First Light](examples/observatory.py).
-
-### Bridge flight
-
-[![Flight through a burning arch toward the cathedral](docs/bridge-flight.webp)](https://github.com/embwl0x/ashen-engine/releases/tag/mac-studio-sound)
-
-[**Bridge with stereo sound**](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Bridge-Scored-1080p60.mp4) · [Silent original](https://github.com/embwl0x/ashen-engine/releases/download/mac-metal-rc6/Ashen-Metal-60fps.mp4) · [Full-resolution still](docs/bridge-metal.png) · 8 seconds · 1080p60 · 51 MiB each
-
-Nick’s original flight uses a dedicated Metal renderer. The Bridge and Orrery animations run at 20 fps. Each downloadable film in those two sections contains 480 frames at 60 fps.
-
-## Render Bridge on your Mac
-
-Run these commands from the [full checkout](ONBOARDING.md#2-get-the-engine) with the original terrain and artwork.
+For example, a still with most of them on:
 
 ```sh
-./run.sh photo
-./run.sh full --fps 60
+bash run.sh agent preview reverse --at 0.9 --quality film --subframes 32 --aperture 60 \
+  --figures shaded --area-light disk --glass refract --smoke blend
 ```
 
-The first command renders the arch. The second saves `Bridge-60fps.mp4`, PNGs, settings and a receipt in a fresh take folder. Allow about 2 GB for setup and a full take. [Bridge controls](MAC.md#bridge)
+One thing is on by default: Ashen encodes MP4 on an NVIDIA card (NVENC) if a short test encode works, and on the processor if it doesn't. `--encoder libx264` always uses the processor.
+
+The [Linux guide](LINUX.md#image-options) explains each option, its cost and its limits.
+
+There is also nirzaf's separate [CUDA renderer](gpu/README.md) for Core scenes and Studio shots. It has its own setup, and it does not draw Bridge or the picture options above.
+
+## What still needs the Mac
+
+The code here is based on embwl0x's [Studio Sculpt](https://github.com/embwl0x/ashen-engine/releases/tag/mac-studio-sculpt) version, commit `8cf10e6`. Its newest features draw with Metal and have not been brought to Linux.
+
+| Feature | On Linux |
+| --- | --- |
+| [Figures from pictures](PICTURES.md), with their bones and moves | Does not work. A scene with `shape: figure` stops with an error |
+| [Sculpting](SCULPTING.md) and cloth | Stops with a message |
+| [`lamps`](STUDIO.md#lamps) | Ignored without a warning. The scene is lit by its sun, or by its area light if you ask for that |
+| The [`MATERIAL` shader hook](STUDIO.md#custom-metal) | Ignored without a warning. Surfaces stay solid |
+| Ray-traced reflections and bounced light, MetalFX, and the Quick, Cinema and Master presets | Not available |
+| Film's glow and local contrast (`--bloom`, `--detail`) | Not available |
+
+Bridge also looks different from the Mac version, because Linux uses Nick's original OpenGL shaders. The full list is in [What differs from the Mac](LINUX.md#what-differs-from-the-mac).
+
+For a Mac, use [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). Its downloads, films and Mac guide are there. This fork leaves the Metal renderers as they are, but it changes shared Python code in `mac/studio/`: four files are edited and one is new. None of that has been tested on a Mac.
+
+## Render times
+
+The [Linux guide](LINUX.md#render-times) lists measured times with the computer and conditions behind each one. The full Bridge flight has not been timed on a graphics card yet.
 
 ## Guides
 
-| I want to… | Start here |
+| To | Read |
 | --- | --- |
-| Install Ashen or resume work on a Mac | [Setup](ONBOARDING.md) · [Troubleshooting](MAC.md#troubleshooting) |
-| Direct a film with an agent | [Agent guide](AGENTS.md) · [Plain-text index](llms.txt) · [JSON revisions](STUDIO.md#data-edits-and-agent-tools) · [MCP connection](STUDIO.md#connecting-an-mcp-client) |
-| Score a film or make a WAV | [Sound guide](SOUND.md) · [Write a theme](SOUND.md#compose-a-theme) · [Mix recordings](SOUND.md#add-recordings-or-revise-a-movie) |
-| Make and animate a person | [Character guide](CHARACTERS.md) · [Body and gesture example](CHARACTERS.md#change-a-build-and-gesture) · [Editable scene](examples/person.json) |
-| Bring a drawing or photo to life | [Picture guide](PICTURES.md) · `./run.sh agent bring fox` |
-| Sculpt a person, a creature or any object | [Sculpting guide](SCULPTING.md) · `./run.sh agent sculpt sam --start person` |
-| Direct a performance | [Walk to a bench with footsteps](CHARACTERS.md#direct-a-route) · [Animate a pointing hand](CHARACTERS.md#inspect-a-hand) |
-| Pick up a prop | [Timed grasps](CHARACTERS.md#pick-up-a-prop) · [Mug](examples/pickup.json) · [Two-hand carrier](examples/carrier.request.json) |
-| Review film quality | [Improvement list and shot review priorities](QUALITY.md) |
-| Export a 4K movie | [Choose resolution and lighting](STUDIO.md#choosing-render-quality) · [Choose a format](STUDIO.md#output) · [Render at 120 fps](STUDIO.md#render-at-120-fps) |
-| Write a scene or a shader | [Shot API](STUDIO.md#python-shots) · [Metal hooks](STUDIO.md#custom-metal) · [Core constructors](Ashen%20Core/API.md#constructors-and-limits) |
-| Understand the performance numbers | [Render times on an M5 Max](MAC.md#performance-on-the-m5-max) |
-| Use the original Windows kits | [Windows guide](WINDOWS.md) |
+| Install, choose a device or solve a problem | [LINUX.md](LINUX.md) |
+| Use CUDA | [gpu/README.md](gpu/README.md) |
+| Write a scene or a Python shot | [STUDIO.md](STUDIO.md) |
+| Work with an agent or MCP | [AGENTS.md](AGENTS.md) |
+| Animate a person | [CHARACTERS.md](CHARACTERS.md) |
+| Add music and effects | [SOUND.md](SOUND.md) |
+
+All but the first two were written by embwl0x for the Mac. Where they differ from LINUX.md, follow LINUX.md.
 
 ## Credits
 
-Nick created and directed Ashen Engine and Ashen Reach. This fork is an independent Mac adaptation. Eligible original code is covered by the [Apache License 2.0](Ashen%20Core/LICENSE.txt).
+- **[Nick](https://github.com/nkieswetter)** created and directed Ashen Engine and Ashen Reach, the world of the Bridge scene.
+- **[embwl0x](https://github.com/embwl0x)** made the Mac fork that this one is built on: the Metal renderers, Studio, sound, characters, examples and guides.
+- **[nirzaf](https://github.com/nirzaf)** wrote the first Linux renderer and the CUDA renderer.
+- **[qxp1X](https://github.com/qxp1X)** made the additions in this fork. Several of them port embwl0x's Metal shaders. [LINUX-PORT.md](LINUX-PORT.md) lists the additions.
 
-Linux and CUDA rendering by [nirzaf](https://github.com/nirzaf).
+Nick, embwl0x and nirzaf have not endorsed this fork. Please don't take Linux problems from here to them.
 
-Ashen Bridge 0.1.0rc6 artwork © 2026 Nick, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), supplied without warranty. The Bridge demo uses the original camera path and filtered textures, rendered in Metal at 60 fps. Its README animation is a reduced preview. The fictional terrain is adapted from U.S. Geological Survey 3DEP n44w111 20250122. No endorsement is implied.
+Ashen Bridge 0.1.0rc6 artwork © 2026 Nick, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), supplied without warranty. This also applies to the artwork visible in the Bridge pictures in `docs/`, which embwl0x rendered in Metal. The fictional terrain is adapted from U.S. Geological Survey 3DEP n44w111 20250122. No endorsement is implied.
 
-See the [Core notices](Ashen%20Core/NOTICES.md) and [Bridge notices](Ashen%20Bridge/NOTICES.md) for the original credits, licence terms and disclaimers.
+## Licences
+
+No single licence covers this repository. There is no licence file in the root. The licence texts are in `Ashen Core/` and `Ashen Bridge/`.
+
+| Part | Terms |
+| --- | --- |
+| Nick's eligible original code, as listed in the notices | [Apache License 2.0](Ashen%20Core/LICENSE.txt) |
+| Nick's pictures and textures named in the notices | CC BY 4.0 |
+| Terrain data | U.S. Geological Survey, outside both licences |
+| embwl0x's and nirzaf's own work | No licence of their own stated so far. Some files adapted from Nick's code name him and Apache 2.0, but don't say whether that covers what was added. Ask the authors before you reuse it |
+| This fork's own additions | Apache License 2.0, without warranty, only for what is this fork's own work. Code taken or ported from embwl0x or nirzaf, and their files that this fork changed, are not relicensed |
+
+Read the [Core notices](Ashen%20Core/NOTICES.md) and [Bridge notices](Ashen%20Bridge/NOTICES.md) for the full credits and terms, and [LINUX-PORT.md](LINUX-PORT.md#licences) for the details of this fork.
