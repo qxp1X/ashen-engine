@@ -104,11 +104,31 @@ class Bones(unittest.TestCase):
         np.testing.assert_array_equal(casters, rows[:, :3])
         np.testing.assert_allclose(rows[:, 6:12], np.tile(np.array([.8, .3, .1, .57, 0, 0], "f4"), (len(rows), 1)))
 
-        # OpenGL gets the kinds of a character (-5) and of a picture (-8) as they are. Warp knows none.
-        for kind in (-5, -8):
+        # OpenGL knows the kinds of a character (-5) and of a picture (-8), but not those of a sculpture. Warp knows none.
+        for kind, kept in ((-5, True), (-8, True), (-9, False)):
             rest.surface[:, 5] = kind
-            np.testing.assert_allclose(flatten(scene, optics=True)[0][:, 9:12], np.tile((0, 0, kind), (len(rows), 1)), atol=1e-6)
+            np.testing.assert_allclose(flatten(scene, optics=True)[0][:, 9:12],
+                                       np.tile((0, 0, kind) if kept else (.57, 0, 0), (len(rows), 1)), atol=1e-6)
             self.assertEqual(flatten(scene)[0][:, 11].min(), 0)
+
+    def test_an_eye_of_a_sculpture_has_a_pupil_and_a_white(self):
+        from studio.direct import Stage
+        from studio.flatten import flatten
+        from studio.sculpt import Figure
+        surface = np.zeros((4, 6), "f4")
+        surface[:, :3], surface[:, 3], surface[:, 5] = (.1, .3, .5), (0, .6, 1.5, 0), (-10, -10, -10, -5)
+        points = np.array([(0, 0, 0), (1, 0, 0), (0, 0, 1), (1, 0, 1)], "f4")
+        stage = Stage(0, 1)
+        stage.add(Figure(points, points+1, surface, np.arange(4, dtype="u4")[[0, 1, 2, 3, 2, 1]]))
+        kept = surface.copy()
+        for optics in (False, True):  # Warp, then OpenGL
+            rows = flatten(stage.scene, optics=optics)[0]
+            self.assertLess(rows[0, 6:9].max(), .01)
+            np.testing.assert_allclose(rows[1, 6:9], (.1, .3, .5), atol=1e-6)
+            self.assertGreater(rows[2, 6:9].min(), .4)
+            np.testing.assert_allclose(rows[:3, 9:12], np.tile((.57, 0, 0), (3, 1)), atol=1e-6)
+            np.testing.assert_allclose(rows[3, 9:12], (0, 0, -5) if optics else (.57, 0, 0), atol=1e-6)
+        np.testing.assert_array_equal(surface, kept)  # the next frame starts from the same sculpture
 
 
 if __name__ == "__main__":

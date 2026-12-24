@@ -5,7 +5,8 @@ OpenGL and Warp take one packed row per corner instead: position, normal,
 albedo, finish, reflection, emission and tag. A swarm becomes one copy after
 another.
 
-Modified 2026-12-24 by qxp1X, unofficial Linux work: bodies with bones arrive bent.
+Modified 2026-12-24 by qxp1X, unofficial Linux work: bodies with bones arrive bent, and
+sculptures in plain materials.
 """
 from copy import copy
 
@@ -14,14 +15,6 @@ import numpy as np
 EYE = -4  # studio.sculpt surface kinds are negative. An eye runs down to -4.45.
 LIMIT = 8_000_000  # triangles, about 1.5 GB of rows
 BLOCK = 4096  # corners at a time, so that every step finds the last one's numbers in the processor's cache
-
-
-def _bent(item):
-    """The Mac's GPU bends a body by its bones. Here all of its points have to be in place already."""
-    if hasattr(item.mesh, "whole"):
-        item = copy(item)
-        item.mesh = item.mesh.whole()
-    return item
 
 
 def _figure(surface):
@@ -85,6 +78,22 @@ def _swarm(chunk, item, pick, optics):
     copies[..., 6:9], copies[..., 9:12], copies[..., 12:15] = r[:, None, 24:27], r[:, None, 28:31], normal[:, None, :, 3]
     if optics:
         copies[..., 15] = r[:, None, 27]
+
+
+def _bent(item):
+    """The Mac's GPU bends a body by its bones and shades a sculpture. Here points and colours have to be ready."""
+    mesh = item.mesh.whole() if hasattr(item.mesh, "whole") else item.mesh
+    if hasattr(mesh, "surface"):
+        own = mesh.surface[:, 5] < -8.5  # core.glsl knows the kinds above. A sculpture's own are below
+        if own.any():
+            mesh = copy(mesh)
+            mesh.surface = np.array(mesh.surface, "f4")
+            mesh.surface[np.round(mesh.surface[:, 5]) == -10, 5] = EYE
+            mesh.surface[own] = _figure(mesh.surface[own])
+    if mesh is not item.mesh:
+        item = copy(item)
+        item.mesh = mesh
+    return item
 
 
 def flatten(scene, shadows=True, local=False, optics=False):
