@@ -4,7 +4,7 @@
 
 Ashen Engine renders short 3D films on your own computer, from JSON scenes or Python shots. On Linux it draws with OpenGL and needs no display.
 
-This fork is based on embwl0x's version at commit [`cd02b90`](https://github.com/embwl0x/ashen-engine/tree/cd02b90). **The picture on Linux is the work of embwl0x and nirzaf.** Their shader and renderer are used here unchanged, with the `standard`, `film` and `high` [qualities](LINUX.md#quality). So are [films from a list of shots](FILMS.md), titles, pictures on panels and HEVC. Only the names of a film's pieces differ: they include the encoder. This fork adds what surrounds them, mainly drawing on the Windows graphics card under WSL2, encoding movies on NVIDIA cards and fixes to the export. If you need none of [the additions](#what-this-fork-adds), use [embwl0x's version](https://github.com/embwl0x/ashen-engine).
+This fork is based on embwl0x's version at commit [`5e7c55b`](https://github.com/embwl0x/ashen-engine/tree/5e7c55b). **The picture on Linux is the work of embwl0x and nirzaf.** Their shader and renderer are used here unchanged, with the `standard`, `film` and `high` [qualities](LINUX.md#quality). So are [films from a list of shots](FILMS.md), titles, pictures on panels and HEVC. Only the names of a film's pieces differ: they include the encoder. This fork adds what surrounds them, mainly drawing on the Windows graphics card under WSL2, encoding movies on NVIDIA cards and fixes to the export. If you need none of [the additions](#what-this-fork-adds), use [embwl0x's version](https://github.com/embwl0x/ashen-engine).
 
 [Set up Linux or WSL](LINUX.md) · [Who made what, and licences](LINUX-PORT.md) · [CUDA renderer](gpu/README.md) · [Mac build and downloads](https://github.com/embwl0x/ashen-engine)
 
@@ -114,6 +114,11 @@ For a Mac, use [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). 
 - **[embwl0x](https://github.com/embwl0x)** made the Mac fork that this one is built on: the Metal renderers, Studio, sound, characters, examples and guides. The Mac's look on Linux is embwl0x's work too: characters, glass, metal, lamps, smoke, films, titles and shader hooks.
 - **[nirzaf](https://github.com/nirzaf)** wrote the first Linux renderer, its film and high qualities, and the CUDA renderer.
 - **[qxp1X](https://github.com/qxp1X)** made the additions in this fork. [LINUX-PORT.md](LINUX-PORT.md#what-this-fork-adds) lists them.
+
+The Linux version is the work of two contributors:
+
+- [nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA, and added its Film and High quality.
+- [qxp1X](https://github.com/qxp1X) made movies keep their color with FFmpeg 8 and got X11 displays working.
 
 Ashen Bridge 0.1.0rc6 artwork © 2026 Nick, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), supplied without warranty. This also applies to the artwork visible in the Bridge pictures in `docs/`, which embwl0x rendered in Metal. The fictional terrain is adapted from U.S. Geological Survey 3DEP n44w111 20250122. No endorsement is implied.
 

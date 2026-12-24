@@ -22,7 +22,7 @@ cd ashen-engine
 ./run.sh agent preview start --quality film
 ```
 
-embwl0x also offers the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/download/studio-places/Ashen-Linux-Engine.tar.gz) as a 4 MB download. It draws the same pictures, but has neither Bridge nor [what this fork adds](https://github.com/qxp1X/ashen-engine/blob/main/LINUX-PORT.md#what-this-fork-adds).
+embwl0x also offers the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/download/studio-places-1.1/Ashen-Linux-Engine.tar.gz) as a 4 MB download. It draws the same pictures, but has neither Bridge nor [what this fork adds](https://github.com/qxp1X/ashen-engine/blob/main/LINUX-PORT.md#what-this-fork-adds).
 
 On Linux `./run.sh` hands over to [linux/run.sh](linux/run.sh). The launcher creates `.python/`, `.venv-linux/`, `.build/` and `takes/` locally. It installs CPython 3.14.11 and the hash-locked packages in [linux.lock](linux.lock): the versions pinned by the original Bridge kit (Pillow, NumPy, SciPy, ModernGL and glcontext) plus imageio-ffmpeg, which bundles the FFmpeg used for MP4 export. `./run.sh setup` and `./run.sh doctor` print the OpenGL device and render a small shadowed test scene. `./run.sh test` runs the Linux checks on the device that Ashen would draw with. `ASHEN_RENDERER=software ./run.sh test` is the reference run.
 
@@ -282,3 +282,7 @@ Since 24 December 2026 the picture comes from embwl0x's Linux renderer. It draws
 | `lamps` and `MATERIAL` stopped with a message | They draw |
 
 Only the [Warp renderer](gpu/README.md) still stops at `lamps` and shader hooks.
+
+## Who made it
+
+[nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA ([pull request 3](https://github.com/embwl0x/ashen-engine/pull/3)) and added Film and High quality ([4](https://github.com/embwl0x/ashen-engine/pull/4)). [qxp1X](https://github.com/qxp1X) made movies keep their color tags with FFmpeg 8 ([5](https://github.com/embwl0x/ashen-engine/pull/5)) and got X11 displays working ([6](https://github.com/embwl0x/ashen-engine/pull/6)). To help, read the [contributing guide](CONTRIBUTING.md).

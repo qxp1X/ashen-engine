@@ -1,6 +1,6 @@
 # About this Linux fork
 
-This is an unofficial community fork for Linux and WSL, published at <https://github.com/qxp1X/ashen-engine>. It builds on [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine) at commit `cd02b90`. That is an independent fork of [Nick's Ashen Engine](https://github.com/nkieswetter/ashen-engine). Neither of them is affiliated with this fork or endorses it. Please report problems with the Linux work in [the issues of this fork](https://github.com/qxp1X/ashen-engine/issues), not to them.
+This is an unofficial community fork for Linux and WSL, published at <https://github.com/qxp1X/ashen-engine>. It builds on [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine) at commit `5e7c55b`. That is an independent fork of [Nick's Ashen Engine](https://github.com/nkieswetter/ashen-engine). Neither of them is affiliated with this fork or endorses it. Please report problems with the Linux work in [the issues of this fork](https://github.com/qxp1X/ashen-engine/issues), not to them.
 
 [How to use it](LINUX.md)
 
@@ -68,7 +68,7 @@ Camera roll, up to 128 subframes and formula-based shot lengths from the same re
 
 ## Files changed
 
-Compared with embwl0x's commit `cd02b90`:
+Compared with embwl0x's commit `5e7c55b`:
 
 | File | Change |
 | --- | --- |
