@@ -21,7 +21,7 @@ from test_media import limit
 
 WIDTH, HEIGHT, FPS = 192, 108, 24
 LIMIT = 240  # seconds for one film of 24 small frames. Two cores without a card need about ten
-LEAST = .05  # share of the other shot that counts. Compression alone comes to .015
+LEAST = .05  # share of the other shot that counts. Compression alone comes to .013
 # Different in what their renderers hold: shader hook, lighting passes, subframes, glass, a lamp and a mirror.
 FIRST = '''
 DURATION = 1
@@ -43,14 +43,19 @@ def build(s, t):
     s.lamp((-1.6, -1.2, 2.8), "#ffd2a0", 14, .06)
 '''
 LOOKS = {"quality": "high", "subframes": 2}, {"quality": "standard"}
-# Nothing but a sky of one colour. It gets brighter with every frame, so that one left out or shown twice is noticed.
+# One colour, and the number of the frame in it: four bars as high as the picture, each lit or not, are its binary digits.
+# So two frames differ in a quarter of the picture at least, far more than encoding and decoding change on any computer.
 PLAIN = '''
 DURATION = 1
 
 def build(s, t):
-    s.camera((0, -4, 1), (0, 0, 1), 40)
-    colour = tuple((.12+.6*t)*c for c in {colour})
-    s.light((0, 1, .3), 0, ambient=0, fog=0, horizon=colour, zenith=colour)
+    colour = "{colour}"
+    dim = tuple(.25*int(colour[k:k+2], 16)/255 for k in (1, 3, 5))
+    s.camera((0, -4, 0), (0, 0, 0), 40)
+    s.light((0, -1, .3), 0, ambient=0, fog=0, horizon=dim, zenith=dim)
+    for bar in range(4):
+        if round({fps}*t) >> bar & 1:
+            s.add("box", colour, (1.29*(bar-1.5), 0, -2), (1.25, .1, 4), emission=1, shadow=False)
 '''
 
 
@@ -95,8 +100,7 @@ class Films(Fresh):
 
     def movie(self, film):
         """The finished film as FFmpeg gives it back, and the seconds of its frames."""
-        import media
-        pieces, whole = film.pieces(), self.folder / f"whole-{len(list(self.folder.iterdir()))}.mp4"
+        pieces = film.pieces()
         pieces[0].file.parent.mkdir(exist_ok=True)
         python = self.studio.python
         # crew() waits for its helpers without a limit. One that hangs is ended too, so that it does not stay behind.
@@ -108,10 +112,16 @@ class Films(Fresh):
             except Exception as exc:
                 log.seek(0)
                 raise AssertionError(f"{exc}\n{log.read()[-2000:]}") from exc
-        media.join([piece.file for piece in pieces], whole)
+        return self.joined([piece.file for piece in pieces], film.frames)
+
+    def joined(self, files, frames):
+        """Movies put end to end as a film is, and decoded."""
+        import media
+        whole = self.folder / f"whole-{len(list(self.folder.iterdir()))}.mp4"
+        media.join(files, whole)
         about, times, *_ = media.look(whole)
-        self.assertEqual((about["frames"], about["fps"], about["width"], about["height"]), (film.frames, FPS, WIDTH, HEIGHT))
-        np.testing.assert_allclose(times, np.arange(film.frames)/FPS, atol=1e-3)
+        self.assertEqual((about["frames"], about["fps"], about["width"], about["height"]), (frames, FPS, WIDTH, HEIGHT))
+        np.testing.assert_allclose(times, np.arange(frames)/FPS, atol=1e-3)
         return [image.astype(float) for image in media.frames(whole, WIDTH, HEIGHT)]
 
 
@@ -192,31 +202,56 @@ class Blends(Films):
 
 
 class Cuts(Films):
-    def other_side(self, encoder, fade=0):
-        """How much of the other shot is in each frame of a finished film of two plain colours: 0 is none, 1 all."""
-        colours = (1, .25, .1), (.1, .3, 1)
-        film = self.film([PLAIN.format(colour=c) for c in colours], [{"subframes": 2}]*2, fade, encoder)
-        first, second = ([image.astype(float) for image in shot] for shot in self.alone(film))
-        cut, shares = film.shots[1]["start"], []
-        for k, image in enumerate(self.movie(film)):
-            shot, at, other = (first, k, second[0]) if k < cut else (second, k-cut, first[-1])
-            own = shot[at]
-            way = other-own
-            shares.append(((image-own)*way).sum()/(way*way).sum())
-            if abs(shares[-1]) < LEAST:
-                nearest = np.argmin([np.abs(image-one).mean() for one in shot])
-                self.assertEqual(nearest, at, f"frame {k} is the one of its time")
-        return cut, np.array(shares)
+    def drawn(self, encoder="libx264", fade=0):
+        """A film of two plain colours, and the frames of its shots drawn alone."""
+        colours = "#ff4020", "#2050ff"
+        film = self.film([PLAIN.format(colour=c, fps=FPS) for c in colours], [{"subframes": 2}]*2, fade, encoder)
+        return film, *([image.astype(float) for image in shot] for shot in self.alone(film))
+
+    def measure(self, made, first, second):
+        """The numbers of the frames that are not what belongs there, and how much of the other shot is in each: 0 is none, 1 all."""
+        cut = len(made)-len(second)
+        wanted, wrong, shares = [*first[:cut], *second], [], []
+        for k, image in enumerate(made):
+            way = (second[0] if k < cut else first[-1])-wanted[k]
+            shares.append(((image-wanted[k])*way).sum()/(way*way).sum())
+            gaps = [np.abs(image-one).mean() for one in wanted]
+            own = gaps.pop(k)
+            if 2*own > min(gaps) or abs(shares[-1]) >= LEAST:  # as near to another frame, or mixed
+                wrong.append(k)
+        return wrong, np.array(shares)
 
     def test_a_cut_shows_one_shot_at_a_time(self):
-        cut, shares = self.other_side("libx264")
-        self.assertEqual((cut, len(shares)), (12, 24))
-        self.assertLess(np.abs(shares).max(), LEAST, shares.round(3))
+        film, first, second = self.drawn()
+        self.assertEqual((film.shots[1]["start"], film.frames), (12, 24))
+        wrong, shares = self.measure(self.movie(film), first, second)
+        self.assertEqual(wrong, [], shares.round(3))
 
     def test_the_measure_sees_a_blend_of_one_frame(self):
-        cut, shares = self.other_side("libx264", fade=1)
-        self.assertAlmostEqual(shares[cut], .5, delta=LEAST)
-        self.assertLess(np.abs(np.delete(shares, cut)).max(), LEAST, shares.round(3))
+        film, first, second = self.drawn(fade=1)
+        self.assertEqual((film.shots[1]["start"], film.frames), (11, 23))
+        wrong, shares = self.measure(self.movie(film), first, second)
+        self.assertEqual(wrong, [11], shares.round(3))
+        self.assertAlmostEqual(shares[11], .5, delta=LEAST)
+
+    def test_the_measure_sees_frames_in_the_wrong_place(self):
+        """The same frames, encoded and joined with one mistake at a time."""
+        _, first, second = self.drawn()
+        right = [*first, *second]
+        for name, frames, wanted in (
+                ("no mistake", right, []),
+                ("one twice in place of the next", [*right[:5], right[4], *right[6:]], [5]),
+                ("one lost, and the last one held", [*right[:5], *right[6:12], right[11], *right[12:]], [5, 6, 7, 8, 9, 10]),
+                ("the first shot goes on past the cut", [*right[:12], right[11], *right[13:]], [12]),
+                ("the second shot starts too early", [*right[:11], right[12], *right[12:]], [11]),
+                ("a tenth of the other shot", [*right[:12], .9*right[12]+.1*right[11], *right[13:]], [12])):
+            with self.subTest(name):
+                folder = self.folder / name.replace(" ", "-")
+                folder.mkdir()
+                files = [encode.write(folder / f"{k}.mp4", (np.rint(one).astype(np.uint8) for one in part), FPS, WIDTH, HEIGHT,
+                                      encoder="libx264") for k, part in enumerate((frames[:12], frames[12:]))]
+                wrong, shares = self.measure(self.joined(files, 24), first, second)
+                self.assertEqual(wrong, wanted, shares.round(3))
 
     def test_a_cut_encoded_on_the_card(self):
         import gl
@@ -226,9 +261,9 @@ class Cuts(Films):
             encode.select("h264", "h264_nvenc", WIDTH, HEIGHT, FPS)
         except RuntimeError as exc:
             self.skipTest(str(exc))
-        cut, shares = self.other_side("h264_nvenc")
-        self.assertEqual((cut, len(shares)), (12, 24))
-        self.assertLess(np.abs(shares).max(), LEAST, shares.round(3))
+        film, first, second = self.drawn("h264_nvenc")
+        wrong, shares = self.measure(self.movie(film), first, second)
+        self.assertEqual(wrong, [], shares.round(3))
 
 
 if __name__ == "__main__":
