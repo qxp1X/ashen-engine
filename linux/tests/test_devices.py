@@ -106,6 +106,17 @@ class Choice(Fake):
         self.assertEqual(self.original.call_args.kwargs["device_index"], 1)
         self.fails("ASHEN_EGL_DEVICE=3", "1 device(s)", result=Exception("index"), ASHEN_EGL_DEVICE="3")
 
+    def test_every_way_to_a_context_has_the_choice(self):
+        """The renderer imports the function, everything else finds it in ModernGL."""
+        from ashen_core import renderer
+        with patch.object(gl.moderngl, "create_standalone_context"):
+            gl.install()
+            for make in (renderer.capabilities, lambda: gl.moderngl.create_standalone_context(require=330)):
+                with patch.dict(os.environ, ASHEN_RENDERER="gpu"), patch.object(gl, "_windows", "no driver"), \
+                        patch.object(gl, "_moderngl", side_effect=AssertionError("no choice")), \
+                        self.assertRaisesRegex(RuntimeError, "ASHEN_RENDERER=gpu"):
+                    make()
+
     def test_software_over_x11(self):
         self.create(context(CPU), ASHEN_GL_BACKEND="x11", ASHEN_RENDERER="software", ASHEN_EGL_DEVICE="1")
         self.assertNotIn("device_index", self.original.call_args.kwargs)

@@ -62,9 +62,9 @@ class Plans(unittest.TestCase):
         device = dict(device="test", ray_tracing=True, metalfx_spatial=True, hevc_hardware_1080p=True)
         shape = "render", "draft", 640, 360, 48, 24
         with patch.object(quality, "capabilities", lambda: device):
-            for args in ({"quality": "film"}, {"quality": "film", "subframes": 16}, {"quality": "film", "shutter": 0},
-                         {"quality": "film", "subframes": 1}, {"shutter": 270}, {"subframes": 6}, {"exposure": 1},
-                         {"aperture": 0}, {"aperture": 6}, {"aperture": 6, "focus": 2}, {"bloom": .2}):
+            cases = ({}, {"subframes": 16}, {"shutter": 0}, {"subframes": 1}, {"shutter": 270}, {"subframes": 6},
+                     {"exposure": 1}, {"aperture": 0}, {"aperture": 6}, {"aperture": 6, "focus": 2}, {"bloom": .2})
+            for args in [{**case, **named} for named in ({}, {"quality": "film"}, {"quality": "standard"}) for case in cases]:
                 mac = quality.resolve(args, *shape)[0]
                 linux = self.backend.resolve({**args, "dry_run": True}, *shape)[0]
                 for key in ("encoder", "gi_samples"):  # the encoder is this fork's, and the Mac lists 0 rays
