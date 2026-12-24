@@ -97,8 +97,34 @@ class Joins(Fresh):
                 self.join(full, sound)
             self.nothing_left()
 
+    def test_a_broken_pipe_of_the_sound_itself_does_not_wait_for_ffmpeg(self):
+        """Sound may come from another program that is gone. FFmpeg still waits for more, so its input has to be closed."""
+        def sound(first):
+            yield self.sound[:first]
+            raise BrokenPipeError
+        for body in (None, '/bin/cat >/dev/null'):
+            for first in (500, 9600):  # fits in the buffer, and does not
+                with self.subTest(body=body, first=first):
+                    with self.assertRaisesRegex(RuntimeError, "could not join these movies. It stopped before it had all of the sound.$"):
+                        self.join(body, sound(first))
+                    self.nothing_left()
+
+    def test_errors_and_ctrl_c_in_the_sound_come_through(self):
+        """Before the first block or after it. FFmpeg is ended and not left waiting."""
+        def sound(first, problem):
+            if first:
+                yield self.sound[:first]
+            raise problem
+        for problem in (OSError("no such sound"), KeyboardInterrupt()):
+            for first in (0, 500, 9600):
+                with self.subTest(problem=problem, first=first):
+                    with self.assertRaises(type(problem)) as caught:
+                        self.join('/bin/cat >/dev/null', sound(first, problem))
+                    self.assertIs(caught.exception, problem)
+                    self.nothing_left()
+
     def test_ctrl_c_ends_an_ffmpeg_that_finishes_its_file(self):
-        """All of the sound is sent, or FFmpeg wants no more of it, and it goes on working for ten seconds."""
+        """It goes on for ten seconds: with all of the sound, without wanting more, or without reading while more is sent."""
         note, main, sent = self.folder / "pid", get_ident(), []
 
         def interrupt():
@@ -110,7 +136,7 @@ class Joins(Fresh):
 
         # A process started in the background of a script may ignore Ctrl-C.
         self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
-        for name, reads in (("has all of the sound", "/bin/cat >/dev/null"), ("stopped reading", "exec <&-")):
+        for name, reads in (("has all of the sound", "/bin/cat >/dev/null"), ("stopped reading", "exec <&-"), ("never reads", ":")):
             with self.subTest(name):
                 note.unlink(missing_ok=True)
                 hand = Thread(target=interrupt, daemon=True)
