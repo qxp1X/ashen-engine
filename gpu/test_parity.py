@@ -21,6 +21,7 @@ import parity
 
 # Largest mean difference in 8-bit steps, and largest share of pixels more than two steps off.
 # One sample puts both renderers on the pixel centre, so interiors have to agree to rounding.
+# Those pictures leave out OpenGL's filters for fine detail, see gpu/reference.py. meridian-4 has them.
 # The other limits sit a quarter to a third above what the shadow map (edge, shadow) and the
 # half-size reflection (mirror) cost when the references were drawn.
 FORMULA = (.02, .001)

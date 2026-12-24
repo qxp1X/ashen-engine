@@ -6,6 +6,7 @@ environment, so this half runs in the Linux OpenGL one (./run.sh setup):
   .venv-linux/bin/python -I -B gpu/reference.py meridian OUT.png --width 320
 """
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 import sys
@@ -21,6 +22,21 @@ SCENES = {"meridian": dict(at=2.5), "halo": dict(at=1.0),
           "portrait": dict(source="person", at=.8, subject="hero.head", shadows=False, matte=True),
           "water": dict(source="meridian", at=2.5, shadows=False, mirror=8)}
 SHADOW = 1536  # texels along one side of the OpenGL shadow map
+# OpenGL fades detail finer than a pixel, Warp has no such filters. A picture with one sample checks the
+# formulas behind them, so it is drawn without: coarse grain, fine grain, ripples, narrow highlights.
+FILTERS = (("(1.0 - smoothstep(.4, 1.4, footprint * 2.5))", "1.0"),
+           ("(1.0 - smoothstep(.4, 1.4, footprint * 18.0))", "1.0"),
+           ("sin(phase) * exp(-dot(gradient, gradient) / (24.0 * max(1.0, samples)))", "sin(phase)"),
+           ("min(.04, (dot(hx, hx) + dot(hy, hy)) / (24.0 * coverage))", "0.0"))
+
+
+def unfiltered(source):
+    """core.glsl without the filters. If one of them was rewritten upstream, somebody has to look."""
+    for found, plain in FILTERS:
+        if source.count(found) != 1:
+            raise SystemExit(f"linux/core.glsl has no such filter any more, see FILTERS in {Path(__file__).name}: {found}")
+        source = source.replace(found, plain)
+    return source
 
 
 def frame(name):
@@ -61,6 +77,8 @@ def main():
     gl.install()
     from PIL import Image, PngImagePlugin
     from ashen_core import Renderer
+    from ashen_core.renderer import SOURCE
+    shader = SOURCE.read_text()
 
     class Reference(Renderer):
         def _mirror_target(self, *kind):
@@ -72,10 +90,12 @@ def main():
             finally:
                 self._size = size
 
-    with Reference(args.width, args.width*9//16, args.shadow_size, args.samples) as renderer:
+    with Reference(args.width, args.width*9//16, args.shadow_size, args.samples,
+                   source=unfiltered(shader) if args.samples == 1 else shader) as renderer:
         picture = renderer.render(*frame(args.scene), shadows=options.get("shadows", True))
         note = PngImagePlugin.PngInfo()
-        note.add_text("core.glsl", renderer.shader_sha256)  # gpu/test_parity.py asks which shader drew it
+        # gpu/test_parity.py asks which shader this is. The file counts, with or without its filters.
+        note.add_text("core.glsl", sha256(shader.encode()).hexdigest())
         Image.fromarray(picture).save(args.output, pnginfo=note)
         print(json.dumps(renderer.device))
 

@@ -55,7 +55,7 @@ What stays different, by design:
 
 - **Shadow edges.** OpenGL looks shadows up in a map and blurs them over a few texels. Warp casts one ray per sample, so its edges are sharp at any distance.
 - **Reflections.** OpenGL reads them from a picture of half the size. Warp traces them at full size.
-- **Fine detail.** OpenGL fades grain, ripples and narrow highlights that are smaller than a pixel. Warp draws them as they are, and shades every sample.
+- **Fine detail.** OpenGL fades grain, ripples and narrow highlights that are smaller than a pixel. Warp draws them as they are, and shades every sample. The pictures with one sample check the formulas themselves, so `gpu/reference.py` draws them with these filters taken out of the shader. The picture with four samples has them.
 - **Characters.** OpenGL shades skin, hair and eyes. The portrait is compared with plain materials on both sides.
 
 After a deliberate change to `linux/core.glsl`, make the same change in `gpu/kernels.py` and draw the pictures again with the OpenGL environment from `./run.sh setup`:
