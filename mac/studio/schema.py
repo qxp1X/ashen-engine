@@ -156,16 +156,29 @@ PERSON = record({
     "tailored": {"type":"boolean","description":"Sloped shoulders, a low collar and a shaped neck."},
     **{k:MATERIAL["color"] for k in ("skin","hair","eyes","trousers","shoes")},
     **PERFORMANCE})
-SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "sparks", "person", "mug", "carrier", "bottle", "figure", "sculpture", *dynamics.SHAPES)
+SHAPES = ("sphere", "ring", "box", "cylinder", "terrain", "city", "sparks", "person", "mug", "carrier", "bottle", "figure", "sculpture", "model", *dynamics.SHAPES)
 MOVES = ("idle", "walk", "run", "turn", "wave", "cheer", "point", "bow", "look", "nod", "hop", "dance", "sway", "flap")
 MOVE = {"anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"description":"For turn: degrees, counterclockwise from above."}}, "move")]}
+WAY = array(number(-1,1),3,3)
+PUT = record({"at":{**array(number(-1000,1000),3,3),"description":"Where the hand (the root of its fingers) or the foot (the floor under its ankle) goes, in centimetres."},
+              "fingers":{**WAY,"description":"The way the hand points."}, "palm":{**WAY,"description":"The way the palm faces."}, "elbow":{**WAY,"description":"The way the elbow goes."},
+              "grip":{"anyOf":[number(-1,1),mapping(number(-1,1),8,r"^[a-z][a-z0-9_]*$")],"description":"0 is an open hand and 1 a fist. By finger: {\"index\": 0, \"rest\": 0.9} points."},
+              "toes":{**WAY,"description":"The way the foot points."}, "sole":{**WAY,"description":"The way the sole faces."}, "knee":{**WAY,"description":"The way the knee goes."}, "bend":{**number(-90,90),"description":"Degrees the toes bend up."},
+              "move":{**array(number(-1000,1000),3,3),"description":"For the body: centimetres it moves. Down to sit or kneel."}, "turn":{**array(number(-180,180),3,3),"description":"For the body: XYZ degrees it turns at the hips."}})
+POSE = mapping({"anyOf":[array(number(-180,180),3,3), PUT]},64,r"^[A-Za-z][\w :.*-]{0,79}$")
+CLIP = {"anyOf":[{"type":"string"}, array(record({"clip":{"type":"string"}, "from":{**number(0,3600),"description":"Second of the scene it begins."}, "to":number(0,3600), "start":{**number(0,3600),"description":"Second of the clip it begins at."},
+                                                  "speed":number(-10,10), "loop":{"type":"boolean"}, "blend":{**number(0,10),"description":"Seconds to ease in from the clip before it. Default 0.3."}}, "clip"),1,24)],
+        "description":"What a model plays: the name of a clip in its file, or a list of clips with from in seconds. Leave out for its first clip. none holds it still."}
 OBJECT = {**TRANSFORM, "material": {"type": "string", "pattern": ID},
           "shape": choice(*SHAPES), "casts_shadow": {"type": "boolean"},
           "seed": SEED, "tube": number(.002, .99), "count": number(1, 4000, "integer"),
           "figure": {"type":"string", "pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$", "description":"A figure brought in from a picture with ./run.sh agent bring PICTURE."},
           "sculpture": {"type":"string", "pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$", "description":"A sculpture made with ./run.sh agent sculpt NAME. It keeps its own colours."},
+          "model": {"type":"string", "pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$", "description":"A model brought in from an .fbx file with ./run.sh agent bring FILE.fbx. It keeps its own colours and pictures."},
+          "clip": CLIP, "shapes": {**mapping(number(-2,2),200,r"^.{1,80}$"),"description":"Face shapes of a model by name, 0 to 1."},
           "do": {"anyOf":[*MOVE["anyOf"], array(MOVE, 1, 12)], "description":"What a figure or sculpture does: one move, or a list of moves with from and to in seconds. They add up."},
-          "pose": {**mapping(array(number(-180,180),3,3),64,r"^[a-z][a-z0-9_]*(\.(\d|\*))?$"), "description":"Extra turns for joints of a figure or sculpture, XYZ degrees. Use arm for its first joint, arm.1 for the next and arm.* to bend it evenly."},
+          "pose": {"anyOf":[POSE, array(record({"at":number(0,3600), "hold":{**number(0,3600),"description":"Seconds it stays before it goes on."}, "pose":POSE, "heading":{**number(-1080,1080),"description":"Degrees it has turned by then, counterclockwise from above. Its feet step round."}}, "at", "pose"), 1, 40)],
+                   "description":"How a figure or sculpture holds itself, on top of what it does. A joint takes XYZ degrees: arm for its first joint, arm.1 for the next, arm.* to bend it evenly. An arm, a leg or the body can be put somewhere instead: left_arm {\"at\": [30, -30, 120], \"palm\": [0, 0, 1]} brings that hand there, in centimetres as the figure stands: x to the right in front view, y away, z up. A list goes from pose to pose, each reached `at` its second."},
           "life": {**UNIT, "description":"How much a figure or sculpture with bones breathes, blinks and shifts while it stands. 0 holds it still."},
           "lit": {"type":"boolean", "description":"Light a figure with the scene instead of showing the picture's own light."},
           "person": PERSON, **dynamics.FIELDS(array,number,record,ID)}
@@ -180,7 +193,7 @@ SCENE = record({
     "materials": mapping(record(MATERIAL, "color"), 64, minimum=1),
     "objects": mapping(record(OBJECT, "shape", "material"), 128, minimum=1),
     "ease": choice("linear", "smooth"),
-    "tracks": mapping(array(array({}, 2, 2), 2, 128), 128, r"^[a-z][a-z0-9_.-]{1,80}$")
+    "tracks": mapping(array(array({}, 2, 2), 2, 128), 128, r"^([a-z][a-z0-9_.-]{1,80}|objects\.[a-z][a-z0-9_-]{0,47}\.shapes\..{1,80})$")
 }, "version", "duration", "camera", "materials", "objects")
 
 ANIMATED = {"camera": CAMERA, "light": LIGHT, "objects": TRANSFORM,
@@ -196,6 +209,8 @@ def track_spec(name, data):
     if (len(parts)==4 and group=="objects" and parts[2]=="person" and parts[3] in PERFORMANCE
             and data["objects"].get(parts[1],{}).get("shape")=="person"):
         return PERFORMANCE[parts[3]]
+    if (len(parts)>=4 and group=="objects" and parts[2]=="shapes" and data["objects"].get(parts[1],{}).get("shape")=="model"):
+        return number(-2,2)
     if (group in ANIMATED and parts[-1] in ANIMATED[group]
             and ((group in ("camera", "light") and len(parts) == 2)
                  or (group in ("objects", "materials", "lamps") and len(parts) == 3 and parts[1] in data.get(group,{})))):
@@ -244,7 +259,7 @@ def check(data):
             raise Problem(f"$.cuts[{i}].view","Select camera or a named entry in views")
     if "camera" in data.get("views",{}):
         raise Problem("$.views.camera","The name camera refers to the primary camera. Choose another name.")
-    props = {k for k,v in data["objects"].items() if v["shape"] not in ("person","figure","sculpture","sparks","pool","spray","dust","smoke","reeds")}
+    props = {k for k,v in data["objects"].items() if v["shape"] not in ("person","figure","sculpture","model","sparks","pool","spray","dust","smoke","reeds")}
     for name, item in data["objects"].items():
         path = "$.objects." + name
         opts = item.get("person",{})
@@ -258,7 +273,7 @@ def check(data):
             raise Problem(path + ".material", "Choose " + ", ".join(data["materials"]))
         scattered = ("sparks","city","reeds","dust","smoke","spray")
         for key, shapes in (("tube", ("ring",)), ("count", scattered),
-                            ("person", ("person",)), ("sculpture", ("sculpture",)), ("figure", ("figure",)), ("lit", ("figure",)), *((k, ("figure","sculpture")) for k in ("do","pose","life")), ("seed", ("terrain", "person", *scattered))):
+                            ("person", ("person",)), ("sculpture", ("sculpture",)), ("figure", ("figure",)), ("lit", ("figure",)), ("model", ("model",)), ("clip", ("model",)), ("shapes", ("model",)), ("pose", ("figure","sculpture","model")), *((k, ("figure","sculpture")) for k in ("do","life")), ("seed", ("terrain", "person", *scattered))):
             if key in item and item["shape"] not in shapes:
                 raise Problem(path + "." + key, "Only used by " + ", ".join(shapes))
     for name, keys in data.get("tracks", {}).items():

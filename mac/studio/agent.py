@@ -1,7 +1,4 @@
-"""Local CLI and MCP tools share one operation table and error format.
-
-Modified 2026-12-23 by qxp1X, unofficial Linux work: flags and help for the options of a backend.
-"""
+"""Local CLI and MCP tools share one operation table and error format."""
 import argparse
 import base64
 from hashlib import sha256
@@ -57,14 +54,15 @@ ACTIONS = {
                 "impacts":{"type":"boolean","description":"Score landings and bounces of dropped props."},
                 "reuse":{"type":"boolean","default":True,"description":"Reuse static geometry and shadows across camera samples."},
                 "footsteps":{"type":"boolean","description":"Add sound at each character's foot contacts. Optional with music."}}),
-    "bring": ("Turn a picture into a figure that moves. Pass the picture, then run the `next` it answers with until ready is true. Every answer has the same fields.",
+    "bring": ("Bring in an .fbx model with its pictures, bones and clips, or turn a picture into a figure that moves. Pass the file, then run the `next` it answers with until ready is true. Every answer has the same fields.",
               {"picture":{"type":"string","description":"Path of a PNG, JPEG or WebP, or the name of a figure already brought in."},
-               "set":{"type":"object","description":"Parts to correct, such as {\"right_arm\": [[x,y],[x,y],[x,y]]} in pixels of the picture. null removes a part."},
+               "model":{"type":"string","description":"Path of an .fbx file, or the name of a model already brought in."},
+               "set":{"type":"object","description":"For a picture: parts to correct, such as {\"right_arm\": [[x,y],[x,y],[x,y]]} in pixels, null removes a part. For a model: {\"turn\": [90,0,0]}, {\"materials\": {\"Body\": {\"base\": \"skin.png\", \"roughness\": 0.4}}} or {\"keep_origin\": true}."},
                "kind":choice("person","animal","thing"), "height":number(.01,100)}),
     "sculpt": ("Sculpt anything, from a shoe to a dragon to a person. Pass a name, then follow `do` and `next` until ready is true. Every answer has the same fields.",
                {"sculpture":{"type":"string","description":"A name for it, such as dragon. The same name takes it further."},
                 "set":{"type":"object","description":"Parts to add or change, each an object of settings and named strokes, such as {\"body\": {\"color\": \"#7a8f5a\", \"tail\": {\"add\": \"limb\", \"path\": [[0,8,12,4],[0,30,8,1]]}}}. Centimetres. null removes."},
-                "start":choice("person","blank"), "near":{"anyOf":[{"type":"string"},array(number(-1e5,1e5),4,4)],"description":"Look closer: a part, face, or [x, y, z, width] in centimetres."},
+                "start":{"type":"string","description":"person, blank, or a finished sculpture to copy, such as traveler, a dressed person."}, "near":{"anyOf":[{"type":"string"},array(number(-1e5,1e5),4,4)],"description":"Look closer: a part, face, or [x, y, z, width] in centimetres."},
                 "move":{**OBJECT["do"],"description":"See it do a move, such as walk or wave. `can` in the answer lists what it can do."}}),
     "score": ("Score a previous movie by take ID without redrawing. Existing sound is mixed unless replace_audio=true.",
               {"take":sound.TAKE, **sound.OPTIONS, "replace_audio":{"type":"boolean"}, "dry_run":OPTIONS["dry_run"]}),
@@ -78,9 +76,10 @@ GUIDE = {
     "connect": "No plugin required. Run ./run.sh agent describe for actions, describe preview for its schema. Pipe one JSON object to ./run.sh agent call, e.g. {\"action\":\"preview\",\"scene\":\"start\"}.",
     "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
     "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light, hex materials.",
-    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person, mug, carrier, key, bottle, pool, spray, reeds, smoke, dust.",
+    "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, sparks, person, mug, carrier, key, bottle, pool, spray, reeds, smoke, dust. Shape model draws an .fbx file brought in with bring.",
+    "model": "To use a model made elsewhere run bring with its .fbx file. It finds the pictures and answers with the clips it can play. In a scene use shape model with model and clip. See MODELS.md.",
     "picture": "To bring a drawing or photo to life use bring with its path, look at the sheet, then follow next until ready is true. Try bring fox. In a scene use shape figure with do. See PICTURES.md.",
-    "sculpture": "To make a person, a creature or any object from scratch use sculpt with a name, and start person for a human. Look at the sheet, send set until it looks right. Try sculpt dragon. In a scene use shape sculpture. See SCULPTING.md.",
+    "sculpture": "To make a person, a creature or any object from scratch use sculpt with a name, and start person for a human, or start traveler for one in a jacket and boots. Look at the sheet, send set until it looks right. To make it look like a picture send set {\"match\": {\"face\": {\"picture\": \"face.jpg\"}}}, or body with a picture of the whole figure, and follow do. Try sculpt dragon. In a scene use shape sculpture. See SCULPTING.md.",
     "grasp": "Try pickup. Animate the prop and set person.grasp with prop, start, end and left or right handle coordinates. Inspect framing.hero.grasps during the hold for held and error_m.",
     "person": "Try arrival for a walk, turn, sit and stand. Validate routes for duration and end pose. Render with footsteps=true for contact sounds. Inspect person for gait, soles and fingertips. Try left_fingers and left_palm, frame hero.left_hand. Use agent describe person for ranges. See CHARACTERS.md.",
     "example": {"tool":"ashen_preview","arguments":{"scene":"halo","quality":"cinema","at":1.5}},
@@ -180,15 +179,11 @@ def inputs(action, script=False, local=False, *, backend=None):
         fields.update(backend.options)
         if action == "render":
             fields["codec"] = choice(*backend.codecs)
-            if hasattr(backend, "codec_help"):
-                fields["codec"]["description"] = backend.codec_help
     if local and action in ("score","sound","render"):
         fields.update(sound.LOCAL)
     required = [] if script or standalone else ["scene"]
     if action=="sound":
         required = ["seconds"]
-    elif action=="bring":
-        required = ["picture"]
     elif action=="sculpt":
         required = ["sculpture"]
     elif action=="score" and not local:
@@ -228,7 +223,15 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
             raise Problem("film","Pass a movie path or the take ID returned by render")
         return sound.create(TAKES,action,params,film=film)
     if action == "bring":
-        if backend: raise Problem("action", "Bring pictures in on a Mac. This backend does not draw figures yet")
+        if backend: raise Problem("action", "Bring pictures and models in on a Mac. This backend does not draw them yet")
+        what = params.get("model") or params.get("picture")
+        if not what: raise Problem("picture", "Pass a picture, an .fbx file, or the name of one that is here")
+        from . import models
+        if (kind := re.search(r"\.(glb|gltf|obj|usd[acz]?|blend|stl|ply|dae|abc|3ds|max|m[ab]|c4d)$", what, re.I)):
+            raise Problem("model", f"Ashen reads .fbx models. Open this {kind[0].lower()} file where it was made, or in Blender, export it as .fbx with its pictures and bring that")
+        if "model" in params or what.lower().endswith(".fbx") or what in models.names():
+            if params.get("kind"): raise Problem("kind", "Only pictures need a kind")
+            return models.advance(what, params.get("set"), params.get("height"), way)
         from .figures import advance
         return advance(params["picture"], params.get("set"), params.get("kind"), params.get("height"), way)
     if action == "sculpt":
@@ -412,12 +415,13 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("scene", nargs="?", help="Scene or revision. For score use a movie path or take ID. For sound use seconds.")
         parser.add_argument("--replace-audio",action="store_true",default=None,help="Replace existing audio instead of mixing it")
         parser.add_argument("--patch", help="Inline JSON merge patch or @FILE")
-        parser.add_argument("--set", help="bring and sculpt: parts to change as JSON, or @FILE")
-        parser.add_argument("--start", choices=["person","blank"], help="sculpt: what a new sculpture begins as")
+        parser.add_argument("--set", help="bring and sculpt: what to change as JSON, or @FILE")
+        parser.add_argument("--start", help="sculpt: person, blank or a finished sculpture to copy, such as traveler")
         parser.add_argument("--near", help="sculpt: look closer at a part, face, or [x, y, z, width] in centimetres")
         parser.add_argument("--move", help="sculpt: see it move, such as walk, or a JSON list of moves with from and to in seconds")
         parser.add_argument("--kind", choices=["person","animal","thing"], help="bring: what the picture shows")
         parser.add_argument("--height", type=float, help="bring: how tall it stands, in metres")
+        parser.add_argument("--model", help="bring: an .fbx file or a model by name, the same as giving it first")
         parser.add_argument("--subject")
         parser.add_argument("--fill", type=float)
         parser.add_argument("--footsteps",action="store_true",default=None,help="Render JSON people with foot contact sounds")
@@ -426,14 +430,22 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
     parser.add_argument("--size", choices=list(SIZES))
     parser.add_argument("--samples", type=int)
     parser.add_argument("--fps", type=int, choices=STUDIO_FPS, help="Output frame rate and shutter timing (default 60)")
-    parser.add_argument("--codec", choices=list(backend.codecs if backend else CODECS),
-                        help=getattr(backend, "codec_help", None))
+    parser.add_argument("--codec", choices=list(backend.codecs if backend else CODECS))
     parser.add_argument("--geometry", choices=OPTIONS["geometry"]["enum"], help=OPTIONS["geometry"]["description"])
     if backend:
-        for key, spec in backend.options.items():
-            if key not in ("geometry", "samples", "dry_run"):  # every backend has these
-                parser.add_argument("--"+key.replace("_","-"), type={"integer":int,"number":float}.get(spec["type"]),
-                                    choices=spec.get("enum"), help=spec.get("description","").replace("%","%%"))
+        parser.add_argument("--quality", choices=backend.options["quality"]["enum"])
+        # A backend lists the film and lighting options it supports.
+        for key in ("subframes","shutter","aperture","focus","bloom","detail"):
+            if key in backend.options:
+                parser.add_argument("--"+key, type=int if key=="subframes" else float,
+                                    help=backend.options[key].get("description"))
+        if "lighting" in backend.options:
+            parser.add_argument("--lighting", choices=backend.options["lighting"]["enum"],
+                                help=backend.options["lighting"].get("description"))
+        if "gi_samples" in backend.options:
+            parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
+        if "exposure" in backend.options:
+            parser.add_argument("--exposure", type=float, help="Exposure in stops, -6 to 6")
     else:
         parser.add_argument("--quality", choices=list(PRESETS), help=OPTIONS["quality"]["description"])
         for key in ("subframes","shutter","aperture","focus","bloom","detail"):

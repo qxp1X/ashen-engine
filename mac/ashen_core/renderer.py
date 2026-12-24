@@ -39,6 +39,16 @@ def _library():
     lib.ashen_mesh_bind.restype = ct.c_int
     lib.ashen_mesh_pose.argtypes = [ptr, ptr, ptr, size, char, size]
     lib.ashen_mesh_pose.restype = ptr
+    lib.ashen_paint_create.argtypes = [ptr, ptr, ptr, ptr, char, size]
+    lib.ashen_paint_create.restype = ptr
+    lib.ashen_paint_release.argtypes = [ptr, ptr]
+    lib.ashen_paint_release.restype = None
+    lib.ashen_mesh_paint.argtypes = [ptr, ptr]
+    lib.ashen_mesh_paint.restype = None
+    lib.ashen_mesh_skin.argtypes = [ptr, ptr, ptr, uint, ptr, size, char, size]
+    lib.ashen_mesh_skin.restype = ct.c_int
+    lib.ashen_mesh_move.argtypes = [ptr, ptr, ptr, size, ptr, size, char, size]
+    lib.ashen_mesh_move.restype = ptr
     lib.ashen_mesh_release.argtypes = [ptr, ptr]
     lib.ashen_mesh_release.restype = None
     lib.ashen_mesh_matches.argtypes = [ptr, ptr, ptr, ptr, ptr]
@@ -88,15 +98,18 @@ class _Upload:
         # Read-only arrays cannot change under us. Check the others each pose.
         self.fixed = all(a is None or not a.flags.writeable for a in arrays)
         self.count = len(points)
-        detail = 0 if extra is None else (1 if extra.ndim == 1 else 6)
+        detail = 0 if extra is None else 1 if extra.ndim == 1 else 3 if hasattr(mesh, "wrap") else 6
         if extra is not None and self.data[2].size != self.count*detail:
-            raise ValueError("Surface detail needs one plume seed or six floats per vertex")
+            raise ValueError("Surface detail needs one plume seed, three floats of a wrap or six floats per vertex")
         error = ct.create_string_buffer(1024)
         self.handle = renderer._lib.ashen_mesh_create(
             renderer._handle, *self._pointers(), detail, self.count,
             0 if corners is None else len(corners), error, len(error))
         if not self.handle:
             raise RuntimeError(error.value.decode(errors="replace"))
+        if hasattr(mesh, "wrap"):
+            self.paint = renderer._paint(mesh.paint)
+            renderer._lib.ashen_mesh_paint(self.handle, self.paint)
 
     def _read(self):
         # Keep the converted arrays. The bounds scan reads the points again.
@@ -133,6 +146,40 @@ class _Posed:
             raise RuntimeError(error.value.decode(errors="replace"))
         # The light only needs to know how far the body reaches.
         self.reach = np.ascontiguousarray(mesh.reach, "f4")
+        self.address, self.count = self.reach.ctypes.data, len(self.reach)
+
+    def current(self, renderer, arrays):
+        return True
+
+
+class _Moved:
+    """A model from a file in one pose. The GPU changes its shapes and bends it by its bones."""
+
+    def __init__(self, renderer, mesh):
+        error, lib = ct.create_string_buffer(1024), renderer._lib
+        rest = self.rest = renderer._mesh(mesh.rest)
+        if getattr(rest, "bound", None) is not mesh.skin or getattr(rest, "looks", None) is not mesh.shapes:
+            skin, looks = mesh.skin, mesh.shapes
+            if skin is not None and (len(skin) != rest.count or skin.dtype != np.uint16):
+                raise ValueError("Every vertex needs a place on the bones")
+            if looks is not None and (looks.dtype.itemsize != 28 or looks["at"].max(initial=0) >= rest.count):
+                raise ValueError("A shape moves a vertex that is not there")
+            skin, looks = (None if a is None else np.ascontiguousarray(a) for a in (skin, looks))
+            if lib.ashen_mesh_skin(renderer._handle, rest.handle, None if skin is None else skin.ctypes.data,
+                                   0 if skin is None else skin.shape[1]//2, None if looks is None else looks.ctypes.data,
+                                   0 if looks is None else len(looks), error, len(error)):
+                raise RuntimeError(error.value.decode(errors="replace"))
+            rest.bound, rest.looks = mesh.skin, mesh.shapes
+            rest.most = 0 if skin is None else int(skin[:, :skin.shape[1]//2].max(initial=0))
+        bones = np.empty((0, 3, 4), "f4") if mesh.bones is None else np.ascontiguousarray(mesh.bones, "f4")
+        if mesh.bones is not None and rest.most >= len(bones):
+            raise ValueError("Every vertex needs a place on the bones")
+        moves = np.array([tuple(a) for a in mesh.amounts], [("first", "<u4"), ("count", "<u4"), ("amount", "<f4")])
+        self.handle = lib.ashen_mesh_move(renderer._handle, rest.handle, bones.ctypes.data, len(bones),
+                                          moves.ctypes.data, len(moves), error, len(error))
+        if not self.handle:
+            raise RuntimeError(error.value.decode(errors="replace"))
+        self.reach = np.ascontiguousarray(mesh.positions, "f4")
         self.address, self.count = self.reach.ctypes.data, len(self.reach)
 
     def current(self, renderer, arrays):
@@ -215,6 +262,7 @@ class Renderer:
         self._lock = RLock()
         self._geometry_key = self._packed = self._uploaded = None
         self._meshes = {}
+        self._paints = {}
         self._gone = []
         self._outputs = [0, 1, 2]
         self._lib = _library()
@@ -260,6 +308,7 @@ class Renderer:
             self._release()
             self._packed = self._uploaded = None
             self._meshes.clear()
+            self._paints.clear()
 
     def __enter__(self):
         return self
@@ -272,7 +321,7 @@ class Renderer:
         key = id(mesh)
         bent = hasattr(mesh, "bones")
         arrays = None if bent else (mesh.positions, mesh.normals,
-                  getattr(mesh, "surface", None) if hasattr(mesh, "surface") else getattr(mesh, "smoke", None),
+                  next((getattr(mesh, name) for name in ("wrap", "surface", "smoke") if hasattr(mesh, name)), None),
                   getattr(mesh, "corners", None))
         entry = self._meshes.get(key)
         if entry is not None:
@@ -280,7 +329,7 @@ class Renderer:
                 return entry
             self._lib.ashen_mesh_release(self._handle, entry.handle)
             del self._meshes[key]
-        entry = _Posed(self, mesh) if bent else _Upload(self, mesh, arrays)
+        entry = _Moved(self, mesh) if hasattr(mesh, "skin") else _Posed(self, mesh) if bent else _Upload(self, mesh, arrays)
         gone = self._gone
         # The callback may run on any thread. Free the memory at the next pose.
         entry.watch = ref(mesh, lambda _: gone.append((key, entry_ref())))
@@ -288,12 +337,35 @@ class Renderer:
         self._meshes[key] = entry
         return entry
 
+    def _paint(self, paint):
+        """Pictures go up once and leave with the last thing they cover."""
+        key = id(paint)
+        if key not in self._paints:
+            pictures = [None if a is None else np.ascontiguousarray(a, "u1") for a in paint.pictures]
+            for a in pictures:
+                if a is not None and (a.ndim != 3 or a.shape[2] != 4 or max(a.shape) > 16384):
+                    raise ValueError("A picture needs rows of 8-bit RGBA, up to 16384 across")
+            pixels = (ct.c_void_p*4)(*[None if a is None else a.ctypes.data for a in pictures])
+            sizes = (ct.c_uint*8)(*[n for a in pictures for n in ((0, 0) if a is None else a.shape[1::-1])])
+            numbers, error = np.ascontiguousarray(paint.numbers, "f4"), ct.create_string_buffer(1024)
+            handle = self._lib.ashen_paint_create(self._handle, pixels, sizes, numbers.ctypes.data, error, len(error))
+            if not handle:
+                raise RuntimeError(error.value.decode(errors="replace"))
+            gone = self._gone
+            self._paints[key] = handle, ref(paint, lambda _: gone.append((key, None)))
+        return self._paints[key][0]
+
     def _place(self, scene, shadows):
+        faded = []
         while self._gone:
             key, entry = self._gone.pop()
+            if entry is None and key in self._paints and self._paints[key][1]() is None:
+                faded.append(self._paints.pop(key)[0])
             if entry is not None and self._meshes.get(key) is entry:
                 self._lib.ashen_mesh_release(self._handle, entry.handle)
                 del self._meshes[key]
+        for paint in faded:                            # after every mesh that wore it
+            self._lib.ashen_paint_release(self._handle, paint)
         items = scene.objects
         count = len(items)
         direction = unit(scene.sun.direction, "sun direction")

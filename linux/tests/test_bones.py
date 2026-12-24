@@ -86,7 +86,7 @@ class Bones(unittest.TestCase):
     def test_a_scene_with_a_figure_becomes_triangles(self):
         """It stopped with an IndexError. The tube stands in for a picture, which takes a minute to bring in."""
         from studio import figures
-        from studio.flatten import UNSHADED, flatten
+        from studio.flatten import flatten
         from studio.surfaces import Refinement
         from studio.scene import Shot
         rest, bent, turn, pivot = pose(70)
@@ -104,20 +104,22 @@ class Bones(unittest.TestCase):
         np.testing.assert_array_equal(casters, rows[:, :3])
         np.testing.assert_allclose(rows[:, 6:12], np.tile(np.array([.8, .3, .1, .57, 0, 0], "f4"), (len(rows), 1)))
 
-        rest.surface[:, 5] = -8  # as in bring.py. A shader that does not know it must not take it for skin
-        self.assertEqual(flatten(scene)[0][:, 11].min(), 0)
-        with self.assertRaisesRegex(ValueError, "figures=matte") as refused:
-            flatten(scene, figures=True)
-        self.assertEqual(str(refused.exception), UNSHADED)
+        # OpenGL knows the kinds of a character (-5) and of a picture (-8), but not those of a sculpture. Warp knows none.
+        for kind, kept in ((-5, True), (-8, True), (-9, False)):
+            rest.surface[:, 5] = kind
+            np.testing.assert_allclose(flatten(scene, optics=True)[0][:, 9:12],
+                                       np.tile((0, 0, kind) if kept else (.57, 0, 0), (len(rows), 1)), atol=1e-6)
+            self.assertEqual(flatten(scene)[0][:, 11].min(), 0)
 
     def test_an_eye_of_a_sculpture_has_a_pupil_and_a_white(self):
-        from studio.flatten import _figure
+        from studio.flatten import SHADED, _figure
         surface = np.zeros((3, 6), "f4")
         surface[:, :3], surface[:, 3], surface[:, 5] = (.1, .3, .5), (0, .6, 1.5), -10
-        colour = _figure(surface)[:, :3]
-        self.assertLess(colour[0].max(), .01)
-        np.testing.assert_allclose(colour[1], (.1, .3, .5), atol=1e-6)
-        self.assertGreater(colour[2].min(), .4)
+        for known in (0, SHADED):  # Warp, then OpenGL
+            colour = _figure(surface, known)[:, :3]
+            self.assertLess(colour[0].max(), .01)
+            np.testing.assert_allclose(colour[1], (.1, .3, .5), atol=1e-6)
+            self.assertGreater(colour[2].min(), .4)
 
 
 if __name__ == "__main__":

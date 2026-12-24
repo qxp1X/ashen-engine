@@ -17,11 +17,17 @@ finds Mesa's software device itself and ignores that index, which counts GPUs.
 On WSL2 the Windows GPU is behind Mesa's d3d12 driver, which Mesa does not try on
 its own. auto and gpu ask for it unless GALLIUM_DRIVER or LIBGL_ALWAYS_SOFTWARE is
 set, and auto returns to llvmpipe if that fails.
+
+On Google Colab and many GPU containers the NVIDIA EGL library is mounted but not
+registered with libglvnd, so EGL quietly falls back to llvmpipe. nvidia_egl_hint()
+spots that case and says how to register it (found by halthinks/ashen-engineX).
 """
 import ctypes
 import functools
 import glob
 import os
+from pathlib import Path
+import shutil
 import sys
 
 import moderngl
@@ -207,10 +213,13 @@ def explain(exc, require, index):
             "or the driver of your GPU's vendor. See LINUX.md.")
 
 
-def advice():
+def advice(name):
     """What to check when a GPU was required and a software rasteriser came back."""
     if os.environ.get("LIBGL_ALWAYS_SOFTWARE") or is_software(os.environ.get("GALLIUM_DRIVER", "")):
         return "LIBGL_ALWAYS_SOFTWARE or GALLIUM_DRIVER in your environment forces software. Unset it."
+    hint = nvidia_egl_hint(name)
+    if hint:
+        return hint
     return "Check the GPU driver, access to /dev/dri/renderD*, and ASHEN_EGL_DEVICE if there are several devices."
 
 
@@ -246,7 +255,8 @@ def create_standalone_context(*args, **kwargs):
         return context
     context.release()
     if choice == "gpu":
-        raise RuntimeError(f"ASHEN_RENDERER=gpu, but OpenGL offers only {name}, a software rasteriser. {advice()}")
+        raise RuntimeError(f"ASHEN_RENDERER=gpu, but OpenGL offers only {name}, a software rasteriser. "
+                           f"{advice(name)}")
     raise RuntimeError(f"ASHEN_RENDERER=software, but OpenGL returned {name}. Set the variable before "
                        "the first context of the process and check that Mesa is installed.")
 
@@ -258,6 +268,38 @@ def install():
 
 def is_software(name):
     return any(word in name.lower() for word in SOFTWARE)
+
+
+VENDOR_FILE = "/usr/share/glvnd/egl_vendor.d/10_nvidia.json"
+NVIDIA_EGL = ("/usr/lib64-nvidia/libEGL_nvidia.so.0", "/usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.0",
+              "/usr/local/nvidia/lib64/libEGL_nvidia.so.0", "/usr/lib/aarch64-linux-gnu/libEGL_nvidia.so.0")
+
+
+def nvidia_egl_library():
+    """Path of an NVIDIA EGL library that libglvnd has not been told about, if any."""
+    if not shutil.which("nvidia-smi") or os.path.exists(VENDOR_FILE):
+        return None
+    for path in NVIDIA_EGL:
+        if os.path.isfile(path):
+            return path
+    # Check common driver locations first. Do not follow directory symlinks
+    # while looking for a driver installed in an alternate location.
+    for directory in Path("/usr").glob("lib*"):
+        for candidate in directory.rglob("libEGL_nvidia.so.0"):
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+def nvidia_egl_hint(renderer):
+    """Advice when an NVIDIA GPU is present but rendering landed on a software rasteriser."""
+    if mode() == "software" or not is_software(renderer):
+        return None
+    library = nvidia_egl_library()
+    if not library:
+        return None
+    return (f"An NVIDIA GPU is present but EGL is using {renderer}. Register its EGL driver with "
+            f"`sudo linux/register-nvidia-egl.sh` (it points {VENDOR_FILE} at {library}), then run again.")
 
 
 def describe(info):

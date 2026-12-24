@@ -1,8 +1,12 @@
-"""Connect Warp to Studio without probing Metal on a headless worker."""
+"""Connect Warp to Studio without probing Metal on a headless worker.
+
+Modified 2026-12-24 by qxp1X, unofficial Linux work: a scene with lamps stops before the first frame.
+"""
 from functools import partial
 
 from studio.headless import HeadlessStudio
-from backend import Renderer, device_for
+from studio.schema import Problem
+from backend import LAMPS, Renderer, device_for
 from video import stream
 
 
@@ -14,6 +18,13 @@ class WarpStudio(HeadlessStudio):
     def __init__(self, device):
         self.device = device
         super().__init__(partial(Renderer, device=device), stream)
+        self.draw, self.render = self.render, self.without_lamps
+
+    def without_lamps(self, shot, action, args, revision):
+        """Name the field in a plan too. A Python shot shows its lamps only once it draws."""
+        if shot.data.get("lamps"):
+            raise Problem("lamps", LAMPS)
+        return self.draw(shot, action, args, revision)
 
     def capabilities(self):
         device = device_for(self.device)

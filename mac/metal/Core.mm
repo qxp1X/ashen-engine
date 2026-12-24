@@ -37,9 +37,9 @@ void check(id object, const char *what, NSError *error = nil) {
 // floats and the renderer fills in the mesh addresses.
 struct Object {
     float place[12], turn[12], albedo[4], finish[4];
-    uint64_t points, normals, surface, smoke, corners, later;
+    uint64_t points, normals, surface, smoke, corners, later, wrap, paint;
 };
-static_assert(sizeof(Object) == 176);
+static_assert(sizeof(Object) == 192);
 constexpr NSUInteger rowBytes = 3 * sizeof(float);
 constexpr NSUInteger bindBytes = 28, boneBytes = 32 * sizeof(float); // CoreBind and CoreBone in Core.metal
 
@@ -50,6 +50,15 @@ struct Storage {
     id<MTLAccelerationStructure> tree;
     uint64_t lastUse = 0;
 };
+
+// The pictures and numbers that cover a model from a file. CorePaint in Core.metal.
+struct Paint {
+    Texture pictures[4];
+    Buffer record;
+    int veil;                 // 0 solid, 1 with holes, 2 like gauze
+};
+struct PaintRecord { MTLResourceID pictures[4]; float numbers[16]; };
+static_assert(sizeof(PaintRecord) == 96);
 
 struct Mesh {
     Storage memory;
@@ -66,6 +75,13 @@ struct Mesh {
     bool faced = false;
     NSUInteger boneOffset = 0;
     bool fresh = false;       // still to be bent
+    // A model from a file has bones of another kind, and shapes that move some of its points.
+    Buffer skin, looks;       // at rest: bones and shares of each vertex, and every shape in one table
+    unsigned ways = 0;
+    NSUInteger bones = 0;
+    struct Change { uint32_t first, count; float amount; };
+    std::vector<Change> changes;
+    const Paint *paint = nullptr;
     const Mesh &shared() const { return rest ? *rest : *this; }
 };
 
@@ -85,13 +101,14 @@ struct CoreRenderer {
     id<MTLLibrary> library;
     NSString *shaders;
     id<MTLDepthStencilState> depthWrite, depthMatch;
-    id<MTLComputePipelineState> pack, bend, faces, facing;
+    id<MTLComputePipelineState> pack, bend, faces, facing, skinned, shaped;
     Buffer around;            // room for the same of a bent mesh
-    Pipeline caster, sky, mirrorSky;
+    Pipeline caster, veilCaster, sky, mirrorSky;
     // Surface pipelines by kind, for the camera and for its reflection.
     std::unordered_map<int, Pipeline> surfaces[2];
     std::unordered_map<int, Pipeline> hidden[2]; // only the depth of living surfaces, for the same two
     bool tagged; // the shot's hooks can read the tag
+    bool veiled; // the shot's hooks can let light through
     Texture shadow, slopes, color, depth, msaa, mirror, mirrorDepth, dummy;
     Buffer scratch;
     // Finished frames wait here while the host prepares the next ones.
@@ -107,6 +124,7 @@ struct CoreRenderer {
     Texture average, glow;
     unsigned builds = 0, tracedFrames = 0;
     std::unordered_map<Mesh *, std::unique_ptr<Mesh>> meshes;
+    std::unordered_map<Paint *, std::unique_ptr<Paint>> paints;
     std::vector<Storage> spare;
     // The pose on the GPU. Its shadow map and ray structure stay valid until
     // an object, a mesh or the light moves.
@@ -116,7 +134,7 @@ struct CoreRenderer {
     std::vector<uint64_t> cast; // mesh names in draw order, with the shadow and ray flags
     std::vector<float> traced;  // where everything stood that rays can meet
     std::vector<Run> drawn, casting;
-    std::vector<id<MTLResource>> vertexMemory;
+    std::vector<id<MTLResource>> vertexMemory, paintMemory;
     Storage objects, world;
     float sunMatrix[16];
     bool posed = false;
@@ -152,14 +170,18 @@ struct CoreRenderer {
     // drop pixels, and the GPU lights every hidden layer of code that might. Solid
     // code has no such line, so it lights only what the camera sees.
     static constexpr int anyTag = 64, porous = 128, living = 256; // living kinds count from 1 to 4 above the rest
-    int special(const Object &o) const {
+    // Pictures are read by code of their own as well. A shot without any keeps the code it always had.
+    static constexpr int painted = 4096, among = 8192, veil = 16384; // it has pictures, another thing has, light passes it
+    static constexpr int alive(int kind) { return (kind & (painted - 1))/living; }
+    int special(const Object &o, const Paint *paint) const {
         const float tag = o.turn[11];
         return (tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
              + (o.smoke || o.finish[2] > 1.5f ? porous : 0)
-             + (o.finish[2] < -8.5f && o.finish[2] > -12.5f ? living*int(-o.finish[2]-7.5f) : 0);
+             + (o.finish[2] < -8.5f && o.finish[2] > -12.5f ? living*int(-o.finish[2]-7.5f) : 0)
+             + (paint ? painted + (paint->veil ? veil : 0) : 0);
     }
 
-    id<MTLLibrary> compile(int kind = anyTag) {
+    id<MTLLibrary> compile(int kind = anyTag, bool depthOnly = false) {
         auto options = [MTLCompileOptions new];
         NSMutableDictionary *macros = [@{
             @"ASHEN_RT": @((flags & Trace) != 0 ? 1 : 0), @"ASHEN_GI": @((flags & Bounce) != 0 ? 1 : 0),
@@ -168,9 +190,13 @@ struct CoreRenderer {
         } mutableCopy];
         if ((kind & 127) != anyTag) macros[@"ASHEN_TAG"] = @(kind & 127);
         macros[@"ASHEN_SOLID"] = @(kind & porous ? 0 : 1);
-        macros[@"ASHEN_LIFE"] = @(kind/living);
+        macros[@"ASHEN_LIFE"] = @(alive(kind));
+        macros[@"ASHEN_PAINT"] = @(kind & painted ? 1 : 0);
+        macros[@"ASHEN_VEIL"] = @(kind & veil ? 1 : 0);
+        macros[@"ASHEN_AMONG"] = @(kind & among && flags & Trace ? 1 : 0);
+        if (depthOnly) macros[@"ASHEN_HIDDEN"] = @1;
         options.preprocessorMacros = macros;
-        options.preserveInvariance = kind/living > 0;
+        options.preserveInvariance = alive(kind) > 0;
         NSError *error = nil;
         id<MTLLibrary> result = [device newLibraryWithSource:shaders options:options error:&error];
         check(result, "Could not compile Core.metal", error);
@@ -178,16 +204,17 @@ struct CoreRenderer {
     }
 
     Pipeline pipeline(NSString *vertex, NSString *fragment, MTLPixelFormat format, NSUInteger count,
-                      int kind = anyTag) {
+                      int kind = anyTag, bool depthOnly = false) {
         auto desc = [MTLRenderPipelineDescriptor new];
         desc.label = kind == anyTag || !fragment ? fragment ?: vertex : [fragment stringByAppendingFormat:@" kind %d", kind];
-        id<MTLLibrary> from = kind == anyTag ? library : compile(kind);
+        id<MTLLibrary> from = kind == anyTag ? library : compile(kind, depthOnly);
         desc.vertexFunction = [from newFunctionWithName:vertex];
         desc.fragmentFunction = fragment ? [from newFunctionWithName:fragment] : nil;
         desc.colorAttachments[0].pixelFormat = format;
+        if (depthOnly) desc.colorAttachments[0].writeMask = MTLColorWriteMaskNone;
         if ((flags & Bounce) && format == colorFormat) {
             desc.colorAttachments[1].pixelFormat = MTLPixelFormatRGBA16Float;
-            if ([fragment isEqualToString:@"coreSky"])
+            if (depthOnly || [fragment isEqualToString:@"coreSky"])
                 desc.colorAttachments[1].writeMask = MTLColorWriteMaskNone;
         }
         desc.depthAttachmentPixelFormat = depthFormat;
@@ -198,34 +225,43 @@ struct CoreRenderer {
         return result;
     }
 
+    // Which code draws the depth of a living surface. If the shot can let light
+    // through, that code has to drop the same pixels as the one that lights it.
+    int depthKind(const Run &run, int add) const { return veiled ? run.kind | add : anyTag + alive(run.kind)*living; }
+
     // Build what this pose needs and has not been drawn before, all at once.
     void buildSurfaces(bool reflected) {
         auto &built = surfaces[reflected];
-        std::vector<int> missing;
+        std::vector<int> missing, unseen;
         for (const auto &run : drawn) {
             const int kind = run.kind | (reflected ? porous : 0);
             if (built.try_emplace(kind).second) missing.push_back(kind);
         }
+        for (const auto &run : drawn)
+            if (alive(run.kind))
+                if (const int kind = depthKind(run, reflected ? porous : 0); hidden[reflected].try_emplace(kind).second) unseen.push_back(kind);
+        const size_t lit = missing.size(), all = lit + unseen.size();
+        missing.insert(missing.end(), unseen.begin(), unseen.end());
         std::vector<Pipeline> made(missing.size());
         std::vector<std::string> errors(missing.size());
         const NSUInteger count = reflected ? 1 : samples;
         Pipeline __strong *into = made.data();
         std::string *failed = errors.data();
         const int *kinds = missing.data();
+        const bool see = veiled;
         if (missing.size())
             dispatch_apply(missing.size(), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
                 try {
-                    into[i] = pipeline(@"coreGeometry", @"coreSurface", colorFormat, count, kinds[i]);
+                    into[i] = pipeline(@"coreGeometry", i < lit || see ? @"coreSurface" : nil, colorFormat, count, kinds[i], i >= lit);
                 } catch (const std::exception &e) {
                     failed[i] = e.what();
                 }
             });
-        for (const auto &run : drawn)
-            if (const int life = run.kind/living; life && !hidden[reflected][life])
-                hidden[reflected][life] = pipeline(@"coreGeometry", nil, colorFormat, count, anyTag + life*living);
-        for (size_t i = 0; i < missing.size(); ++i)
-            if (made[i]) built[missing[i]] = made[i];
-            else built.erase(missing[i]);
+        for (size_t i = 0; i < all; ++i) {
+            auto &into_ = i < lit ? built : hidden[reflected];
+            if (made[i]) into_[missing[i]] = made[i];
+            else into_.erase(missing[i]);
+        }
         for (const auto &e : errors)
             if (!e.empty()) throw std::runtime_error(e);
     }
@@ -250,6 +286,7 @@ struct CoreRenderer {
         caster = pipeline(@"coreCaster", @"coreSlope", slopeFormat, 1);
         sky = pipeline(@"coreBackground", @"coreSky", colorFormat, samples);
         tagged = std::strstr(source, "tag = CORE_TAG(");
+        veiled = std::strstr(source, "// ASHEN_VEILED");
         if (!tagged) surfaces[0][anyTag] = pipeline(@"coreGeometry", @"coreSurface", colorFormat, samples);
         pack = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"corePack"]
                                                      error:&error];
@@ -379,12 +416,6 @@ struct CoreRenderer {
         rest->facing = surface && rest->corners ? [device newBufferWithLength:rest->count*rowBytes options:MTLResourceStorageModePrivate] : nil;
         rest->faced = false;
         if (!bend) {
-            NSError *error = nil;
-            auto kernel = [&](NSString *name) {
-                id<MTLComputePipelineState> made = [device newComputePipelineStateWithFunction:[library newFunctionWithName:name] error:&error];
-                check(made, "Could not create the bone pipeline", error);
-                return made;
-            };
             bend = kernel(@"coreBend"), faces = kernel(@"coreFaces"), facing = kernel(@"coreFacing");
         }
     }
@@ -408,7 +439,128 @@ struct CoreRenderer {
         return key;
     }
 
+    id<MTLComputePipelineState> kernel(NSString *name) {
+        NSError *error = nil;
+        id<MTLComputePipelineState> made = [device newComputePipelineStateWithFunction:[library newFunctionWithName:name] error:&error];
+        check(made, "Could not create the bone pipeline", error);
+        return made;
+    }
+
+    // Up to four pictures of 8-bit RGBA, with every smaller size of each made here.
+    Paint *addPaint(const uint8_t *const *pixels, const unsigned *sizes, const float *numbers) {
+        auto paint = std::make_unique<Paint>();
+        PaintRecord record = {};
+        std::memcpy(record.numbers, numbers, sizeof(record.numbers));
+        paint->veil = int(numbers[11]);
+        Command cmd = [queue commandBuffer];
+        id<MTLBlitCommandEncoder> e = [cmd blitCommandEncoder];
+        check(e, "Could not encode pictures");
+        for (int k = 0; k < 4; ++k) {
+            if (!pixels[k]) continue;
+            const NSUInteger w = sizes[2*k], h = sizes[2*k+1];
+            auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:k == 0 || k == 3 ? MTLPixelFormatRGBA8Unorm_sRGB : MTLPixelFormatRGBA8Unorm
+                                                                          width:w height:h mipmapped:YES];
+            desc.storageMode = MTLStorageModePrivate;
+            desc.usage = MTLTextureUsageShaderRead;
+            Texture t = paint->pictures[k] = [device newTextureWithDescriptor:desc];
+            check(t, "Not enough memory for the pictures of this model");
+            Buffer from = [device newBufferWithBytes:pixels[k] length:4*w*h options:MTLResourceStorageModeShared];
+            check(from, "Not enough memory for the pictures of this model");
+            [e copyFromBuffer:from sourceOffset:0 sourceBytesPerRow:4*w sourceBytesPerImage:4*w*h sourceSize:MTLSizeMake(w,h,1)
+                    toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
+            if (t.mipmapLevelCount > 1) [e generateMipmapsForTexture:t];
+            record.pictures[k] = t.gpuResourceID;
+        }
+        [e endEncoding];
+        [cmd commit];                                  // later work on this queue waits for it by itself
+        paint->record = [device newBufferWithBytes:&record length:sizeof(record) options:MTLResourceStorageModeShared];
+        check(paint->record, "Not enough memory for the pictures of this model");
+        Paint *key = paint.get();
+        paints.emplace(key, std::move(paint));
+        return key;
+    }
+
+    // Bones and shapes of a model from a file.
+    void skinMesh(Mesh *rest, const uint16_t *skin, unsigned ways, const void *looks, size_t rows) {
+        if (skin) {
+            const NSUInteger bytes = rest->count*2*ways*sizeof(uint16_t);
+            rest->skin = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+            check(rest->skin, "Geometry upload failed");
+            copy(static_cast<char *>(rest->skin.contents), skin, bytes);
+        }
+        rest->ways = ways;
+        if (rows) {
+            rest->looks = [device newBufferWithBytes:looks length:rows*28 options:MTLResourceStorageModeShared];
+            check(rest->looks, "Geometry upload failed");
+        }
+        if (!skinned) skinned = kernel(@"coreSkin"), shaped = kernel(@"coreShape");
+    }
+
+    Mesh *moveMesh(Mesh *rest, const float *bones, NSUInteger count, const Mesh::Change *changes, size_t changed) {
+        if (!rest->skin && !rest->looks) throw std::runtime_error("This mesh has no bones");
+        auto mesh = std::make_unique<Mesh>();
+        mesh->count = rest->count;
+        mesh->detail = rest->detail;
+        mesh->corners = rest->corners;
+        mesh->cornerOffset = rest->cornerOffset;
+        mesh->name = ++names;
+        mesh->rest = rest;
+        mesh->fresh = true;
+        mesh->bones = count;
+        mesh->changes.assign(changes, changes + changed);
+        for (const auto &c : mesh->changes)
+            if (!rest->looks || (uint64_t(c.first) + c.count)*28 > rest->looks.length) throw std::runtime_error("A shape is out of range");
+        mesh->boneOffset = (2*rest->count*rowBytes + 255) / 256 * 256;
+        mesh->memory = reserve(mesh->boneOffset + std::max<NSUInteger>(count*48, 16));
+        if (count) std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset, bones, count*48);
+        Mesh *key = mesh.get();
+        meshes.emplace(key, std::move(mesh));
+        return key;
+    }
+
+    // First the shapes on a copy, then the bones over that or straight from rest.
+    void moveMeshes(Command cmd) {
+        std::vector<Mesh *> todo;
+        for (Mesh *m : live) if (m->fresh && !m->rest->bind) todo.push_back(m);
+        if (todo.empty()) return;
+        id<MTLBlitCommandEncoder> b = [cmd blitCommandEncoder];
+        check(b, "Could not encode shapes");
+        for (Mesh *m : todo)
+            if (!m->changes.empty() || !m->rest->skin)
+                [b copyFromBuffer:m->rest->memory.data sourceOffset:0 toBuffer:m->memory.data destinationOffset:0 size:2*m->count*rowBytes];
+        [b endEncoding];
+        id<MTLComputeCommandEncoder> e = [cmd computeCommandEncoder];
+        check(e, "Could not encode bones");
+        for (Mesh *m : todo) {
+            const NSUInteger block = m->count*rowBytes;
+            for (const auto &c : m->changes) {
+                if (!c.count) continue;
+                [e setComputePipelineState:shaped];
+                [e setBuffer:m->rest->looks offset:NSUInteger(c.first)*28 atIndex:0];
+                [e setBytes:&c.amount length:sizeof(float) atIndex:1];
+                [e setBuffer:m->memory.data offset:0 atIndex:2];
+                [e setBuffer:m->memory.data offset:block atIndex:3];
+                [e dispatchThreads:MTLSizeMake(c.count, 1, 1) threadsPerThreadgroup:MTLSizeMake(shaped.maxTotalThreadsPerThreadgroup, 1, 1)];
+            }
+            if (m->rest->skin) {
+                Buffer from = m->changes.empty() ? m->rest->memory.data : m->memory.data;
+                [e setComputePipelineState:skinned];
+                [e setBuffer:from offset:0 atIndex:0];
+                [e setBuffer:from offset:block atIndex:1];
+                [e setBuffer:m->rest->skin offset:0 atIndex:2];
+                [e setBuffer:m->memory.data offset:m->boneOffset atIndex:3];
+                [e setBuffer:m->memory.data offset:0 atIndex:4];
+                [e setBuffer:m->memory.data offset:block atIndex:5];
+                [e setBytes:&m->rest->ways length:sizeof(unsigned) atIndex:6];
+                [e dispatchThreads:MTLSizeMake(m->count, 1, 1) threadsPerThreadgroup:MTLSizeMake(skinned.maxTotalThreadsPerThreadgroup, 1, 1)];
+            }
+            m->fresh = false;
+        }
+        [e endEncoding];
+    }
+
     void bendMeshes(Command cmd) {
+        moveMeshes(cmd);
         NSUInteger most = 0;
         for (Mesh *m : live) if (m->fresh) most = std::max<NSUInteger>(most, m->rest->facing ? m->count*rowBytes : 16);
         if (!most) return;
@@ -568,12 +720,14 @@ struct CoreRenderer {
             o.smoke = m.detail == 1 ? shared + 2*block : 0;
             o.corners = m.corners ? shared + m.cornerOffset : 0;
             o.later = 0;
+            o.wrap = m.detail == 3 ? shared + 2*block : 0;
+            o.paint = m.shared().paint ? m.shared().paint->record.gpuAddress : 0;
         }
         if (!closing && known && members == cast && pose.size() == count &&
             (!count || !std::memcmp(next.data(), pose.data(), count*sizeof(Object)))) return false;
         pose = std::move(next);
         cast = std::move(members);
-        drawn.clear(); casting.clear(); vertexMemory.clear(); live.clear();
+        drawn.clear(); casting.clear(); vertexMemory.clear(); paintMemory.clear(); live.clear();
         if (!count) return true;
         recycle(objects);
         objects = reserve(total*sizeof(Object));
@@ -589,9 +743,12 @@ struct CoreRenderer {
             else
                 runs.push_back({i, 1, order[i], kind});
         };
+        bool pictures = false;
+        for (NSUInteger i = 0; i < count && !pictures; ++i) pictures = order[i]->shared().paint;
         for (NSUInteger i = 0; i < count; ++i) {
-            extend(drawn, i, special(pose[i]));
-            if (casts[i] & Casts) extend(casting, i, anyTag);
+            const Paint *paint = order[i]->shared().paint;
+            extend(drawn, i, special(pose[i], paint) | (pictures && flags & Trace ? among : 0));
+            if (casts[i] & Casts) extend(casting, i, paint && paint->veil ? anyTag | painted | veil : anyTag);
         }
         for (NSUInteger i = 0; i < total; ++i) {
             for (Mesh *m = i < count ? order[i] : closingOrder[i-count]; m; m = m->rest) {
@@ -599,6 +756,9 @@ struct CoreRenderer {
                 m->seen = serial;
                 live.push_back(m);
                 vertexMemory.push_back(m->memory.data);
+                if (!m->paint) continue;
+                paintMemory.push_back(m->paint->record);
+                for (Texture t : m->paint->pictures) if (t) paintMemory.push_back(t);
             }
         }
         return true;
@@ -607,6 +767,11 @@ struct CoreRenderer {
     void drawRuns(Encoder e, const std::vector<Run> &runs, MTLRenderStages stages,
                   const std::unordered_map<int, Pipeline> *byKind = nullptr, int add = 0) {
         [e useResources:vertexMemory.data() count:vertexMemory.size() usage:MTLResourceUsageRead stages:stages];
+        if (!paintMemory.empty()) {
+            [e useResources:paintMemory.data() count:paintMemory.size() usage:MTLResourceUsageRead
+                     stages:MTLRenderStageVertex | MTLRenderStageFragment];
+            [e setFragmentBuffer:objects.data offset:0 atIndex:4];
+        }
         [e setVertexBuffer:objects.data offset:0 atIndex:0];
         Pipeline current = nil;
         const auto send = [&](const Run &run, Pipeline with) {
@@ -623,13 +788,13 @@ struct CoreRenderer {
         // A person is so many small triangles, and hair so many layers, that the
         // GPU runs out of room to sort them and lights what nobody sees. So their
         // depth goes first, and only what matches it is lit.
-        bool alive = false;
+        bool people = false;
         if (byKind)
             for (const auto &run : runs)
-                if (const int life = run.kind/living) send(run, hidden[add != 0].at(life)), alive = true;
+                if (alive(run.kind)) send(run, hidden[add != 0].at(depthKind(run, add))), people = true;
         for (const auto &run : runs) {
-            if (alive) [e setDepthStencilState:run.kind/living ? depthMatch : depthWrite];
-            send(run, byKind ? byKind->at(run.kind | add) : nil);
+            if (people) [e setDepthStencilState:CoreRenderer::alive(run.kind) ? depthMatch : depthWrite];
+            send(run, byKind ? byKind->at(run.kind | add) : run.kind & veil ? veilCaster : caster);
         }
     }
 
@@ -733,6 +898,8 @@ struct CoreRenderer {
         const bool moved = place(records, order, casts, count, known, closing, closingOrder);
         const bool relit = moved || std::memcmp(sunMatrix, view + 32, sizeof(sunMatrix));
         if (count) for (Mesh *m : live) m->memory.lastUse = serial;
+        for (const Run &run : casting)
+            if (run.kind & veil && !veilCaster) veilCaster = pipeline(@"coreVeilCaster", @"coreVeilSlope", slopeFormat, 1, run.kind);
         Command cmd = [queue commandBuffer];
         check(cmd, "No Metal command buffer");
         if (moved && count) bendMeshes(cmd);
@@ -743,7 +910,6 @@ struct CoreRenderer {
             Encoder e = begin(cmd, slopes, shadow, nil, true);
             e.label = @"Core shadow and caster slope";
             if (!casting.empty()) {
-                [e setRenderPipelineState:caster];
                 [e setDepthStencilState:depthWrite];
                 [e setVertexBytes:view length:viewBytes atIndex:1];
                 drawRuns(e, casting, MTLRenderStageVertex);
@@ -857,7 +1023,7 @@ extern "C" void *ashen_core_create(unsigned w, unsigned h, unsigned shadow, unsi
 }
 
 // Keep a mesh on the GPU. Points and normals are packed float3 in its own
-// coordinates, detail holds 0, 1 or 6 extra floats per vertex. With indices,
+// coordinates, detail holds 0, 1, 3 or 6 extra floats per vertex. With indices,
 // three corners name the vertices of each triangle.
 extern "C" void *ashen_mesh_create(void *handle, const float *points, const float *normals,
                                    const float *extra, const uint32_t *corners, unsigned detail,
@@ -888,6 +1054,53 @@ extern "C" void *ashen_mesh_pose(void *handle, void *rest, const float *bones, s
     @autoreleasepool {
         try {
             return static_cast<CoreRenderer *>(handle)->poseMesh(static_cast<Mesh *>(rest), bones, count);
+        } catch (const std::exception &e) {
+            std::snprintf(error, length, "%s", e.what());
+            return nullptr;
+        }
+    }
+}
+
+// Pictures for models: colour, finish, normals and glow, each 8-bit RGBA or null, and 16 numbers.
+extern "C" void *ashen_paint_create(void *handle, const uint8_t *const *pixels, const unsigned *sizes, const float *numbers,
+                                    char *error, size_t length) {
+    @autoreleasepool {
+        try {
+            return static_cast<CoreRenderer *>(handle)->addPaint(pixels, sizes, numbers);
+        } catch (const std::exception &e) {
+            std::snprintf(error, length, "%s", e.what());
+            return nullptr;
+        }
+    }
+}
+
+extern "C" void ashen_paint_release(void *handle, void *paint) {
+    @autoreleasepool { static_cast<CoreRenderer *>(handle)->paints.erase(static_cast<Paint *>(paint)); }
+}
+
+extern "C" void ashen_mesh_paint(void *mesh, const void *paint) {
+    static_cast<Mesh *>(mesh)->paint = static_cast<const Paint *>(paint);
+}
+
+// Bones as rows of `ways` numbers and as many shares, and shapes as rows of 28 bytes.
+extern "C" int ashen_mesh_skin(void *handle, void *rest, const uint16_t *skin, unsigned ways, const void *looks, size_t rows,
+                               char *error, size_t length) {
+    @autoreleasepool {
+        try {
+            static_cast<CoreRenderer *>(handle)->skinMesh(static_cast<Mesh *>(rest), skin, ways, looks, rows);
+            return 0;
+        } catch (const std::exception &e) {
+            std::snprintf(error, length, "%s", e.what());
+            return -1;
+        }
+    }
+}
+
+extern "C" void *ashen_mesh_move(void *handle, void *rest, const float *bones, size_t count, const void *changes, size_t changed,
+                                 char *error, size_t length) {
+    @autoreleasepool {
+        try {
+            return static_cast<CoreRenderer *>(handle)->moveMesh(static_cast<Mesh *>(rest), bones, count, static_cast<const Mesh::Change *>(changes), changed);
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());
             return nullptr;

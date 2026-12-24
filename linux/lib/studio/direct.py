@@ -1,11 +1,9 @@
 """Trusted Python shots on Linux. Only the local CLI loads scripts.
 
 Shots written for the Mac may carry Metal snippets in COMMON, SKY, MOVE,
-SURFACE and POST. They are translated to GLSL here: Metal vector and matrix types, saturate,
+MATERIAL, SURFACE and POST. They are translated to GLSL here: Metal vector and matrix types, saturate,
 literal suffixes, in.field and image.read. A shot can instead supply GLSL_COMMON,
-GLSL_SKY, GLSL_MOVE, GLSL_SURFACE or GLSL_POST, which are used as written on Linux.
-
-Modified 2026-12-24 by qxp1X, unofficial Linux work: a shot that needs MATERIAL, clear or mark says so.
+GLSL_SKY, GLSL_MOVE, GLSL_MATERIAL, GLSL_SURFACE or GLSL_POST, which are used as written on Linux.
 """
 from contextlib import redirect_stdout
 import importlib.util
@@ -20,12 +18,13 @@ _spec.loader.exec_module(_metal)
 Stage, primitive = _metal.Stage, _metal.primitive
 
 CORE = Path(__file__).resolve().parents[2] / "core.glsl"
-HOOKS = ("COMMON", "SKY", "MOVE", "SURFACE", "POST")
+HOOKS = ("COMMON", "SKY", "MOVE", "MATERIAL", "SURFACE", "POST")
 TYPES = [(r"\b(?:float|half)([234])x([234])\b", lambda m: "mat" + (m[1] if m[1] == m[2] else m[1] + "x" + m[2])),
          (r"\b(?:float|half)([234])\b", r"vec\1"), (r"\bint([234])\b", r"ivec\1"),
          (r"\buint([234])\b", r"uvec\1"), (r"\bbool([234])\b", r"bvec\1"), (r"\bhalf\b", "float"),
          (r"\bconstexpr\s+(?:constant\s+)?", "const "),
          (r"\b(?:inline|constant|thread|device)\s+", ""), (r"\bmetal::", ""), (r"\batan2\(", "atan("),
+         (r",\s*view\s*\)", ")"),  # helpers here read the view themselves
          (r"(?<![\w.])in\.", "fragIn."), (r"\bimage\.read\(", "imageRead("),
          (r"\bimage\.get_width\(\)", "uint(textureSize(coreImage, 0).x)"),
          (r"\bimage\.get_height\(\)", "uint(textureSize(coreImage, 0).y)"),
@@ -45,25 +44,6 @@ def metal_to_glsl(text):
     return text
 
 
-def only_mac(module):
-    """What a shot asks for that core.glsl does not draw: the name of the hook and a message, or None."""
-    for name in ("MATERIAL", "SURFACE"):
-        glsl = "GLSL_" + name
-        used = glsl if module.get(glsl) is not None else name
-        body = re.sub(r"//[^\n]*|/\*.*?\*/", "", module.get(used) or "", flags=re.S)
-        if name == "MATERIAL":
-            what = "This shot has a MATERIAL hook" if body.strip() else ""
-        else:
-            sets = re.search(r"(?<![\w.])(clear|mark)\s*[-+*/]?=(?!=)", body)
-            own = sets and re.search(rf"\b(?:float|half)\s+{sets[1]}\b", body)
-            what = f"The SURFACE hook of this shot sets {sets[1]}" if sets and not own else ""
-        if what:
-            instead = f'set {glsl} = "" to draw' if name == "MATERIAL" else f"add a {glsl} that draws"
-            return used, (f"{what}, and so far only the Mac's Metal renderer draws that. Take it out, {instead} "
-                          "without it on Linux, or render the shot on a Mac")
-    return None
-
-
 def shader(module, core_text=None):
     """Build the full core.glsl source for a shot module's hooks."""
     source = core_text if core_text is not None else CORE.read_text()
@@ -76,7 +56,7 @@ def shader(module, core_text=None):
             continue
         if name != "COMMON":
             extra = ""
-            if name == "SURFACE":
+            if name in ("MATERIAL", "SURFACE"):
                 extra = "float tag = fragIn.tag;"
             elif name == "POST":
                 extra = "vec2 uv = (vec2(xy) + .5) / view.viewportAndFlags.xy;"
@@ -108,4 +88,3 @@ class Script(_metal.Script):
         if not 0 < self.data["duration"] <= 3600 or self.data["aspect"] not in ("wide", "square", "portrait"):
             raise ValueError("Use 0 < DURATION <= 3600 and wide, square or portrait ASPECT")
         self.source = shader(module).encode()
-        self.only_mac = only_mac(module)

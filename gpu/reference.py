@@ -16,8 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # subject an object of an example to fill the picture with
 # shadows a shadow map draws a face mostly in its own blur, which would hide the paint
 # mirror  size of OpenGL's reflected picture. It normally draws half of each side
+# matte   plain materials for the character, as Warp draws it. OpenGL shades skin and eyes
 SCENES = {"meridian": dict(at=2.5), "halo": dict(at=1.0),
-          "portrait": dict(source="person", at=.8, subject="hero.head", shadows=False),
+          "portrait": dict(source="person", at=.8, subject="hero.head", shadows=False, matte=True),
           "water": dict(source="meridian", at=2.5, shadows=False, mirror=8)}
 SHADOW = 1536  # texels along one side of the OpenGL shadow map
 
@@ -34,7 +35,15 @@ def frame(name):
     shot = Shot(json.loads(path.read_text()))
     if subject:
         shot = Shot(reframe(shot, subject, time, .8, 16/9))
-    return shot.frame(time)
+    scene, camera = shot.frame(time)
+    if options.get("matte"):
+        from studio.flatten import _figure
+        from studio.sculpt import Figure
+        for item in scene.objects:
+            mesh = item.mesh
+            if hasattr(mesh, "surface"):
+                item.mesh = Figure(mesh.positions, mesh.normals, _figure(mesh.surface), mesh.corners)
+    return scene, camera
 
 
 def main():
@@ -50,7 +59,8 @@ def main():
     sys.path[:0] = [str(ROOT / "linux"), str(ROOT / "linux/lib"), str(ROOT / "mac")]
     import gl
     gl.install()
-    from ashen_core import Renderer, save_png
+    from PIL import Image, PngImagePlugin
+    from ashen_core import Renderer
 
     class Reference(Renderer):
         def _mirror_target(self, *kind):
@@ -63,7 +73,10 @@ def main():
                 self._size = size
 
     with Reference(args.width, args.width*9//16, args.shadow_size, args.samples) as renderer:
-        save_png(args.output, renderer.render(*frame(args.scene), shadows=options.get("shadows", True)))
+        picture = renderer.render(*frame(args.scene), shadows=options.get("shadows", True))
+        note = PngImagePlugin.PngInfo()
+        note.add_text("core.glsl", renderer.shader_sha256)  # gpu/test_parity.py asks which shader drew it
+        Image.fromarray(picture).save(args.output, pnginfo=note)
         print(json.dumps(renderer.device))
 
 

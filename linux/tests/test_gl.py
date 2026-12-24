@@ -21,7 +21,7 @@ def context(name):
 
 class Fake(unittest.TestCase):
     def create(self, *results, result=None, devices=(True,), found=None, missing=None, require=410,
-               wsl=False, driver=True, **env):
+               wsl=False, driver=True, library=None, **env):
         """Make one context with fake EGL devices. Results are contexts or exceptions, in order."""
         def load(name, *args):
             if name == missing:
@@ -36,6 +36,7 @@ class Fake(unittest.TestCase):
                 patch.object(gl, "_original", side_effect=results or [result]) as self.original, \
                 patch.object(gl, "software_devices", return_value=list(devices)), \
                 patch.object(gl, "offered", return_value=found), \
+                patch.object(gl, "nvidia_egl_library", return_value=library), \
                 patch.object(gl.ctypes, "CDLL", side_effect=load):
             try:
                 return gl.create_standalone_context(require=require)
@@ -89,6 +90,15 @@ class Choice(Fake):
     def test_gpu_advice_fits_the_machine(self):
         self.fails("Unset it", result=context(CPU), ASHEN_RENDERER="gpu", LIBGL_ALWAYS_SOFTWARE="1")
         self.fails("/dev/dri", result=context(CPU), ASHEN_RENDERER="gpu")
+
+    def test_the_nvidia_hint_fits_the_choice(self):
+        """An unregistered NVIDIA driver is worth a hint unless someone asked for software."""
+        library = "/usr/lib64-nvidia/libEGL_nvidia.so.0"
+        self.fails("register-nvidia-egl.sh", library, result=context(CPU), library=library, ASHEN_RENDERER="gpu")
+        for choice, shown in (("auto", True), ("gpu", True), ("software", False)):
+            with patch.dict(os.environ, ASHEN_RENDERER=choice), \
+                    patch.object(gl, "nvidia_egl_library", return_value=library):
+                self.assertEqual(bool(gl.nvidia_egl_hint(CPU)), shown, choice)
 
     def test_egl_device(self):
         self.create(context(GPU), ASHEN_RENDERER="gpu", ASHEN_EGL_DEVICE="1")

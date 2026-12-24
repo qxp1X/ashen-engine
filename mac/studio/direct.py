@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 from functools import lru_cache
 from pathlib import Path
+import re
 import sys
 
 import numpy as np
@@ -146,11 +147,43 @@ class Stage:
 
     def sculpt(self, sculpture, pos=(0,0,0), *, do=(), pose=None, life=None, heading=0, scale=1, name=None, shadow=True, tag=0):
         """Add a sculpture made with `./run.sh agent sculpt NAME`, by its name or as its dictionary. `do`, `pose` and
-        `life` move its bones as in `bring`. Returns its parts by name, each with the places of its `joints`."""
+        `life` move its bones as in `bring`. `tag` can be a dictionary with one for each part. Returns its parts by name,
+        each with the places of its `joints`."""
         from .sculpture import build, load
         made = load(sculpture) if isinstance(sculpture, str) else build(sculpture); name = name or (sculpture if isinstance(sculpture, str) else "sculpture")
-        parts, places = made.at(self.t, do, pose, life); out = {part: self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag) for part, mesh in parts.items()}
+        parts, places = made.at(self.t, do, pose, life); out = {part: self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag) for part, mesh in parts.items()}
         for one in out.values(): one.joints = {k: one.transform @ p+one.position for k,p in places.items()}
+        return out
+
+    def model(self, model, pos=(0,0,0), *, clip=None, shapes=None, pose=None, heading=0, scale=1, color="#ffffff",
+              emission=0, name=None, shadow=True, tag=0):
+        """Add a model from an .fbx file, by its path or by the name `./run.sh agent bring FILE.fbx` gave it. It
+        plays its first clip unless `clip` names another, or lists some with `from` and `to` in seconds, or is
+        "none". `shapes` sets its face shapes from 0 to 1 and `pose` turns bones in degrees on top of the clip.
+        Give N positions, and headings if you like, for a crowd that moves as one. Returns its parts by name,
+        each with the places of its `joints`."""
+        from .models import load
+        made, out = load(model), {}
+        parts, nodes = made.at(self.t, clip, shapes, pose)
+        if name is None:                              # the second of its kind is robot-2
+            plain, k = re.sub(r"[^\w-]+", "-", Path(str(model)).stem), 1
+            name = plain
+            while f"{name}.{parts[0][0]}" in self.meshes: k += 1; name = f"{plain}-{k}"
+        many = np.ndim(pos) == 2
+        turn = np.array([rotate(z=float(a)) for a in np.broadcast_to(heading, len(pos))]) if many else rotate(z=heading)
+        turn = turn*(np.broadcast_to(np.asarray(scale, float), len(pos))[:, None, None] if many else np.asarray(scale, float))
+        for part, mesh, M in parts:
+            mark = tag.get(part, 0) if isinstance(tag, dict) else tag
+            if many:
+                key = f"{name}.{part}"
+                if key in self.meshes: raise ValueError(f"Duplicate object name {key}")
+                out[part] = Swarm(mesh, pos, color=color, emission=emission, tag=mark, shadow=shadow).placed(turn, M)
+                self.meshes[key] = mesh; self.scene.objects.append(out[part]); continue
+            one = out[part] = self.add(mesh, color, pos, name=f"{name}.{part}", shadow=shadow, tag=mark, emission=emission)
+            one.transform, one.position = turn @ M[:3, :3], turn @ M[:3, 3]+one.position
+        if not many:
+            joints = {k: turn @ W[:3, 3]+np.asarray(pos, float) for k, W in zip(made.nodes, nodes)}
+            for one in out.values(): one.joints = joints
         return out
 
     def water(self, z=0, size=120, color="#072439", **kwargs):
@@ -197,6 +230,8 @@ class Script:
                     extra = "float2 uv = (float2(xy)+.5f)/view.viewportAndFlags.xy;"
                 body = "{ float t=view.zenithAndTime.w; " + extra + "\n" + body + "\n}"
             shader = shader.replace("// ASHEN_" + name, f'\n#line 1 "{name}"\n{body}\n#line 1 "Core.metal"')
+        if any(re.search(r"\bclear\b", module.get(name) or "") for name in ("MATERIAL", "SURFACE")):
+            shader += "\n// ASHEN_VEILED\n"                      # the host draws the depth of what light can pass through with care
         self.source = shader.encode()
 
     def frame(self, time):

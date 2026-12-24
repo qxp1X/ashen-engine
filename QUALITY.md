@@ -32,6 +32,7 @@ For an engine improvement pass, choose the first open item in scope or a documen
 - [x] **Solid objects.** Dropped the 180 g [key](DYNAMICS.md) onto wood at 60 fps. Four contacts lost momentum, friction stopped the slide at 0.8264 s and velocity was zero at 1 s. Decoded first impact at 0.308104 s against 0.308008 s planned. Fixed orientation on a flat box.
 
 - [x] **Figures from pictures.** [Brought in](PICTURES.md) a drawn fox, a drawn pony and a painted woman in front of a cluttered workshop. Their outlines matched the pictures by 96%. The fox and pony walked, waved, hopped and danced without tearing, and a seven-second film of both at 1080p30 took 31 s on the M5 Max. Hidden sides carry plain color only. An arm that holds something across the chest still pulls at the clothes behind it.
+- [x] **Models from other programs.** [Brought in](MODELS.md) `.fbx` files with five axis and unit settings, 1,500 nodes, nested animation, bones and face shapes. Positions agreed with Blender to within 4 millionths of the model's size on keyframes and 0.0004 between them. A 20 million triangle file with 8K pictures went from file to sheet in 9 s with 8 GB. A film of six models with 36 million triangles drew 120 frames at 1080p60 in 7.3 s. Files from before 2011 were checked with converted copies only. Dual quaternion skins bend the linear way.
 
 ## Picture and world
 

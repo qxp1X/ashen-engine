@@ -40,7 +40,7 @@ class HeadlessTests(unittest.TestCase):
     def test_device_and_shader_boundaries(self):
         with self.assertRaisesRegex(RuntimeError, "unavailable"):
             backend.device_for("cuda:999999")
-        with self.assertRaisesRegex(ValueError, "Metal.*MATERIAL"):
+        with self.assertRaisesRegex(ValueError, "Metal.*MATERIAL.*run.sh shot"):
             self.renderer(source=b"custom Metal code")
         with self.assertRaises(ValueError):
             self.renderer(samples=8)

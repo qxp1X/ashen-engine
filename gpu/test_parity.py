@@ -7,12 +7,15 @@ device. gpu/README.md has the commands. A change to linux/core.glsl that moves
 them needs new ones, and the same change in gpu/kernels.py.
 """
 import argparse
+from hashlib import sha256
 from pathlib import Path
 import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "gpu"), str(ROOT / "mac")]
+
+from PIL import Image
 
 import parity
 
@@ -32,6 +35,13 @@ class Parity(unittest.TestCase):
                 self.assertGreater(report[kind]["share"], .01)
                 self.assertLess(report[kind]["mean"], mean)
                 self.assertLess(report[kind]["over2"], over2)
+
+    def test_the_references_show_the_shader_of_this_checkout(self):
+        """Without this the pictures of an older shader would keep every test below green."""
+        shader = sha256((ROOT / "linux/core.glsl").read_bytes()).hexdigest()
+        for path in sorted((ROOT / "gpu/references").glob("*.png")):
+            with self.subTest(path.name), Image.open(path) as image:
+                self.assertEqual(image.info.get("core.glsl"), shader, "Draw it again, see gpu/README.md")
 
     def test_painted_colour_matches_everywhere(self):
         self.check("portrait", 1, interior=FORMULA, edge=FORMULA)

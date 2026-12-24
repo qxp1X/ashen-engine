@@ -57,7 +57,7 @@ def outline(rgba):
     middle = np.exp(-(((x-w/2)/(.33*w))**2+((y-h*.52)/(.42*h))**2)**2); score = d*(.25+.75*middle); v = np.sort(score.ravel()); c = np.cumsum(v); n = np.arange(1, len(v)+1)
     split = v[np.argmax(n[:-1]*(n[-1]-n[:-1])*(c[:-1]/n[:-1]-(c[-1]-c[:-1])/(n[-1]-n[:-1]))**2)]; mask = score > split      # Otsu
     for _ in range(3):
-        name, m = label(binary_opening(mask, iterations=1)); 
+        name, m = label(binary_opening(mask, iterations=1));
         if m == 0: break
         size = np.bincount(name.ravel(), weights=(middle*(name > 0)).ravel()); body = binary_dilation(name == size.argmax(), iterations=2) & mask
         sure, never = binary_erosion(body, iterations=max(1, round(.012*h))), ~binary_dilation(body, iterations=round(.06*h)) | rim

@@ -29,8 +29,25 @@ struct CoreView {
     CoreLamp lamps[16];
 };
 
+// What covers a model from a file: its pictures and its numbers.
+#if ASHEN_PAINT || ASHEN_AMONG
+#define CorePicture texture2d<float>
+#else
+#define CorePicture ulong // no picture in this shot, so its code never mentions one
+#endif
+struct CorePaint {
+    CorePicture base;    // colour, and how solid it is
+    CorePicture finish;  // roughness, metal, and how much light creases let in
+    CorePicture normal;
+    CorePicture glow;
+    float4 color;        // rgb, opacity
+    float4 matter;       // roughness, metal, strength of the creases, -1 where green points down
+    float4 light;        // glow rgb, how light passes: 0 not, 1 through holes, 2 as through gauze
+    float4 spare;
+};
+
 // A mesh stays on the GPU in its own coordinates. A pose is only a list of
-// these records in draw order, so moving an object rewrites 176 bytes.
+// these records in draw order, so moving an object rewrites 192 bytes.
 struct CoreObject {
     float4 place[3];   // rows of the 3x4 local-to-world matrix
     float4 turn[3];    // inverse transpose, w = reflection, emission, tag
@@ -42,6 +59,8 @@ struct CoreObject {
     const device float *smoke;           // or one plume seed per vertex
     const device uint *corners;          // shared vertices, three per triangle
     const device CoreObject *later;      // the same object as the shutter closes, or null
+    const device packed_float3 *wrap;    // where each vertex is on its pictures, and a colour in the third number
+    const device CorePaint *paint;       // those pictures, or null
 };
 
 // An object has one tag, so the host compiles a shot's hooks once for each tag in
@@ -93,6 +112,11 @@ struct CoreVaryings {
     float optics [[flat]];
     float4 lightClip [[centroid_perspective]];
     float3 local; // the mesh's own coordinates
+#if ASHEN_PAINT
+    float2 wrap;
+    float4 ink;
+    uint own [[flat]];
+#endif
 };
 
 // The source camera convention is Z in [-w,w]. Metal clips at [0,w].
@@ -146,6 +170,39 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
     if (faces) facing[i] = float3(0);
 }
 
+// A model from a file bends just as its maker saw it. Every bone carries the
+// point along with its whole matrix, and the shares of up to eight are added.
+kernel void coreSkin(const device packed_float3 *points [[buffer(0)]], const device packed_float3 *normals [[buffer(1)]],
+                     const device ushort *skin [[buffer(2)]], const device packed_float4 *bones [[buffer(3)]],
+                     device packed_float3 *bent [[buffer(4)]], device packed_float3 *turned [[buffer(5)]],
+                     constant uint &ways [[buffer(6)]], uint i [[thread_position_in_grid]]) {
+    const device ushort *own = skin+2*ways*i;
+    float4 x = 0, y = 0, z = 0;
+    for (uint k = 0; k < ways; ++k) {
+        const float w = float(own[ways+k])/65535.f;
+        if (w == 0.f) continue;
+        const device packed_float4 *b = bones+3*uint(own[k]);
+        x += w*float4(b[0]); y += w*float4(b[1]); z += w*float4(b[2]);
+    }
+    const float4 p = float4(float3(points[i]),1.f);
+    const float3 n = normals[i], a = cross(y.xyz,z.xyz), b = cross(z.xyz,x.xyz), c = cross(x.xyz,y.xyz);
+    const float3 m = (dot(x.xyz,a) < 0.f ? -1.f : 1.f)*float3(dot(a,n),dot(b,n),dot(c,n));
+    const float size = length(m);
+    bent[i] = float3(dot(x,p),dot(y,p),dot(z,p));
+    turned[i] = size > 1e-20f ? m/size : n;
+}
+
+struct CoreChange { uint at; packed_float3 move; packed_float3 tilt; };
+
+// A smile or a blink: some points move by an amount. Each point is listed once.
+kernel void coreShape(const device CoreChange *rows [[buffer(0)]], constant float &amount [[buffer(1)]],
+                      device packed_float3 *points [[buffer(2)]], device packed_float3 *normals [[buffer(3)]],
+                      uint i [[thread_position_in_grid]]) {
+    const CoreChange c = rows[i];
+    points[c.at] = float3(points[c.at])+amount*float3(c.move);
+    normals[c.at] = float3(normals[c.at])+amount*float3(c.tilt);
+}
+
 // Which way the triangles around every vertex face, added up.
 kernel void coreFaces(const device packed_float3 *points [[buffer(0)]], const device packed_uint3 *corners [[buffer(1)]],
                       device atomic_float *facing [[buffer(2)]], uint i [[thread_position_in_grid]]) {
@@ -175,10 +232,7 @@ kernel void coreFacing(const device CoreBind *bind [[buffer(0)]], const device C
     normals[i] = normalize(n+cross(v,n)+cross(v,cross(v,n))/(1.f+c));
 }
 
-vertex float4 coreCaster(uint i [[vertex_id]], uint id [[instance_id]],
-                         const device CoreObject *objects [[buffer(0)]],
-                         constant CoreView &view [[buffer(1)]]) {
-    const device CoreObject &o = objects[id];
+inline float4 coreCast(const device CoreObject &o, uint i, constant CoreView &view) {
     float s = coreMoment(o,view);
     float3 at = corePoint(o,i);
     if (s > 0.f) at = mix(at,corePoint(*o.later,i),s);
@@ -189,9 +243,99 @@ vertex float4 coreCaster(uint i [[vertex_id]], uint id [[instance_id]],
     return p;
 }
 
+vertex float4 coreCaster(uint i [[vertex_id]], uint id [[instance_id]],
+                         const device CoreObject *objects [[buffer(0)]],
+                         constant CoreView &view [[buffer(1)]]) {
+    return coreCast(objects[id],i,view);
+}
+
 fragment float2 coreSlope(float4 p [[position]]) {
     return clamp(float2(dfdx(p.z), dfdy(p.z)), float2(-1), float2(1));
 }
+
+#if ASHEN_PAINT || ASHEN_AMONG
+// The share of everything around that a surface mirrors, over the whole lobe.
+inline float3 coreMirrored(float3 face, float rough, float nv) {
+    float4 r = rough*float4(-1.f,-.0275f,-.572f,.022f)+float4(1.f,.0425f,1.04f,-.04f);
+    float a = min(r.x*r.x,exp2(-9.28f*nv))*r.x+r.y;
+    return face*(-1.04f*a+r.z)+(1.04f*a+r.w);
+}
+
+// The sky as a rough mirror sees it, over ground of a middling grey in the same light.
+inline float3 coreAround(float3 dir, float rough, constant CoreView &view) {
+    float3 sky = mix(view.horizonAndFog.xyz,view.zenithAndTime.xyz,pow(saturate(dir.z),.58f));
+    sky = pow(max(sky,float3(0)),float3(2.2f));
+    float3 fill = view.sunlightAndAmbient.w*mix(float3(.50,.43,.39),float3(.81,.94,1.13),.5f+.5f*dir.z);
+    float up = smoothstep(-.06f-.9f*rough,.06f+.9f*rough,dir.z);
+    float3 ground = .4f*(fill+view.sunlightAndAmbient.xyz*view.directionAndPower.w*saturate(view.directionAndPower.z));
+    return mix(ground,max(sky,.7f*fill),up);
+}
+
+constexpr sampler coreWrap(coord::normalized, address::repeat, filter::linear, mip_filter::linear, max_anisotropy(8));
+
+struct CoreLook { float3 color, glow; float opacity, rough, metal, crease; };
+
+// Everything a paint says about one spot, but which way it faces.
+template <typename Blur> inline CoreLook coreLook(const device CorePaint &q, float2 uv, float4 ink, Blur blur) {
+    float4 base = is_null_texture(q.base) ? float4(1) : q.base.sample(coreWrap,uv,blur);
+    float3 finish = is_null_texture(q.finish) ? float3(1) : q.finish.sample(coreWrap,uv,blur).rgb;
+    float3 glow = is_null_texture(q.glow) ? float3(1) : q.glow.sample(coreWrap,uv,blur).rgb;
+    return {base.rgb*q.color.rgb*ink.rgb, glow*q.light.rgb, base.a*q.color.a*ink.a,
+            clamp(finish.r*q.matter.x,.03f,1.f), finish.g*q.matter.y, mix(1.f,finish.b,q.matter.z)};
+}
+
+inline float4 coreInk(const device CoreObject &o, uint i) {
+    float4 ink = unpack_unorm4x8_to_float(as_type<uint>(float(o.wrap[i].z)));
+    return float4(pow(ink.rgb,float3(2.2f)),ink.a);
+}
+
+// The same for a ray that struck a triangle. `cone` is how wide the ray is there.
+inline CoreLook coreStruck(const device CoreObject &o, uint triangle, float2 at, float cone) {
+    uint3 i = triangle*3u+uint3(0u,1u,2u);
+    if (o.corners) i = uint3(o.corners[i.x],o.corners[i.y],o.corners[i.z]);
+    float2 a = float3(o.wrap[i.x]).xy, b = float3(o.wrap[i.y]).xy, c = float3(o.wrap[i.z]).xy;
+    float3 p = corePoint(o,i.x), q = corePoint(o,i.y)-p, r = corePoint(o,i.z)-p;
+    float2 s = b-a, t = c-a;
+    // The picture per metre says which of its sizes is as fine as the ray can tell.
+    float fine = sqrt(abs(s.x*t.y-s.y*t.x)/max(length(cross(q,r)),1e-12f));
+    float wide = is_null_texture(o.paint->base) ? 1024.f : float(o.paint->base.get_width());
+    float third = 1.f-at.x-at.y;
+    return coreLook(*o.paint,a*third+b*at.x+c*at.y,coreInk(o,i.x)*third+coreInk(o,i.y)*at.x+coreInk(o,i.z)*at.y,
+                    level(max(0.f,log2(max(1e-6f,cone*fine*wide)))));
+}
+#endif
+
+#if ASHEN_PAINT
+// How a real surface shines: the light one lobe sends to the eye, for light of strength one.
+inline float3 coreGloss(float3 n, float3 v, float3 l, float wide, float3 face) {
+    float3 h = normalize(l+v);
+    float nl = saturate(dot(n,l)), nv = max(abs(dot(n,v)),.002f), nh = saturate(dot(n,h));
+    float d = nh*nh*(wide-1.f)+1.f;
+    float seen = .5f/max(1e-5f,nl*sqrt(nv*nv*(1.f-wide)+wide)+nv*sqrt(nl*nl*(1.f-wide)+wide));
+    return (face+(1.f-face)*pow(1.f-saturate(dot(v,h)),5.f))*(wide/max(1e-9f,d*d)*seen*nl);
+}
+
+#endif
+
+#if ASHEN_PAINT && ASHEN_VEIL
+struct CoreCast { float4 position [[position]]; float2 wrap; float4 ink; uint own [[flat]]; };
+
+// Leaves and lace throw shadows with holes in them, and gauze a thin one.
+vertex CoreCast coreVeilCaster(uint i [[vertex_id]], uint id [[instance_id]],
+                               const device CoreObject *objects [[buffer(0)]], constant CoreView &view [[buffer(1)]]) {
+    return {coreCast(objects[id],i,view),float3(objects[id].wrap[i]).xy,coreInk(objects[id],i),id};
+}
+
+fragment float2 coreVeilSlope(CoreCast in [[stage_in]], const device CoreObject *objects [[buffer(4)]]) {
+    const device CorePaint &q = *objects[in.own].paint;
+    float solid = coreLook(q,in.wrap,in.ink,bias(0.f)).opacity;
+    uint2 cell = uint2(in.position.xy) & 3u;
+    const float order[16] = {0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
+    float2 slope = clamp(float2(dfdx(in.position.z),dfdy(in.position.z)),float2(-1),float2(1));
+    if (solid < (q.light.w > 1.5f ? (order[4*cell.y+cell.x]+.5f)/16.f : .5f)) discard_fragment();
+    return slope;
+}
+#endif
 
 struct CoreSky {
     float4 position [[position]];
@@ -346,7 +490,11 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     // ASHEN_MOVE
     float4 p = float4(at, 1);
     return {coreProject(view.camera * p), p.xyz, normal, albedo, coreFinish(o,i),
-            o.turn[0].w, emission, o.turn[2].w, o.albedo.w, view.sunMatrix * p, float3(o.points[i])};
+            o.turn[0].w, emission, o.turn[2].w, o.albedo.w, view.sunMatrix * p, float3(o.points[i])
+#if ASHEN_PAINT
+            , float3(o.wrap[i]).xy, coreInk(o,i), id
+#endif
+            };
 }
 
 inline float coreGrain(float3 p) {
@@ -493,6 +641,12 @@ inline float emitterRay(float3 origin, float3 point, CoreWorld sceneAS,
         if (hit.type == intersection_type::none) break;
         float bits = mesh[hit.geometry_id].albedo.w;
         if (bits>=0.f) {
+#if ASHEN_AMONG
+            const device CoreObject &o = mesh[hit.geometry_id];
+            if (o.paint && o.paint->light.w > 0.f)
+                visibility *= 1.f-coreStruck(o,hit.primitive_id,hit.triangle_barycentric_coord,.004f*hit.distance).opacity;
+            else
+#endif
             visibility *= coreOptics(bits).x;
             if (visibility < .001f) return 0.f;
         }
@@ -559,6 +713,17 @@ inline float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
     CoreQuery query;
     query.assume_geometry_type(geometry_type::triangle);
     auto hit = query.intersect(r, sceneAS);
+#if ASHEN_AMONG
+    // A ray goes on through a hole in a leaf, and now and then through gauze.
+    for (int k=0; k<8 && hit.type != intersection_type::none; ++k) {
+        const device CoreObject &o = mesh[hit.geometry_id];
+        if (!o.paint || o.paint->light.w == 0.f) break;
+        float solid = coreStruck(o,hit.primitive_id,hit.triangle_barycentric_coord,(glossy ? .002f : .05f)*hit.distance).opacity;
+        if (solid > (o.paint->light.w > 1.5f ? studioHash(dir*611.f+from*97.f+float(k)) : .5f)) break;
+        r.min_distance = hit.distance+.00035f;
+        hit = query.intersect(r, sceneAS);
+    }
+#endif
     if (glossy && view.lamp.w>0.f) {
         float3 toLamp = view.lamp.xyz-from;
         float along = dot(dir,toLamp);
@@ -594,14 +759,27 @@ inline float3 traceLight(float3 from, float3 dir, CoreWorld sceneAS,
     float3 finish = coreFinish(o,surface.corner.x);
     float metallic = finish.z < 0 ? 0.f : finish.y;
     float glow = o.turn[1].w;
+    float3 shine = float3(0);
+#if ASHEN_AMONG
+    if (o.paint) {
+        CoreLook look = coreStruck(o,hit.primitive_id,hit.triangle_barycentric_coord,(glossy ? .002f : .05f)*hit.distance);
+        surface.albedo *= look.color;
+        shine = look.glow;
+        // Metal seen in metal shows the sky again.
+        shine += coreMirrored(mix(float3(.04f),surface.albedo,look.metal),look.rough,saturate(-dot(normal,dir)))
+                 *coreAround(reflect(dir,normal),look.rough,view)*look.crease;
+        surface.albedo *= 1.f-look.metal;
+        metallic = 0.f;
+    }
+#endif
     if (view.room.x > 0.f) {
         // Lamps stand in for the things that glow. A diffuse ray that struck a
         // small bulb by chance would leave a bright speck.
         irradiance += lampBounce(wp,normal,sceneAS,mesh,view,studioHash(dir*917.f+wp*53.f));
-        if (!glossy) glow = 0.f;
+        if (!glossy) { glow = 0.f; shine = float3(0); }
     }
     float3 lit = surface.albedo*(glow + (1.f-.82f*metallic)*
-                   (irradiance + view.sunlightAndAmbient.w * (.21f+.22f*normal.z)));
+                   (irradiance + view.sunlightAndAmbient.w * (.21f+.22f*normal.z)))+shine;
     float fog = exp(-view.horizonAndFog.w*hit.distance);
     return mix(pow(max(view.horizonAndFog.xyz,float3(0)),float3(2.2f)),lit,fog);
 }
@@ -987,6 +1165,20 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, float3 base,
 #endif
 #endif
 
+#if ASHEN_PAINT && ASHEN_VEIL
+// Which of the samples of a pixel a see-through surface covers.
+struct CoreVeilResult {
+    float4 direct [[color(0)]];
+#if ASHEN_GI
+    float4 bounce [[color(1)]];
+#endif
+    uint covered [[sample_mask]];
+};
+#define CoreSurfaceResult CoreVeilResult
+#endif
+#if ASHEN_HIDDEN
+#define CoreSurfaceResult void // only which pixels a see-through surface drops
+#endif
 fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                             constant CoreView &view [[buffer(1)]],
                             depth2d<float, access::read> shadow [[texture(0)]],
@@ -996,6 +1188,12 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                             , CoreWorld sceneAS [[buffer(2)]]
                             , const device CoreObject *mesh [[buffer(3)]]
 #endif
+#if ASHEN_PAINT
+                            , const device CoreObject *painted [[buffer(4)]]
+#if ASHEN_VEIL
+                            , uint facet [[primitive_id]]
+#endif
+#endif
                             ) {
     float4 lightClip = in.lightClip;
     if (in.finish.z < 0.f) {
@@ -1004,6 +1202,17 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         lightClip += view.sunMatrix * float4(normalize(in.normal)*.0013f,0);
         lightClip.z -= .00022f*lightClip.w;
     }
+#if ASHEN_PAINT
+    {
+        // Look for the shadow from a little above the surface, as far as one dot of the shadow map reaches.
+        float3 up = normalize(cross(dfdx(in.worldPoint),dfdy(in.worldPoint))+float3(1e-20f)), sun = view.directionAndPower.xyz;
+        float slant = dot(up,sun);
+        if (slant < 0.f) up = -up;
+        float across = length(float3(view.sunMatrix[0].x,view.sunMatrix[1].x,view.sunMatrix[2].x));
+        float dot_ = 2.f*lightClip.w/max(1e-9f,across*float(shadow.get_width()));
+        lightClip += view.sunMatrix*float4(up*(1.6f*dot_*sqrt(max(0.f,1.f-slant*slant))),0);
+    }
+#endif
     float lit = coreVisibility(lightClip, view.viewportAndFlags.z > 0.f, shadow, slopes);
     if (in.finish.z < 0.f && view.viewportAndFlags.z > 0.f) {
         // Smooth the contact transition over the cheek and under the eyebrows.
@@ -1061,6 +1270,48 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float3 base = in.albedo * (1.f + variation);
     float clear = 0.f; // the share of light from behind that passes
     bool unlit = false; // show the base colour as it is and trace nothing
+    float crease = 1.f; // how much of the light from all around gets in
+    float3 aglow = float3(0); // light of its own, whatever its colour
+#if ASHEN_PAINT
+    const device CorePaint &paint = *painted[in.own].paint;
+    // Many samples add up to a finer picture than one of them could hold.
+    const float finer = -.5f*log2(clamp(view.shutter.w,1.f,8.f));
+    CoreLook look = coreLook(paint,in.wrap,in.ink,bias(finer));
+    base *= look.color;
+    roughness = look.rough;
+    metalness = look.metal;
+    crease = look.crease;
+    aglow = look.glow;
+    // Thin things have one surface for both sides. Turn it to whoever looks.
+    float3 level_ = normalize(cross(px,py)+float3(1e-20f));
+    if (dot(level_,v) < 0.f) level_ = -level_;
+    if (dot(n,level_) < 0.f) n = -n;
+    if (!is_null_texture(paint.normal)) {
+        float3 m = paint.normal.sample(coreWrap,in.wrap,bias(finer)).xyz*2.f-1.f;
+        m.y *= -paint.matter.w; // rows of a picture go down
+        m.z = max(m.z,.05f);
+        float2 ux = dfdx(in.wrap), uy = dfdy(in.wrap);
+        float3 a = cross(py,n), b = cross(n,px);
+        float3 t = a*ux.x+b*uy.x, s = a*ux.y+b*uy.y;
+        float most = max(dot(t,t),dot(s,s));
+        if (most > 1e-20f) n = normalize((t*m.x+s*m.y)*rsqrt(most)*(dot(a,px) < 0.f ? -1.f : 1.f)+n*m.z);
+    }
+#if ASHEN_VEIL
+    float solid = saturate(look.opacity);
+    // Glass is clearest looked straight through, and turns to a mirror at a slant.
+    if (paint.light.w > 1.5f && solid > .02f)
+        solid = mix(solid,1.f,(1.f-roughness)*(1.f-roughness)*pow(1.f-saturate(abs(dot(n,v))),5.f));
+    if (paint.light.w < 1.5f) solid = saturate((solid-.5f)/max(fwidth(solid),.004f)+.5f); // a hole has a sharp edge up close
+    const uint total = get_num_samples();
+    // Each layer covers samples of its own choice, so what lies behind shows through in proportion.
+    const float die = coreShuffle(in.position.xy+float2(float(facet%61u)*7.f,float(in.own%53u)*11.f),view.shutter.z);
+    const uint first = uint(fract(die*float(total)*7.f)*float(total));
+    uint covered = 0u;
+    for (uint k=0; k<total; ++k)
+        if ((float((k+first)%total)+die) < solid*float(total)) covered |= 1u<<k;
+    if (covered == 0u) discard_fragment();
+#endif
+#endif
     // A figure brought from a picture keeps the picture's own light.
     if (in.finish.z < -7.5f && in.finish.z > -8.5f && in.finish.x < .5f) { unlit = true; base = onScreen(in.albedo,view); }
     // ASHEN_MATERIAL
@@ -1083,6 +1334,10 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             lit = 1.f;
 #endif
     }
+#if ASHEN_PAINT
+    // A coarse face that turns from the light goes dark by itself, before its rounded normal says so.
+    lit *= smoothstep(0.f,.16f,dot(level_,light));
+#endif
     float3 sky = mix(float3(.50,.43,.39), float3(.81,.94,1.13), .5f+.5f*n.z);
     // Convolve narrow specular lobes with the local angular footprint.
     // Scale down the peak as the lobe widens to keep its energy bounded.
@@ -1111,9 +1366,19 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     }
     float3 spec = mix(float3(.055), base, metalness) * (1.f-.72f*roughness) * shine;
     float rim = pow(1.f-saturate(dot(n,v)), 3.f);
-    float3 radiance = view.sunlightAndAmbient.w * sky * base
+#if ASHEN_PAINT
+    // A model says what it is made of, so it is lit as that: metal has no colour of its own but what it mirrors.
+    const float3 face = mix(float3(.04f),base,metalness);
+    const float wide = min(1.f,max(roughness*roughness*roughness*roughness,2e-5f)+min(.18f,2.f*variance));
+    const float3 mirrored = coreMirrored(face,roughness,saturate(abs(dot(n,v))));
+    const float3 around = coreAround(reflect(-v,n),roughness,view)*crease;
+    float3 radiance = (view.sunlightAndAmbient.w*sky*crease+lit*emitter.energy*nl)*base*(1.f-metalness)
+                    + mirrored*around + lit*emitter.energy*coreGloss(n,v,light,wide,face);
+#else
+    float3 radiance = view.sunlightAndAmbient.w * sky * base * crease
                     + lit * emitter.energy * (base*nl + spec*nl*2.8f);
-    radiance += metalness * (.08f+.28f*rim)*sky*base;
+    radiance += metalness * (.08f+.28f*rim)*sky*base*crease;
+#endif
     if (figure) {
         radiance = figureSurface(base,in.finish,n,v,light,lit,emitter.energy,
                                  view.sunlightAndAmbient.w*sky,spread);
@@ -1163,7 +1428,11 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             if (facing <= 0.f || max(e.r,max(e.g,e.b))*facing < .0004f) continue;
             float width = lamp.from.w*lamp.from.w/d2, sharp = power/(1.f+power*(variance+.25f*width));
             float lobe = pow(saturate(dot(n,normalize(normalize(d)+v))),sharp)*(sharp+2.f)/(power+2.f);
+#if ASHEN_PAINT
+            e *= (facing*base*(1.f-metalness)+coreGloss(n,v,normalize(d),min(1.f,wide+.25f*width),face))/float(max(draws,looks));
+#else
             e *= facing*(base+2.8f*lobe*(1.f-.72f*roughness)*mix(float3(.055),base,metalness))/float(max(draws,looks));
+#endif
 #if ASHEN_RT
             if (draws) {
                 float share = dot(e,float3(.3f,.5f,.2f));
@@ -1181,7 +1450,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (chance > 0.f) radiance += drawn*(total/chance)*emitterRay(p+n*.00065f,target,sceneAS,mesh);
 #endif
     }
-    radiance += emission * base;
+    const float3 lightOfItsOwn = emission * base + aglow;
+    radiance += lightOfItsOwn;
     if (smoke)
         radiance = base*(.82f*view.sunlightAndAmbient.w+.23f*emitter.energy+emission);
 #if ASHEN_RT
@@ -1199,6 +1469,26 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         dx += amount*along;
         dy += amount*.15f*cross(ideal,along);
     }
+#if ASHEN_PAINT
+    // What is really there takes the place of the guess, as far as the lobe is narrow enough to look for it.
+    const float sharp_ = 1.f-smoothstep(.5f,.85f,roughness);
+    if (!unlit && sharp_ > .001f && max(mirrored.r,max(mirrored.g,mirrored.b)) > .012f) {
+        const int rays = view.shutter.w > 24.f ? 1 : view.shutter.w > 6.f ? 2 : view.shutter.w > 1.f ? 3 : 8;
+        float3 axis = abs(facing.z)<.995f ? float3(0,0,1) : float3(0,1,0);
+        float3 tangent = normalize(cross(axis,facing)), bitangent = cross(facing,tangent), reflected = 0;
+        for (int k=0; k<rays; ++k) {
+            float at = view.shutter.z*float(rays)+float(k);
+            float u = coreShuffle(in.position.xy+3.f,at), w = coreShuffle(in.position.yx+19.f,at*1.2207f);
+            float high = sqrt((1.f-.96f*u)/(1.f+(wide-1.f)*.96f*u)), low = sqrt(max(0.f,1.f-high*high));
+            float3 h = facing*high+low*(cos(6.2831853f*w)*tangent+sin(6.2831853f*w)*bitangent);
+            float3 dir = reflect(-v,h);
+            // A bumpy picture can send a ray into the very face it lies on. Lift it out.
+            if (dot(dir,level_) < .02f) dir = normalize(dir+level_*(.03f-dot(dir,level_)));
+            reflected += traceLight(origin,dir,sceneAS,mesh,view,shadow,true)/float(rays);
+        }
+        radiance += mirrored*sharp_*(reflected*mix(1.f,crease,.5f)-around);
+    }
+#else
     if (!unlit && mirrorWeight > .001f) {
         float3 refNormal = facing;
         if (in.reflection>0.f && mirrorMode > 0.f) {
@@ -1235,8 +1525,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         }
         float3 tint = mix(float3(1),base,metalness);
         float weight = mirrorWeight * (in.reflection>0.f ? .46f+.54f*rim : 1.f);
-        radiance = mix(radiance - emission*base, reflected*tint, weight) + emission*base;
+        radiance = mix(radiance - lightOfItsOwn, reflected*tint, weight*crease) + lightOfItsOwn;
     }
+#endif
 #if ASHEN_GI
     float3 bounce = 0;
     float diffuseWeight = (1.f-metalness)*(1.f-in.reflection)*(1.f-transmission);
@@ -1255,8 +1546,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             bounce += traceLight(origin,d,sceneAS,mesh,view,shadow,false);
         }
         // Replace the constant ambient fill with indirect light and a small sky floor.
-        radiance -= .82f*view.sunlightAndAmbient.w*sky*base*diffuseWeight;
-        bounce *= base * (diffuseWeight/count) * exp(-view.horizonAndFog.w*length(eyeVector));
+        radiance -= .82f*view.sunlightAndAmbient.w*sky*base*diffuseWeight*crease;
+        bounce *= base * (crease*diffuseWeight/count) * exp(-view.horizonAndFog.w*length(eyeVector));
     }
 #endif
 #endif
@@ -1289,14 +1580,24 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     // Every layer at a pixel draws the same number, so a veil shows what is
     // behind it and never its own far side. The exposure adds the layers up.
     if (clear > 0.f && coreShuffle(in.position.xy,view.shutter.z) < clear) discard_fragment();
+#if ASHEN_HIDDEN
+    return;
+#else
 #if ASHEN_LINEAR
     rgb = pow(max(rgb,float3(0)),float3(2.2f));
 #endif
 #if ASHEN_GI
     // Alpha carries the mask upside down, so the sky and older shots stay unmarked.
-    return {float4(rgb,1.f-saturate(mark)),float4(bounce,length(eyeVector))};
+    return {float4(rgb,1.f-saturate(mark)),float4(bounce,length(eyeVector))
+#if ASHEN_PAINT && ASHEN_VEIL
+            , covered
+#endif
+            };
+#elif ASHEN_PAINT && ASHEN_VEIL
+    return {float4(rgb,1.f-saturate(mark)),covered};
 #else
     return float4(rgb,1.f-saturate(mark));
+#endif
 #endif
 }
 

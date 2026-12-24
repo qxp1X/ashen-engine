@@ -53,7 +53,7 @@ def pose(data, time):
         out["objects"] = {k:dict(v) for k,v in data["objects"].items()}
     for name, keys in data.get("tracks", {}).items():
         dest,src = out,data
-        *parts, field = name.split(".")
+        *parts, field = name.split(".", 3 if ".shapes." in name else -1)      # a face shape may have dots in its name
         for key in parts:
             old = src.get(key,{})
             if key not in dest or dest[key] is old:
@@ -111,6 +111,7 @@ class Shot:
         self.data = data
         self.meshes = {}
         self.sculptures = {}
+        self.models = {}
         self.routes = {}
         self.triangles = 0
         cache = {}
@@ -137,8 +138,20 @@ class Shot:
                 made = self.sculptures[key]
                 self.meshes[key] = made.meshes[made.main]
                 try:
-                    made.at(0, item.get("do"), item.get("pose"), item.get("life"))
+                    poses = item.get("pose")
+                    for q in poses if isinstance(poses,list) else [{"pose":poses}]:
+                        made.at(0, item.get("do"), q["pose"], item.get("life"))
                 except ValueError as e:
+                    raise Problem(f"$.objects.{key}", str(e)) from None
+            elif item["shape"] == "model":
+                from .models import load
+                if "model" not in item:
+                    raise Problem(f"$.objects.{key}.model", "Name a model brought in with ./run.sh agent bring FILE.fbx")
+                made = self.models[key] = load(item["model"])
+                self.meshes[key] = list(made.meshes.values())[0]
+                try:
+                    made.at(0, item.get("clip"), item.get("shapes"), item.get("pose"))
+                except (ValueError, TypeError) as e:
                     raise Problem(f"$.objects.{key}", str(e)) from None
             else:
                 signature = (item["shape"],item.get("seed"),item.get("count"),item.get("tube"),
@@ -155,10 +168,11 @@ class Shot:
         brought = [m for k,m in self.meshes.items() if data["objects"][k]["shape"]=="figure"]
         self.coarse = sum(len(m.skins[0]["f"]) for m in brought)>4000000
         self.triangles += sum(len(m.skins[self.coarse]["f"]) for m in brought)
-        self.triangles += sum(m.triangles for m in self.sculptures.values())
+        self.triangles += sum(m.triangles for m in self.sculptures.values())+sum(m.triangles for m in self.models.values())
         self.drops = dynamics.prepare(data,self.meshes)
-        moving = any(made.bones and (data["objects"][k].get("do") or data["objects"][k].get("life",made.living))
-                     for k,made in self.sculptures.items())
+        moving = any(made.bones and (data["objects"][k].get("do") or isinstance(data["objects"][k].get("pose"),list) or data["objects"][k].get("life",made.living))
+                     for k,made in self.sculptures.items()) or any(
+                         made.moving and data["objects"][k].get("clip") != "none" for k,made in self.models.items())
         self.static = (not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES)
                        for item in data["objects"].values()) and not any(
                        key.startswith(("objects.","materials.","light.direction")) for key in data.get("tracks",{})))
@@ -197,13 +211,13 @@ class Shot:
         if frozen is not None:
             scene.objects = frozen.objects
             scene._static_token = frozen._static_token
-            return scene, Camera(**camera)
+            return scene, self.lens(camera)
         materials = {k: Surface(**m) for k, m in p["materials"].items()}
         def transform(name):
             prop = p["objects"][name]
             matrix = rotate(*prop.get("rotation",()))*np.asarray(prop.get("scale",1))
             return np.asarray(prop.get("position",[0,0,0])),matrix
-        shaped = {}
+        shaped, modeled = {}, {}
         for key, item in p["objects"].items():
             mesh = self.meshes[key]
             if isinstance(mesh, Sparks):
@@ -228,8 +242,20 @@ class Shot:
                                   ground=(self.meshes[ground],*transform(ground)) if ground else None,
                                   position=item.get("position",[0,0,0]),rotation=rotate(*item.get("rotation",())),
                                   scale=item.get("scale",1))
-            instance = scene.add(mesh, materials[item["material"]],
+            if item["shape"] == "model":
+                made = self.models[key]
+                parts, nodes = modeled[key] = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"))
+                mesh = parts[made.main][1]
+            look = materials[item["material"]]
+            if item["shape"] == "model":                                  # it brings its own colours
+                look = Surface("#ffffff", emission=look.emission)
+            instance = scene.add(mesh, look,
                                  **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
+            if item["shape"] == "model":
+                turn, at = instance.transform, instance.position
+                instance.joints = {made.nodes[k]:turn @ nodes[k][:3,3]+at for k in made.bones}
+                instance.whole = np.concatenate([(m.positions if hasattr(m,"rest") else m.positions[::max(1,len(m.positions)//2000)]) @ M[:3,:3].T+M[:3,3] for _,m,M in parts]) @ turn.T+at
+                instance.transform, instance.position = turn @ parts[made.main][2][:3,:3], turn @ parts[made.main][2][:3,3]+at
             if item["shape"] == "figure":
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in mesh.joints.items()}
             if item["shape"] == "sculpture" and places:
@@ -243,11 +269,31 @@ class Shot:
             for part, mesh in shaped[key][0].items():
                 if part != made.main:
                     scene.add(mesh, materials[item["material"]], **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
-        return scene, Camera(**camera)
+        for key, made in self.models.items():
+            item = p["objects"][key]
+            for k, (_, mesh, M) in enumerate(modeled[key][0]):
+                if k != made.main:
+                    one = scene.add(mesh, Surface("#ffffff", emission=materials[item["material"]].emission), **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
+                    one.transform, one.position = one.transform @ M[:3,:3], one.transform @ M[:3,3]+one.position
+        return scene, self.lens(camera)
+
+    def lens(self, camera):
+        """A model can be a ring or a harbour, so its shots see as near and as far as they need to."""
+        if self.models:
+            away = float(np.linalg.norm(np.subtract(camera["eye"],camera["target"])))
+            camera = dict(camera, near=min(.08,away*.03), far=max(250.,away*8))
+        return Camera(**camera)
+
+
+def reached(instance):
+    """Points in the world that show how far an object reaches."""
+    if hasattr(instance, "whole"):
+        return instance.whole
+    return instance.mesh.positions @ instance.transform.T + instance.position
 
 
 def bounds(instance):
-    p = instance.mesh.positions @ instance.transform.T + instance.position
+    p = reached(instance)
     return p.min(axis=0), p.max(axis=0)
 
 
@@ -258,7 +304,11 @@ def reframe(shot, subject, time, occupancy, aspect):
         raise Problem("subject", "Choose " + ", ".join(shot.meshes))
     scene, camera = shot.frame(time)
     item = scene.objects[list(shot.meshes).index(subject)]
-    if detail:
+    if detail and subject in shot.models:
+        if detail not in item.joints:
+            raise Problem("subject", f"{subject} has no bone called {detail}. Here: "+", ".join(list(item.joints)[:40] or ["none"]))
+        centre, radius = item.joints[detail], float(np.ptp(reached(item), axis=0).max())*.17
+    elif detail:
         if not hasattr(item, "joints") or detail not in ("head","chest","left_hand","right_hand"):
             raise Problem("subject", "Use a whole object, PERSON.head, PERSON.chest, PERSON.left_hand or PERSON.right_hand")
         joints = item.joints
@@ -275,7 +325,7 @@ def reframe(shot, subject, time, occupancy, aspect):
     else:
         lo, hi = bounds(item)
         centre = (lo+hi)*.5
-        points = item.mesh.positions @ item.transform.T + item.position
+        points = reached(item)
         radius = np.linalg.norm(points-centre, axis=1).max()
     slope = math.tan(math.radians(camera.fov/2)) * occupancy * min(aspect, 1)
     distance = max(radius + camera.near * 2, radius / math.sin(math.atan(slope)))
@@ -295,7 +345,7 @@ def framing(shot, scene, camera, aspect):
     report = {}
     for name, obj in zip(shot.meshes, scene.objects):
         p = (obj.records[:,[3,7,11]] if hasattr(obj,"records") else
-             obj.mesh.positions @ obj.transform.T + obj.position)
+             reached(obj))
         if not len(p):
             report[name] = {"frame":"outside"}
             continue

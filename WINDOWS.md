@@ -4,6 +4,8 @@
 
 Give a trusted assistant on your Windows PC the repository link and your idea. With your permission it can read this page and [the Windows assistant guide](docs/windows-onboarding.md) and help you get the named downloads. Already have the files or a project? Open that folder instead.
 
+**For developers** · [Browse the Core source](Ashen%20Core/src/ashen_core/) or [send a pull request](CONTRIBUTING.md). To make a film, use the named downloads below.
+
 Your assistant needs to open files, run commands and see pictures on this PC. It should explain each wait and ask before downloads, installation, graphics checks or a full film. You can pause at any time.
 
 ## Two ways to begin
@@ -32,7 +34,7 @@ If you can’t work on or inspect this PC, explain why. Give one short handoff i
 
 ## Windows · 0.1.0rc6
 
-Use the named assets in [Releases](https://github.com/nkieswetter/ashen-engine/releases/tag/v0.1.0rc6). Have the assistant check the sizes below and compare each ZIP’s SHA-256 with the [owner’s independent fingerprints](https://ashenengine.com/help/ashen-rc6.sha256) and any separate pins before extraction. Stop and [get help](https://ashenengine.com/help/) if anything is missing or different. The named ZIPs include editable source. GitHub’s source archives and Code → Download ZIP cannot start a film.
+Use the named assets in [Releases](https://github.com/nkieswetter/ashen-engine/releases/tag/v0.1.0rc6). Have the assistant check the sizes below and compare each ZIP’s SHA-256 with the [owner’s independent fingerprints](https://ashenengine.com/help/ashen-rc6.sha256) and any separate pins before extraction. Stop and [get help](https://ashenengine.com/help/) if anything is missing or different. The named ZIPs include editable source. For a verified Windows setup, skip GitHub’s automatic source archives and Code → Download ZIP.
 
 Core is 2,677,544 bytes. Bridge is 72,111,117 bytes. Allow 1 GB for Core or 5 GB for both and two flights. Use Windows x64, compatible graphics and a supported 64-bit Python 3.14. Built-in graphics can work. Your assistant can check for you.
 

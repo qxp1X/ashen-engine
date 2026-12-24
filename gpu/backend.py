@@ -14,6 +14,9 @@ from ashen_core.scene import unit, vector
 from studio.flatten import flatten
 import kernels
 
+LAMPS = ("Warp does not draw lamps. Take them out of the scene, or draw it with ./run.sh, whose OpenGL renderer has "
+         "them")
+
 
 def device_for(name):
     # stdout belongs to the CLI / stdio MCP, including during first-time JIT.
@@ -66,7 +69,7 @@ class Renderer:
                  source=None, device="cuda:0"):
         if source is not None:
             raise ValueError("Warp runs no Metal shader hooks (COMMON, SKY, MOVE, MATERIAL, SURFACE, POST). Take them "
-                             "out of the shot, or use ./run.sh shot. MATERIAL needs a Mac")
+                             "out of the shot, or draw it with ./run.sh shot")
         if not all(type(n) is int and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Dimensions and shadow size must be integers from 1 to 16384")
         if type(samples) is not int or samples not in (1, 2, 4):
@@ -114,6 +117,8 @@ class Renderer:
         return world, meshes
 
     def render(self, scene, camera, *, shadows=True):
+        if len(getattr(scene, "lamps", ())):
+            raise ValueError(LAMPS)  # the picture would not show that they are missing
         view = view_for(scene, camera, self.width / self.height)
         vertices, casters = flatten(scene, shadows)
         if not np.isfinite(vertices).all():

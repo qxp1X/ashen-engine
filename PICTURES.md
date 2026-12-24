@@ -4,6 +4,8 @@
 
 Give Ashen a drawing or photo of one figure. It cuts the figure out, builds it solid and makes it move. Everything runs on the Mac. Nothing is uploaded and no other model is used.
 
+For a person who holds up in a close-up from every side, [shape a sculpture after the picture](SCULPTING.md#make-it-look-like-a-picture) instead. That takes the face and the [whole figure](SCULPTING.md#the-whole-figure). For a finished 3D model, [bring in its `.fbx` file](MODELS.md).
+
 ## One command, repeated
 
 ```bash
@@ -83,7 +85,7 @@ In Python use `s.bring("fox", (-1, 0, 0), do="wave")`.
 
 Moves add up, so a figure can walk and wave. `from` and `to` are seconds. Without them a move lasts the whole shot.
 
-- `pose` turns single joints in degrees, as in `{"head": [0, 0, 20], "left_arm.1": [0, -30, 0]}`. `joints` in the last answer says how many each limb has.
+- `pose` turns single joints in degrees, as in `{"head": [0, 0, 20], "left_arm.1": [0, -30, 0]}`. `joints` in the last answer says how many each limb has. It can also [put a hand or a foot somewhere](SCULPTING.md#put-its-hands-and-feet-somewhere) and go through a list of poses.
 - `life` from 0 to 1 sets the breathing. 0 holds the figure still.
 - `lit: true` lights the figure with the scene. By default it keeps the light in the picture.
 - `inspect SCENE --at 1` returns joint positions, which a camera can follow.

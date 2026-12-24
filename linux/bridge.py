@@ -4,7 +4,7 @@ Linux adaptation of Bridge 0.1.0rc6 bridge.py by Nick (Copyright 2026 Nick, Apac
 Runs the original, unmodified Reach passes and GLSL shaders through the original
 Ashen Core renderer on an EGL context. Adds the Mac fork's 60 fps frame plan,
 take folders, receipts and MP4 export.
-Modified 2026-12-23 by qxp1X, unofficial Linux work: a choice of movie encoder and a device line with
+Modified 2026-12-24 by qxp1X, unofficial Linux work: a choice of movie encoder and a device line with
 the rendering mode.
 """
 import argparse
@@ -200,6 +200,9 @@ def main(argv):
         if software and args.require_gpu:
             raise SystemExit(f"{name} is a software rasteriser. Drop --require-gpu or check ASHEN_EGL_DEVICE.")
         note = " · expect long renders" if software else ""
+        hint = gl.nvidia_egl_hint(name)
+        if hint:
+            print(hint, flush=True)
         print(f"{gl.summary(name)}{note} · {len(frames)} frames at {fps} fps", flush=True)
         audit = RenderAudit(scene, out)
         try:

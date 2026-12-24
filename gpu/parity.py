@@ -8,7 +8,7 @@ scene decide the class, never the picture, so a shading fault cannot hide in it:
   edge      an outline or a sharp crease crosses the pixel
   shadow    a sun shadow edge is close enough for OpenGL's shadow map to blur it
   mirror    a reflective surface. OpenGL reads a half-size picture there
-  interior  everything else. Both renderers evaluate the same formulas here
+  interior  everything else. The formulas agree here but for detail finer than a pixel
 """
 import argparse
 import json

@@ -232,7 +232,7 @@ class Clay:
         row["start"], row["count"] = self.size, len(data)
         for left in ((False, True) if mirror else (False,)):
             w = row.copy(); Q, o = (flip(R), at*[-1, 1, 1]) if left else (R, at); b = around; d = np.asarray(data, "f4")
-            if left: d = d.copy(); w["start"] = self.size; 
+            if left: d = d.copy(); w["start"] = self.size;
             if left and shape in ("limb", "plate", "web"): d[:, 0] *= -1; b = np.array([[-around[1, 0], *around[0, 1:]], [-around[0, 0], *around[1, 1:]]])
             if left and shape == "loft": d[:, 3] *= -1; b = np.array([[-around[1, 0], *around[0, 1:]], [-around[0, 0], *around[1, 1:]]])
             w["m"] = np.column_stack((Q.T, -Q.T @ o)).ravel(); w["a"] = a; self.rows.append(w); self.data.append(d.ravel()); self.size += d.size
