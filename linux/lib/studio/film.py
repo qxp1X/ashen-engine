@@ -83,27 +83,21 @@ def settle(film):
 
 
 class _InItsContext:
-    """A renderer that makes its own OpenGL context the current one before it draws or closes."""
+    """A renderer that makes its own OpenGL context the current one before any of its methods runs."""
 
     def __init__(self, renderer):
         self._renderer = renderer
 
     def __getattr__(self, name):
-        return getattr(self._renderer, name)
+        found = getattr(self._renderer, name)
+        if not callable(found):
+            return found
 
-    def _current(self):
-        if self._renderer.ctx is not None:  # None once it is closed
-            self._renderer.ctx.__enter__()
-        return self._renderer
-
-    def still(self, *args, **options):
-        return self._current().still(*args, **options)
-
-    def submit(self, *args, **options):
-        return self._current().submit(*args, **options)
-
-    def __exit__(self, *problem):
-        return self._current().__exit__(*problem)
+        def work(*args, **options):
+            if self._renderer.ctx is not None:  # None once it is closed
+                self._renderer.ctx.__enter__()
+            return found(*args, **options)
+        return work
 
 
 class _Drawn(_film._Drawn):

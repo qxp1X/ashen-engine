@@ -9,14 +9,18 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
+from unittest.mock import MagicMock, call, patch
 
 import numpy as np
 
 import encode
 from test_encode import Fresh
+from test_media import limit
 
 WIDTH, HEIGHT, FPS = 192, 108, 24
+LIMIT = 240  # seconds for one film of 24 small frames. Two cores without a card need about ten
 LEAST = .05  # share of the other shot that counts. Compression alone comes to .015
 # Different in what their renderers hold: shader hook, lighting passes, subframes, glass, a lamp and a mirror.
 FIRST = '''
@@ -94,17 +98,47 @@ class Films(Fresh):
         import media
         pieces, whole = film.pieces(), self.folder / f"whole-{len(list(self.folder.iterdir()))}.mp4"
         pieces[0].file.parent.mkdir(exist_ok=True)
-        with (self.folder / "log.txt").open("w+") as log:
+        python = self.studio.python
+        # crew() waits for its helpers without a limit. One that hangs is ended too, so that it does not stay behind.
+        with (self.folder / "log.txt").open("w+") as log, patch.object(
+                self.studio, "python", lambda call: ["timeout", "-k", "5", str(LIMIT), *python(call)]):
             try:
-                self.studio.crew(film, pieces, log, lambda *_: None)
+                with limit(LIMIT, "crew()"):
+                    self.studio.crew(film, pieces, log, lambda *_: None)
             except Exception as exc:
                 log.seek(0)
-                raise AssertionError(log.read()[-2000:]) from exc
+                raise AssertionError(f"{exc}\n{log.read()[-2000:]}") from exc
         media.join([piece.file for piece in pieces], whole)
         about, times, *_ = media.look(whole)
         self.assertEqual((about["frames"], about["fps"], about["width"], about["height"]), (film.frames, FPS, WIDTH, HEIGHT))
         np.testing.assert_allclose(times, np.arange(film.frames)/FPS, atol=1e-3)
         return [image.astype(float) for image in media.frames(whole, WIDTH, HEIGHT)]
+
+
+class Contexts(unittest.TestCase):
+    """Nothing is drawn here. A stand-in for the renderer notes what is called."""
+
+    def test_every_method_works_in_the_context_of_its_renderer(self):
+        """The shared code calls sweep() for long exposures as soon as a renderer has it."""
+        from studio import film
+        calls = MagicMock()
+        renderer = SimpleNamespace(ctx=calls.ctx, device={"name": "stand-in"}, still=calls.still, submit=calls.submit,
+                                   sweep=calls.sweep, close=calls.close, __exit__=calls.leave)
+        apart = film.python.__globals__["_InItsContext"](renderer)
+        for name in ("still", "submit", "sweep", "close"):
+            with self.subTest(name):
+                calls.reset_mock()
+                getattr(apart, name)(1, two=2)
+                self.assertEqual(calls.mock_calls, [call.ctx.__enter__(), getattr(call, name)(1, two=2)])
+        calls.reset_mock()
+        apart.__exit__(None, None, None)
+        self.assertEqual(calls.mock_calls, [call.ctx.__enter__(), call.leave(None, None, None)])
+        calls.reset_mock()
+        self.assertEqual(apart.device, {"name": "stand-in"})
+        self.assertFalse(hasattr(apart, "burn"))
+        renderer.ctx = None  # closed
+        apart.close()
+        self.assertEqual(calls.mock_calls, [call.close()])
 
 
 class Blends(Films):
