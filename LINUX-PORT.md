@@ -70,18 +70,18 @@ Compared with embwl0x's commit `cd02b90`:
 | File | Change |
 | --- | --- |
 | `linux/gl.py`, `linux/main.py` | Device choice and messages. `main.py` also starts the edit log and `flicker` |
-| `linux/encode.py` | Encoder choice, test encode, colour tags, errors of FFmpeg |
+| `linux/encode.py` | Encoder choice, test encode, errors of FFmpeg |
 | `linux/flicker.py` | New. Measures how much a movie flickers |
 | `linux/lib/studio/export.py` | New. Settles the encoder before the first frame |
 | `linux/lib/studio/opengl.py` | Takes the encoder from `export.py` |
 | `linux/lib/studio/edit_log.py` | New. Compares a preview with the one before and writes the log |
-| `linux/lib/studio/film.py` | New. Adds the encoder to the names of film pieces and to the record |
+| `linux/lib/studio/film.py` | New. Adds the encoder to the names of film pieces and to the record, and keeps what `auto` chose while a film is drawn |
 | `linux/lib/studio/speech.py` | New. Speech engines, approved voices and messages |
 | `linux/bridge.py` | `--encoder` and the device line |
 | `linux/run.sh`, `run.sh` | Help text, and the start without the permission to execute |
 | `linux/tests/` | New: `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_flicker.py`, `test_picture.py`, `test_speech.py`. Changed: `test_linux.py` |
 | `gpu/kernels.py`, `gpu/backend.py` | Water reflections, sample positions and painted figures. Stops at lamps |
-| `gpu/studio_backend.py`, `gpu/test_backend.py` | Lamps and the message for shader hooks |
+| `gpu/studio_backend.py`, `gpu/test_backend.py` | Lamps, the message for shader hooks and tests of the corrections above |
 | `mac/studio/flatten.py` | Bodies arrive bent by their bones. The Mac does not use this file |
 | `mac/studio/bones.py` | Bends a whole body on the processor. The Mac does not call it |
 | `mac/studio/speech.py` | New. The macOS `say` call, moved from the next two files |
@@ -95,6 +95,6 @@ Nothing in `Ashen Core/` or `Ashen Bridge/` was changed. The Metal renderers wer
 
 - **Nick's work.** His eligible original code is under the Apache License 2.0. The pictures and textures named in the notices are under CC BY 4.0, and the terrain comes from the U.S. Geological Survey. The terms and credits are in the [Core notices](Ashen%20Core/NOTICES.md) and [Bridge notices](Ashen%20Bridge/NOTICES.md), with the licence texts beside them. Source files adapted from his code name him in their opening comment.
 - **embwl0x's and nirzaf's work.** Some of their files are adapted from Nick's and name him and Apache-2.0. The others, among them `mac/studio/`, `examples/` and most of `linux/` and `gpu/`, state no licence of their own. Their guides give the terms of the original work and link to Nick's notices, but do not say which licence covers what was added later. Ask the authors before you reuse these files.
-- **This fork's additions.** Offered under the [Apache License 2.0](Ashen%20Core/LICENSE.txt), without warranty, only to the extent that they are this fork's own work. Whatever was taken or ported from embwl0x's or nirzaf's work remains subject to their rights. This includes the formulas in `gpu/kernels.py`, the bending of bodies in `mac/studio/bones.py`, which follows the Metal shader, the macOS speech calls in `mac/studio/speech.py`, and the example scenes shown in `gpu/references/`. The Metal files name Nick and Apache-2.0, but do not say which licence covers embwl0x's own additions to them. The files of others that this fork changed are not relicensed.
+- **This fork's additions.** Offered under the [Apache License 2.0](Ashen%20Core/LICENSE.txt), without warranty, only to the extent that they are this fork's own work. Whatever was taken or ported from embwl0x's or nirzaf's work remains subject to their rights. This includes the formulas in `gpu/kernels.py`, the bending of bodies in `mac/studio/bones.py`, which follows the Metal shader, and the macOS speech calls in `mac/studio/speech.py`. The Metal files name Nick and Apache-2.0, but do not say which licence covers embwl0x's own additions to them. The files of others that this fork changed are not relicensed.
 - **FFmpeg.** `./run.sh setup` downloads the `imageio-ffmpeg` package, which contains an FFmpeg program under the GPL, version 3 or later. This repository does not contain it.
 - **Speech.** Piper and eSpeak NG are separate programs under the GPL, version 3 or later. You install them yourself. This repository contains neither them nor any voice.

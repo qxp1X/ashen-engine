@@ -1,4 +1,7 @@
-"""Settle the movie encoder of a Studio render before its first frame."""
+"""Settle the movie encoder of a Studio render before its first frame.
+
+Added 2026-12-23 by qxp1X, unofficial Linux work.
+"""
 import sys
 
 import encode

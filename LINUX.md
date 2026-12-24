@@ -1,5 +1,7 @@
 # Running Ashen on Linux
 
+Modified 2026-12-24 by qxp1X, unofficial Linux work: the guide to what this fork adds and what works differently here.
+
 Linux renders headless through OpenGL and EGL. No display, desktop session or GPU is needed: on a server without a GPU, Mesa's llvmpipe rasteriser draws every frame on the CPU. A GPU with an EGL driver (NVIDIA, AMD or Intel) is used when present, and so is the Windows GPU under WSL2. The same `./run.sh` commands as on the Mac produce the same take folders: PNGs, an MP4, `settings.json` and `receipt.json`.
 
 ## Set up
@@ -106,7 +108,7 @@ The launcher translates a subset of Metal in `COMMON`, `SKY`, `MOVE`, `MATERIAL`
 
 [Films](FILMS.md) are made as on the Mac: the same list of shots, answers, sheet and `--stop`. A finished film draws 24 subframes a frame, which takes long without a GPU. Put `"look": {"subframes": 8}` in `film.json` for about a third of the time.
 
-Finished pieces are kept, and `ASHEN_ENCODER` is part of what a piece is made from: after a change the film is encoded again, so it never mixes two encoders. The renderer is not. Keep one `ASHEN_RENDERER` for a film, or delete its `pieces` folder when you change it.
+Finished pieces are kept, and `ASHEN_ENCODER` is part of what a piece is made from: after a change the film is encoded again, so it never mixes two encoders. With `auto`, a film keeps the encoder it was started with until the film is stopped or changed, even if the card is busy when you ask how far it is. The renderer is not part of it. Keep one `ASHEN_RENDERER` for a film, or delete its `pieces` folder when you change it.
 
 Titles use the fonts in `/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts` and `~/.fonts`, by name. A name close to one you have is an error that lists the close ones. A font with nothing like it here, such as Futura from a film made on a Mac, is replaced by a plain one such as Liberation Sans or DejaVu Sans, and a line on stderr says so (for a film, in `pieces/log.txt`). A computer with no fonts uses the one Pillow carries, which has English letters only. Arabic, Hebrew and Indic titles need FriBidi: `sudo apt install libfribidi0`.
 
@@ -236,7 +238,7 @@ On an RTX 5060 through WSL2 (Intel Core i5-14400F, 23 December 2026, other work 
 - `./run.sh agent film` and `watch` work as on the Mac. The [NVIDIA backend](gpu/README.md) draws single shots only.
 - [Bringing in a picture](PICTURES.md), as a figure or a place, or a [3D model](MODELS.md) and [sculpting](SCULPTING.md) need the Mac. A figure that was brought in from a picture also bends, moves and draws here.
 - [Studio Places](https://github.com/qxp1X/ashen-engine/blob/main/LINUX-PORT.md#what-does-not-work-on-linux) stops with a message, also for the bundled `citadel`.
-- Pictures on panels, `s.picture` and the shape `picture`, need a graphics card. Mesa's llvmpipe (26.0.8) draws the panel without its picture.
+- Without a graphics card, panels with a picture, `s.picture` and the shape `picture`, may stay plain. We saw this with llvmpipe from Mesa 26.0.8. Other versions of Mesa were not tried. On an RTX 5060 the picture is there.
 - Dialogue uses [Piper or eSpeak NG](#spoken-lines) instead of the macOS voice, and is off by default.
 - Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with the standard, film and high presets and `--geometry auto` or `--geometry original`. Ray-traced lighting, the cinema and master presets, HDR and MetalFX are Metal only; high is the closest Linux setting.

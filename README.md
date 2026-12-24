@@ -4,7 +4,7 @@
 
 Ashen Engine renders short 3D films on your own computer, from JSON scenes or Python shots. On Linux it draws with OpenGL and needs no display.
 
-This fork is based on embwl0x's version at commit [`cd02b90`](https://github.com/embwl0x/ashen-engine/tree/cd02b90). **The picture on Linux is the work of embwl0x and nirzaf.** Their shader and renderer are used here unchanged, with the `standard`, `film` and `high` [qualities](LINUX.md#quality). So are [films from a list of shots](FILMS.md), titles, pictures on panels and HEVC. This fork adds what surrounds them, mainly drawing on the Windows graphics card under WSL2, encoding movies on NVIDIA cards and fixes to the export. If you need none of [the additions](#what-this-fork-adds), use [embwl0x's version](https://github.com/embwl0x/ashen-engine).
+This fork is based on embwl0x's version at commit [`cd02b90`](https://github.com/embwl0x/ashen-engine/tree/cd02b90). **The picture on Linux is the work of embwl0x and nirzaf.** Their shader and renderer are used here unchanged, with the `standard`, `film` and `high` [qualities](LINUX.md#quality). So are [films from a list of shots](FILMS.md), titles, pictures on panels and HEVC. Only the names of a film's pieces differ: they include the encoder. This fork adds what surrounds them, mainly drawing on the Windows graphics card under WSL2, encoding movies on NVIDIA cards and fixes to the export. If you need none of [the additions](#what-this-fork-adds), use [embwl0x's version](https://github.com/embwl0x/ashen-engine).
 
 [Set up Linux or WSL](LINUX.md) · [Who made what, and licences](LINUX-PORT.md) · [CUDA renderer](gpu/README.md) · [Mac build and downloads](https://github.com/embwl0x/ashen-engine)
 
@@ -91,7 +91,7 @@ Ray-traced light, the Mac's `cinema` and `master` presets, HDR, sculpting, cloth
 
 Camera roll, up to 128 subframes and formula-based shot lengths from the same release work on Linux.
 
-Pictures on panels need a graphics card. Mesa's llvmpipe (26.0.8) draws the panel without its picture, in embwl0x's version too.
+Without a graphics card, a picture on a panel may be missing. We saw this with llvmpipe from Mesa 26.0.8, in embwl0x's version too. Other versions of Mesa were not tried. On our card the picture is there.
 
 For a Mac, use [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). This fork leaves the Metal renderers as they are, but in the shared Python code in `mac/studio/` it edits four files and adds one. The [list](LINUX-PORT.md#files-changed) says what for. None of that has been tested on a Mac.
 
