@@ -230,7 +230,7 @@ Since 24 December 2026 the picture comes from embwl0x's Linux renderer. It draws
 
 | Before | Now |
 | --- | --- |
-| `--figures shaded`, `--area-light disk`, `--glass tint`, `--smoke blend` | Always on, no option. Smoke is grainy with one draw, and smooth with film's subframes |
+| `--figures shaded`, `--area-light disk`, `--glass tint`, `--smoke blend` | Always on, no option. Smoke is grainy with few draws. `--subframes 32` smooths much of the grain |
 | `--glass refract` | `--quality high` |
 | `--area-light soft` | Gone. The area light has sharp shadows along `light.direction` |
 | `--codec hevc10`, `--codec hdr` | Gone. Movies have 8 bits per channel, also inside ProRes |
