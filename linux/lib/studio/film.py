@@ -52,8 +52,8 @@ def _kept(film):
     Every question about a film is a new process. A card that is busy just then must not start the film again.
     """
     note = _film.read(_note(film))
-    name = note.get("encoder")
-    if name not in {encode.requested(film.codec, n) for n in ("h264_nvenc", encode.DEFAULT)} or note.get("pieces") != _plain(film):
+    name = note.get("encoder") if isinstance(note, dict) else None
+    if not isinstance(name, str) or name not in {encode.requested(film.codec, n) for n in ("h264_nvenc", encode.DEFAULT)} or note.get("pieces") != _plain(film):
         return None
     if (_film.running(film.folder) or {}).get("pid") == note.get("pid"):
         return name

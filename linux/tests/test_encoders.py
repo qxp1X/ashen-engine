@@ -466,6 +466,18 @@ class Films(Fakes):
         self.assertEqual(self.studio.plan_key(ask(busy)), key, "a finished film stays finished")
         self.assertEqual(ask(busy, look=dict(bloom=.2)).pieces()[0].key, self.film("libx264", look=dict(bloom=.2)).pieces()[0].key, "another film")
 
+    def test_a_damaged_note_of_the_encoder_is_ignored(self):
+        """Anyone can open the pieces folder. A note that makes no sense counts as none."""
+        self.install(self.fake("b", "8.0", "libx264 h264_nvenc"))
+        wanted = self.film("h264_nvenc").pieces()[0].key
+        note = self.folder / "film/pieces/encoder-draft.json"
+        note.parent.mkdir()
+        for words in ('{"encoder": ', "[]", '"libx264"', "null", "5", "{}", '{"encoder": ["libx264"]}',
+                      '{"encoder": {"name": 1}}', '{"encoder": "libx264", "pieces": 7}'):
+            note.write_text(words)
+            with self.subTest(words):
+                self.assertEqual(self.film("auto").pieces()[0].key, wanted)
+
     def test_the_record_names_the_encoder(self):
         film = self.film("h264_nvenc")
         with patch.dict(self.studio.finish.__globals__, _finish=lambda *a: dict(movie="film.mp4")):
