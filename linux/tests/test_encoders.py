@@ -428,6 +428,42 @@ class Films(Fakes):
             self.assertEqual(self.film("h264_nvenc").pieces()[0].key, key)
         self.assertEqual(len(self.calls(exe)), before)
 
+    def test_a_busy_card_does_not_stop_a_running_film(self):
+        """Every question about a film is a new process and would try the card again."""
+        def ask(card, **more):
+            self.install(card)
+            self.studio.python.__globals__["_settle"].cache_clear()
+            return self.film("auto", **more)
+
+        free = self.fake("b", "8.0", "libx264 h264_nvenc")
+        busy = self.fake("c", "8.0", "libx264 h264_nvenc", 'echo "No capable devices found" >&2; exit 1')
+        film = ask(free)
+        film.pieces()
+        first = self.studio.python(
+            f"Film, Path, os, plan_key, time, write; film = Film(Path({str(film.folder)!r}), False); key = plan_key(film); "
+            "write(film.folder/'pieces/now.json', dict(pid=os.getpid(), final=False, film=key, new=1)); print(key, flush=True); time.sleep(60)")
+        film.folder.joinpath("pieces").mkdir()
+        lead = subprocess.Popen(first, stdout=subprocess.PIPE, text=True, start_new_session=True)
+        self.addCleanup(lead.stdout.close)
+        self.addCleanup(lead.wait)
+        self.addCleanup(lead.kill)
+        key = lead.stdout.readline().strip()
+        self.assertEqual(key, self.studio.plan_key(ask(free)))
+        self.assertEqual(self.studio.plan_key(ask(busy)), key)
+        with patch.object(self.studio, "halt", side_effect=AssertionError("the film was stopped")):
+            self.assertIn("drawing", self.studio.advance(str(film.folder), wait=0))
+        self.assertIsNone(lead.poll())
+        self.assertNotEqual(self.studio.plan_key(self.film("libx264")), key, "a choice of the user counts at once")
+
+        lead.kill()
+        lead.wait()
+        self.assertEqual(ask(busy).pieces()[0].key, self.film("libx264").pieces()[0].key, "nothing runs and nothing is drawn")
+        for piece in ask(free).pieces():
+            piece.file.write_text("movie")
+            piece.file.with_suffix(".json").write_text('{"from": {}}')
+        self.assertEqual(self.studio.plan_key(ask(busy)), key, "a finished film stays finished")
+        self.assertEqual(ask(busy, look=dict(bloom=.2)).pieces()[0].key, self.film("libx264", look=dict(bloom=.2)).pieces()[0].key, "another film")
+
     def test_the_record_names_the_encoder(self):
         film = self.film("h264_nvenc")
         with patch.dict(self.studio.finish.__globals__, _finish=lambda *a: dict(movie="film.mp4")):
