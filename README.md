@@ -1,4 +1,18 @@
-# Ashen Engine for Apple Silicon
+# Ashen Engine for Linux, WSL2 & NVIDIA
+
+Linux, WSL2, and NVIDIA fork of [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine) (originally based on [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine)).
+
+This fork focuses on native Linux / WSL2 rendering (OpenGL via RTX/D3D12, CUDA, Warp), hardware NVENC video encoding, and parity with the Apple Silicon Studio features.
+
+> **Status:** Linux branches, benchmarks, and showcase are currently being reviewed and pushed. For the macOS / Apple Silicon build and releases, see [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine).
+
+[Linux setup](LINUX.md) · [Optional NVIDIA CUDA backend](gpu/README.md) · [Upstream Mac fork (`embwl0x`)](https://github.com/embwl0x/ashen-engine) · [Original repo (`nkieswetter`)](https://github.com/nkieswetter/ashen-engine)
+
+---
+
+## Upstream README (macOS / Apple Silicon — `embwl0x/ashen-engine`)
+
+### Ashen Engine for Apple Silicon
 
 Make short films on a Mac with native Metal rendering. Give a local agent a brief, edit a JSON scene, or write a Python shot with custom Metal shaders and sound. This independent fork of [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine) includes the original Bridge flight.
 
