@@ -132,6 +132,44 @@ class Shots(unittest.TestCase):
             self.assertGreater(a.std(), 10)
             self.assertLess(np.abs(a-b).mean(), .05)
 
+    def test_rows_filled_in_blocks_match_whole_arrays(self):
+        """Another processor may round a block's edge its own way, so the last bits of a normal are free."""
+        from ashen_core import Mesh
+        from studio.direct import Stage
+        from studio.flatten import BLOCK, flatten
+        from studio.sculpt import Figure
+        rng = np.random.default_rng(3)
+        soup = lambda corners: Mesh(rng.normal(size=(corners, 3)), rng.normal(size=(corners, 3)))
+        stage = Stage(.4, 1)
+        stage.person((.3, .1, 0), seed=2, heading=20)
+        stage.add("box", "#55aa77", (1, 0, .2), (.8, .3, 2))
+        stage.add(soup(3*BLOCK+3), "#cc7722", (-1, 0, .7), (.6, 1.7, .2), (20, 40, 5), metallic=.8, tag=3)
+        # Shared vertices, one more than a block holds. No corner uses the first, so it may lack a normal.
+        p, n = rng.normal(size=(2, BLOCK+1, 3))
+        n[0] = 0
+        stage.add(Figure(p, n, np.zeros((BLOCK+1, 6), "f4"), np.arange(BLOCK-599, BLOCK+1, dtype="u4")), pos=(0, 1, 0))
+        for shape, count in ((soup(30), 700), (soup(BLOCK+2), 3), ("box", 0)):
+            stage.swarm(shape, rng.normal(size=(count, 3)), np.linalg.qr(rng.normal(size=(count, 3, 3)))[0],
+                        rng.uniform(.1, 2, (count, 3)), rng.random((count, 3)))
+        with np.errstate(invalid="raise"):
+            rows, _ = flatten(stage.scene, optics=True)
+        start, close = 0, np.testing.assert_array_max_ulp
+        for item in stage.scene.objects:
+            mesh, records = item.mesh, getattr(item, "records", None)
+            p, n = (a[getattr(mesh, "corners", slice(None))] for a in (mesh.positions, mesh.normals))
+            if records is None:
+                points, normals = p @ item.transform.T + item.position, n @ np.linalg.inv(item.transform)
+            else:
+                place, normal = records[:, :12].reshape(-1, 3, 4), records[:, 12:24].reshape(-1, 3, 4)
+                points = p @ place[:, :, :3].transpose(0, 2, 1) + place[:, None, :, 3]
+                normals = n @ normal[:, :, :3].transpose(0, 2, 1)
+            points, normals = (a.reshape(-1, 3).astype("f4") for a in (points, normals))
+            chunk = rows[start:start+len(points)]
+            start += len(points)
+            close(chunk[:, :3], points, 1)
+            close(chunk[:, 3:6], normals/np.linalg.norm(normals, axis=1, keepdims=True), 4)
+        self.assertEqual(start, len(rows))
+
     def test_move_hook_moves_only_its_tag(self):
         """Lifting tag 1 in the vertex shader matches lifting the object itself."""
         from ashen_core import Renderer

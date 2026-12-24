@@ -13,6 +13,7 @@ import numpy as np
 
 EYE = -4  # studio.sculpt surface kinds are negative. An eye runs down to -4.45.
 LIMIT = 8_000_000  # triangles, about 1.5 GB of rows
+BLOCK = 4096  # corners at a time, so that every step finds the last one's numbers in the processor's cache
 
 
 def _bent(item):
@@ -41,10 +42,26 @@ def _figure(surface):
     return out
 
 
+def _unit(normals):
+    """Normals of length one, in the precision of the rows."""
+    normals = normals.astype("f4")
+    normals /= np.linalg.norm(normals, axis=-1, keepdims=True)
+    return normals
+
+
 def _single(chunk, item, pick, optics):
     mesh, mat = item.mesh, item.material
-    chunk[:, :3] = (mesh.positions @ item.transform.T + item.position)[pick]
-    chunk[:, 3:6] = (mesh.normals @ np.linalg.inv(item.transform))[pick]
+    inverse = np.linalg.inv(item.transform)
+    # A vertex that several triangles share is worked out once and then copied to its corners.
+    shared = not isinstance(pick, slice)
+    placed = np.empty((len(mesh.positions), 6), "f4") if shared else chunk
+    with np.errstate(invalid="ignore" if shared else None):  # a vertex without a triangle may have no normal
+        for start in range(0, len(placed), BLOCK):
+            part = slice(start, start+BLOCK)
+            placed[part, :3] = mesh.positions[part] @ item.transform.T + item.position
+            placed[part, 3:6] = _unit(mesh.normals[part] @ inverse)
+    if shared:
+        chunk[:, :6] = placed[pick]
     chunk[:, 6:15] = (*mat.linear_rgb(), mat.roughness, mat.metallic, mat.grain, mat.reflection,
                       getattr(mat, "emission", 0), getattr(mat, "tag", 0))
     if optics:
@@ -59,8 +76,12 @@ def _swarm(chunk, item, pick, optics):
     r, mesh = item.records, item.mesh
     copies = chunk.reshape(item.count, -1, chunk.shape[1])
     place, normal = r[:, :12].reshape(-1, 3, 4), r[:, 12:24].reshape(-1, 3, 4)
-    copies[..., :3] = mesh.positions[pick] @ place[:, :, :3].transpose(0, 2, 1) + place[:, None, :, 3]
-    copies[..., 3:6] = mesh.normals[pick] @ normal[:, :, :3].transpose(0, 2, 1)
+    positions, normals = mesh.positions[pick], mesh.normals[pick]
+    step = max(1, BLOCK//len(positions))
+    for start in range(0, item.count, step):
+        part = slice(start, start+step)
+        copies[part, :, :3] = positions @ place[part, :, :3].transpose(0, 2, 1) + place[part, None, :, 3]
+        copies[part, :, 3:6] = _unit(normals @ normal[part, :, :3].transpose(0, 2, 1))
     copies[..., 6:9], copies[..., 9:12], copies[..., 12:15] = r[:, None, 24:27], r[:, None, 28:31], normal[:, None, :, 3]
     if optics:
         copies[..., 15] = r[:, None, 27]
@@ -103,8 +124,6 @@ def flatten(scene, shadows=True, local=False, optics=False):
             chunk[:, 11] = 2+np.asarray(mesh.smoke, "f4")[pick]
         if local:
             chunk[:, -3:] = np.tile(mesh.positions[pick], (count, 1))
-    normals = vertices[:, 3:6]
-    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
     casters = None
     if shadows:
         mask = np.repeat([item.casts_shadow for item in items], sizes)
