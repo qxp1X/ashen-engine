@@ -54,9 +54,10 @@ def bitrate(width, height, fps):
 def command(destination, fps, width, height, codec="h264"):
     base = [ffmpeg(), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-framerate", str(fps),
-            "-i", "pipe:0", "-an", "-map_metadata", "-1",
-            "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"]
-    scale = "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int"
+            "-i", "pipe:0", "-an", "-map_metadata", "-1"]
+    # Tag the frames themselves. FFmpeg 8 ignores -color_primaries and -color_trc on the output.
+    scale = ("scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,"
+             "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709")
     if codec == "prores":
         return base + ["-vf", scale + ",format=yuv422p10le", "-c:v", "prores_ks", "-profile:v", "2",
                        "-vendor", "apl0", "-f", "mov", str(destination)]
