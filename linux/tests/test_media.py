@@ -1,0 +1,88 @@
+"""Joining movies with sound when FFmpeg has a lot to say, stops early or gets bad sound.
+
+A stand-in complains and then hands over to the real FFmpeg, so a movie that comes out is a real one.
+
+Added 2026-12-24 by qxp1X, unofficial Linux work.
+"""
+import os
+from pathlib import Path
+import shlex
+import signal
+import sys
+import unittest
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+for folder in ("mac", "linux/lib", "linux"):
+    if str(ROOT / folder) not in sys.path:
+        sys.path.insert(0, str(ROOT / folder))
+
+import encode
+import media
+from test_encode import FPS, FRAMES, HEIGHT, WIDTH, Fresh, moving
+
+LIMIT = 30  # seconds until a join counts as stuck
+NOISE = '/usr/bin/yes "a warning about this packet" | /usr/bin/head -n 11000 >&2'  # 300 kB, a pipe holds 64
+
+
+class Joins(Fresh):
+    def setUp(self):
+        super().setUp()
+        self.real = encode.ffmpeg()
+        self.movie = encode.write(self.folder / "silent.mp4", moving(), FPS, WIDTH, HEIGHT, encoder="libx264")
+        self.whole = self.folder / "whole.mp4"
+        seconds = np.arange(48000*FRAMES//FPS)/48000
+        self.sound = np.repeat(.3*np.sin(2*np.pi*440*seconds)[:, None], 2, axis=1).astype("f4")
+        self.assertGreater(self.sound.nbytes, 4 << 16)  # far more than a pipe holds
+
+    def join(self, body=None, sound=None):
+        """Join through a stand-in that runs body when it is to read sound. Gives up after LIMIT seconds."""
+        if body:
+            folder = self.folder / "stand-in"
+            folder.mkdir(exist_ok=True)
+            exe = folder / "ffmpeg"
+            exe.write_text(f'#!/bin/sh\ncase " $* " in *" pipe:0 "*)\n{body}\n;; esac\nexec {shlex.quote(self.real)} "$@"\n')
+            exe.chmod(0o755)
+            os.environ["PATH"] = f"{folder}{os.pathsep}{os.environ['PATH']}"
+
+        def stop(*_):
+            raise TimeoutError(f"join() still hangs after {LIMIT} seconds")
+        previous = signal.signal(signal.SIGALRM, stop)
+        signal.alarm(LIMIT)
+        try:
+            media.join([self.movie], self.whole, self.sound if sound is None else sound)
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+
+    def nothing_left(self):
+        self.assertEqual([p.name for p in self.folder.iterdir() if p.name.startswith((".media-", "whole"))], [])
+
+    def test_many_warnings_do_not_block_the_sound(self):
+        self.join(NOISE)
+        self.assertEqual(media.info(self.whole), {**media.info(self.movie), "sound": True})
+        heard = media.sound(self.whole)
+        self.assertAlmostEqual(len(heard), len(self.sound), delta=2048)
+        self.assertAlmostEqual(float(heard[4800:-4800].std()), float(self.sound.std()), delta=.01)
+
+    def test_the_last_words_after_many_warnings_are_the_reason(self):
+        with self.assertRaisesRegex(RuntimeError, "^FFmpeg could not join these movies. ") as caught:
+            self.join(NOISE + '\n/bin/cat >/dev/null\necho "the real cause" >&2\nexit 1')
+        self.assertTrue(str(caught.exception).endswith("this packet\nthe real cause"), caught.exception)
+        self.assertLess(len(str(caught.exception)), 400)
+        self.nothing_left()
+
+    def test_an_ffmpeg_that_stops_reading_says_why(self):
+        with self.assertRaisesRegex(RuntimeError, "could not join these movies. no room"):
+            self.join('echo "no room" >&2\nexit 1', self.sound[:500])
+        self.nothing_left()
+
+    def test_bad_sound_ends_ffmpeg(self):
+        with self.assertRaisesRegex(ValueError, "two channels"):
+            self.join(sound=[np.zeros(9600)])
+        self.nothing_left()
+
+
+if __name__ == "__main__":
+    unittest.main()

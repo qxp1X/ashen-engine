@@ -2,6 +2,8 @@
 
 The same five functions as mac/media.py, which a Mac runs on its own encoders.
 linux/main.py puts the pinned FFmpeg on PATH.
+
+Modified 2026-12-24 by qxp1X, unofficial Linux work: many warnings from FFmpeg no longer block join().
 """
 from pathlib import Path
 import re
@@ -147,8 +149,10 @@ def join(paths, dest, sound=None):
             args += ["-tag:v","hvc1"]
         if dest.suffix.lower() in (".mp4",".mov"):
             args += ["-video_track_timescale",scale,"-movflags","+faststart"]
-        with subprocess.Popen([*START[:1],*START[2:],"-v","error",*map(str,args),str(staging)],
-                              stdin=subprocess.PIPE, stderr=subprocess.PIPE) as movie:
+        # A file takes all that FFmpeg says. A full pipe would stop it while it still has sound to read.
+        with tempfile.TemporaryFile() as said, subprocess.Popen(
+                [*START[:1],*START[2:],"-v","error",*map(str,args),str(staging)],
+                stdin=subprocess.PIPE, stderr=said) as movie:
             left = round(ends[-1]*48000)
             try:
                 for block in [sound] if isinstance(sound,np.ndarray) else sound if sound is not None else ():
@@ -166,7 +170,9 @@ def join(paths, dest, sound=None):
             except BaseException:
                 movie.kill()
                 raise
-            reason = movie.stderr.read().decode(errors="replace").strip()
+            movie.wait()
+            said.seek(0)
+            reason = said.read().decode(errors="replace").strip()
         if movie.returncode:
             raise RuntimeError("FFmpeg could not join these movies. "+reason[-300:])
 
