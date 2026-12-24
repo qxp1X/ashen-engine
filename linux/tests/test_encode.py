@@ -406,6 +406,7 @@ class Films(Fakes):
         super().setUp()
         from studio import film
         self.studio = film
+        film.python.__globals__["_settle"].cache_clear()
         (self.folder / "film").mkdir()
         self.install(self.fake("a", "8.0", "libx264 libx265 h264_nvenc hevc_nvenc"))
 
@@ -433,25 +434,45 @@ class Films(Fakes):
             self.assertNotEqual(self.studio.plan_key(film), self.studio.plan_key(self.film()), encoder)
         self.assertRegex(kept.file.name, r"^[0-9a-f]{20}\.mp4$")  # by this name old pieces are found and removed
 
+    def started(self, call="helper; helper()"):
+        """What a process that the film starts finds in its environment, and which encoder it takes."""
+        code = self.studio.python(call)[-1]
+        self.assertIn("from studio.film import "+call, code)  # by this the shared code knows its own processes
+        words = "import encode; print(os.environ['ASHEN_ENCODER'], encode.requested('h264'), encode.requested('hevc'))"
+        code = f"import sys; sys.path.insert(0, {str(ROOT / 'linux')!r}); {code.partition('import sys;')[0]}{words}"
+        return subprocess.run([sys.executable, "-I", "-B", "-c", code], capture_output=True, text=True, check=True).stdout.split()
+
     def test_all_helpers_get_the_encoder_that_auto_came_to(self):
-        seen, inner = [], self.studio.crew.__globals__
-        for codec, encoder, wanted in (("h264", "auto", "h264_nvenc"), ("hevc", "auto", "hevc_nvenc"),
-                                       ("hevc", "", "libx264"), ("h264", "", "libx264")):
-            film = self.film(encoder, True, codec=codec)
-            with patch.dict(inner, _crew=lambda *a: seen.append(os.environ["ASHEN_ENCODER"])):
-                self.studio.crew(film, film.pieces(), None, None)
-            self.assertEqual((seen[-1], os.environ["ASHEN_ENCODER"]), (wanted, encoder))
-        self.assertEqual(encode.requested("hevc"), "libx265")  # what the name in the third row means there
+        for codec, encoder, wanted in (("h264", "auto", ["h264_nvenc", "h264_nvenc", "hevc_nvenc"]),
+                                       ("hevc", "auto", ["hevc_nvenc", "hevc_nvenc", "hevc_nvenc"]),
+                                       ("hevc", "", ["libx264", "libx264", "libx265"]),
+                                       ("h264", "libx264", ["libx264", "libx264", "libx265"])):
+            with self.subTest(codec=codec, encoder=encoder):
+                self.film(encoder, True, codec=codec).pieces()
+                self.assertEqual(self.started(), wanted)
+
+    def test_a_process_of_the_film_does_not_ask_ffmpeg_again(self):
+        """The shared code waits about a second for the first one to say that it runs. A test encode takes longer."""
+        exe = self.fake("b", "8.0", "libx264 h264_nvenc")
+        self.install(exe)
+        key = self.film("auto").pieces()[0].key
+        before = len(self.calls(exe))
+        self.assertGreater(before, 0)
+        self.film("auto").pieces()
+        self.assertEqual(len(self.calls(exe)), before, "once for a film, not for every piece or question")
+        with patch.dict(os.environ, {"ASHEN_FILM_ENCODER": "h264_nvenc"}):
+            self.assertEqual(self.film("h264_nvenc").pieces()[0].key, key)
+        self.assertEqual(len(self.calls(exe)), before)
 
     def test_the_record_names_the_encoder(self):
         film = self.film("h264_nvenc")
         with patch.dict(self.studio.finish.__globals__, _finish=lambda *a: dict(movie="film.mp4")):
-            self.assertEqual(self.studio.finish(film, [], {}),
-                             dict(movie="film.mp4", encoder="h264_nvenc", encoder_requested="h264_nvenc", ffmpeg_version="8.0"))
+            self.assertEqual(self.studio.finish(film, [], {}), dict(movie="film.mp4", encoder="h264_nvenc"))
 
     def test_an_encoder_that_cannot_work_stops_the_film(self):
         from studio.schema import Problem
         self.install(self.fake("b", "7.0", "libx264"))
+        self.studio.python.__globals__["_settle"].cache_clear()
         with self.assertRaisesRegex(Problem, "FFmpeg 7.0 has no h264_nvenc") as caught:
             self.film("h264_nvenc").pieces()
         self.assertEqual(caught.exception.path, "encoder")

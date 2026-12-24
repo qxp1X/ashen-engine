@@ -5,6 +5,7 @@ ASHEN_ENCODER may change between two runs, and one film would be joined from pie
 
 Added 2026-12-24 by qxp1X, unofficial Linux work. The module below takes the place of this one in studio.film.
 """
+from functools import cache
 from hashlib import sha256
 import importlib.util
 import os
@@ -18,39 +19,46 @@ _spec = importlib.util.spec_from_file_location(__name__, Path(__file__).resolve(
 _film = importlib.util.module_from_spec(_spec)
 sys.modules[__name__] = _film
 _spec.loader.exec_module(_film)
-_crew, _finish = _film.crew, _film.finish
+_python, _finish = _film.python, _film.finish
+SETTLED = "ASHEN_FILM_ENCODER"  # what the first process of a film came to. The ones it starts take it as it is
+_last = None
 
 
-def chosen(film):
-    """The encoder of all pieces. One that cannot work stops the film before its first frame."""
+@cache
+def _settle(wanted, codec, *shape):
+    """auto becomes one name. A card that does not work stops the film before anything is started."""
+    if wanted == "auto" or wanted.endswith("_nvenc"):
+        return encode.select(codec, None, *shape).name
+    return wanted
+
+
+def settle(film):
+    global _last
     try:
-        return encode.select(film.codec, None, film.wide, film.high, film.fps)
+        _last = os.environ.get(SETTLED) or _settle(encode.requested(film.codec), film.codec, film.wide, film.high, film.fps)
     except (ValueError, RuntimeError) as exc:
         raise Problem("encoder", str(exc)) from None
+    return _last
 
 
 class Piece(_film.Piece):
     def __init__(self, film, *place):
         super().__init__(film, *place)
-        made = chosen(film)
-        self.key = sha256(f"{self.key} {made.name} {made.version}".encode()).hexdigest()[:20]
+        self.key = sha256(f"{self.key} {settle(film)}".encode()).hexdigest()[:20]
         self.file = self.file.with_stem(self.key)
 
 
-def crew(film, *work):
-    """Give the helpers the encoder that auto came to, so that none of them decides for itself."""
-    before, name = os.environ.get("ASHEN_ENCODER"), chosen(film).name
-    os.environ["ASHEN_ENCODER"] = {"libx265": "libx264", "prores_ks": "libx264"}.get(name, name)
-    try:
-        return _crew(film, *work)
-    finally:
-        os.environ.pop("ASHEN_ENCODER")
-        if before is not None:
-            os.environ["ASHEN_ENCODER"] = before
+def python(call):
+    """The command for another process of this film, with its encoder. ASHEN_ENCODER names a CPU encoder libx264."""
+    command = _python(call)
+    if _last:
+        name = _last if _last.endswith("_nvenc") else encode.DEFAULT
+        command[-1] = f"import os; os.environ.update(ASHEN_ENCODER={name!r}, {SETTLED}={_last!r}); {command[-1]}"
+    return command
 
 
 def finish(film, *work):
-    return dict(_finish(film, *work), **chosen(film).report())
+    return dict(_finish(film, *work), encoder=settle(film))
 
 
-_film.Piece, _film.crew, _film.finish = Piece, crew, finish
+_film.Piece, _film.python, _film.finish = Piece, python, finish
