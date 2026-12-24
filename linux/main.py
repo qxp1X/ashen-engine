@@ -1,6 +1,7 @@
 """Isolated launcher for Linux checkouts. Run via ./run.sh (or linux/run.sh).
 
-Modified 2026-12-24 by qxp1X, unofficial Linux work: doctor names the kind of device, and previews can be logged.
+Modified 2026-12-24 by qxp1X, unofficial Linux work: doctor names the kind of device, previews can be
+logged, and flicker measures a movie.
 """
 import importlib.util
 from pathlib import Path
@@ -14,7 +15,7 @@ MAC = ROOT / "mac"
 CORE = ROOT / "Ashen Core"
 PACK = ROOT / "Ashen Bridge" / "Bridge"
 GALLERY = ROOT / "takes" / "gallery"
-TOOLS = ("setup", "doctor", "test", "agent", "shot", "core", "compare", "encode", "script", "gallery")
+TOOLS = ("setup", "doctor", "test", "agent", "shot", "core", "compare", "encode", "flicker", "script", "gallery")
 
 
 def prepare_gallery():
@@ -100,6 +101,9 @@ def main(args):
         return compare(rest)
     if command == "encode":
         return execute(LINUX / "encode.py", rest)
+    if command == "flicker":
+        from flicker import main as flicker
+        return flicker(rest)
     if command == "script":
         if not rest or rest[0] in ("--help", "-h"):
             raise SystemExit("Usage: ./run.sh script path/to/scene.py [arguments]")

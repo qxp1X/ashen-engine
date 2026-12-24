@@ -15,6 +15,7 @@ Ashen for Linux (headless OpenGL through EGL)
   ./run.sh preview                           Render a small draft
   ./run.sh compare OLD NEW                   Compare two folders under takes/
   ./run.sh encode takes/NAME                 Make an MP4 from a completed take
+  ./run.sh flicker takes/NAME/film.mp4       Measure how much a movie flickers
 
 Bridge modes include still, preview, photo, gate, crossing and full.
 Use ./run.sh full --help for the available camera and output options.

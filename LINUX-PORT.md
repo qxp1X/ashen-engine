@@ -34,6 +34,7 @@ HEVC on the processor is embwl0x's. This fork adds:
 - NVIDIA encoding, when asked: *Encode movies on an NVIDIA card when asked* and *Say why NVENC did not work, in the words of a real card*
 - Only whole movies, also when FFmpeg writes many messages: *Stop with an error when FFmpeg does not finish a movie*
 - One encoder for all pieces of a film: *Keep the pieces of a film to one encoder*
+- Numbers for flicker in a finished movie, with limits for tests: *Measure how much a movie flickers with ./run.sh flicker*
 
 libx264 is the default again. Before 24 December 2026 it was `auto`, which uses an NVIDIA card if a test encode works.
 
@@ -68,8 +69,9 @@ Compared with embwl0x's commit `cd02b90`:
 
 | File | Change |
 | --- | --- |
-| `linux/gl.py`, `linux/main.py` | Device choice and messages. `main.py` also starts the edit log |
+| `linux/gl.py`, `linux/main.py` | Device choice and messages. `main.py` also starts the edit log and `flicker` |
 | `linux/encode.py` | Encoder choice, test encode, colour tags, errors of FFmpeg |
+| `linux/flicker.py` | New. Measures how much a movie flickers |
 | `linux/lib/studio/export.py` | New. Settles the encoder before the first frame |
 | `linux/lib/studio/opengl.py` | Takes the encoder from `export.py` |
 | `linux/lib/studio/edit_log.py` | New. Compares a preview with the one before and writes the log |
@@ -77,7 +79,7 @@ Compared with embwl0x's commit `cd02b90`:
 | `linux/lib/studio/speech.py` | New. Speech engines, approved voices and messages |
 | `linux/bridge.py` | `--encoder` and the device line |
 | `linux/run.sh`, `run.sh` | Help text, and the start without the permission to execute |
-| `linux/tests/` | New: `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_picture.py`, `test_speech.py`. Changed: `test_linux.py` |
+| `linux/tests/` | New: `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_flicker.py`, `test_picture.py`, `test_speech.py`. Changed: `test_linux.py` |
 | `gpu/kernels.py`, `gpu/backend.py` | Water reflections, sample positions and painted figures. Stops at lamps |
 | `gpu/studio_backend.py`, `gpu/test_backend.py` | Lamps and the message for shader hooks |
 | `mac/studio/flatten.py` | Bodies arrive bent by their bones. The Mac does not use this file |
