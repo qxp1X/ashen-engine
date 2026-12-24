@@ -5,6 +5,8 @@ the original Core renderer does one after the other. The Mac launcher already ov
 the two. Core's own save_png still writes every file here, so names and bytes stay the
 same, unless compressed() takes its place. Pillow compresses without holding Python's
 global lock, so threads are enough.
+
+Added 2026-12-24 by qxp1X, unofficial Linux work.
 """
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor

@@ -26,6 +26,7 @@ Each line below ends with the subject of its commit.
 - GPU or software, with `ASHEN_RENDERER`: *Choose GPU or software rendering on Linux and say what is missing*
 - Windows GPU under WSL2: *Reach the Windows GPU on WSL and fall back to llvmpipe with the reason*
 - Bridge: *Show the rendering mode in Bridge and explain it in the Linux help* and *Name the device once in Bridge on WSL*
+- Bridge, PNGs saved by threads beside the drawing, and smaller or faster PNGs when asked: *Save Bridge PNGs while the next frame is drawn*
 
 ### Movies
 
@@ -77,9 +78,10 @@ Compared with embwl0x's commit `cd02b90`:
 | `linux/lib/studio/edit_log.py` | New. Compares a preview with the one before and writes the log |
 | `linux/lib/studio/film.py` | New. Adds the encoder to the names of film pieces and to the record, and keeps what `auto` chose while a film is drawn |
 | `linux/lib/studio/speech.py` | New. Speech engines, approved voices and messages |
-| `linux/bridge.py` | `--encoder` and the device line |
+| `linux/bridge.py` | `--encoder`, `--png-writers`, `--png-level` and the device line |
+| `linux/png_writers.py` | New. Threads that save the PNGs of Bridge, and their compression level |
 | `linux/run.sh`, `run.sh` | Help text, and the start without the permission to execute |
-| `linux/tests/` | New: `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_flicker.py`, `test_picture.py`, `test_speech.py`. Changed: `test_linux.py` |
+| `linux/tests/` | New: `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_flicker.py`, `test_picture.py`, `test_png_writers.py`, `test_speech.py`. Changed: `test_linux.py` |
 | `gpu/kernels.py`, `gpu/backend.py` | Water reflections, sample positions and painted figures. Stops at lamps |
 | `gpu/studio_backend.py`, `gpu/test_backend.py` | Lamps, the message for shader hooks and tests of the corrections above |
 | `mac/studio/flatten.py` | Bodies arrive bent by their bones. The Mac does not use this file |
