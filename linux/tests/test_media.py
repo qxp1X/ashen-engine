@@ -74,14 +74,22 @@ class Joins(Fresh):
         self.nothing_left()
 
     def test_an_ffmpeg_that_stops_reading_says_why(self):
-        with self.assertRaisesRegex(RuntimeError, "could not join these movies. no room"):
-            self.join('echo "no room" >&2\nexit 1', self.sound[:500])
+        """Also when there is more sound left than a pipe holds. That is a broken pipe, which tells nobody anything."""
+        for sound in (self.sound, [self.sound[:9600], self.sound[9600:]], self.sound[:500]):
+            with self.assertRaisesRegex(RuntimeError, "^FFmpeg could not join these movies. no room$"):
+                self.join('echo "no room" >&2\nexit 1', sound)
+            self.nothing_left()
+
+    def test_a_movie_without_all_of_its_sound_is_not_published(self):
+        with self.assertRaisesRegex(RuntimeError, "could not join these movies"):
+            self.join('for last; do :; done\necho movie >"$last"\nexit 0')
         self.nothing_left()
 
     def test_bad_sound_ends_ffmpeg(self):
-        with self.assertRaisesRegex(ValueError, "two channels"):
-            self.join(sound=[np.zeros(9600)])
-        self.nothing_left()
+        for sound in ([np.zeros(9600)], [self.sound[:9600], np.zeros(9600)]):
+            with self.assertRaisesRegex(ValueError, "two channels"):
+                self.join(sound=sound)
+            self.nothing_left()
 
 
 if __name__ == "__main__":

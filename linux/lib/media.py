@@ -3,8 +3,10 @@
 The same five functions as mac/media.py, which a Mac runs on its own encoders.
 linux/main.py puts the pinned FFmpeg on PATH.
 
-Modified 2026-12-24 by qxp1X, unofficial Linux work: many warnings from FFmpeg no longer block join().
+Modified 2026-12-24 by qxp1X, unofficial Linux work: join() is not blocked by many warnings
+from FFmpeg, and says why when FFmpeg stops before it has all of the sound.
 """
+from contextlib import suppress
 from pathlib import Path
 import re
 import subprocess
@@ -153,7 +155,7 @@ def join(paths, dest, sound=None):
         with tempfile.TemporaryFile() as said, subprocess.Popen(
                 [*START[:1],*START[2:],"-v","error",*map(str,args),str(staging)],
                 stdin=subprocess.PIPE, stderr=said) as movie:
-            left = round(ends[-1]*48000)
+            left, whole = round(ends[-1]*48000), False
             try:
                 for block in [sound] if isinstance(sound,np.ndarray) else sound if sound is not None else ():
                     block = np.asarray(block, "<f4")
@@ -165,15 +167,20 @@ def join(paths, dest, sound=None):
                     if not left:
                         break
                 movie.stdin.close()
+                whole = True
             except BrokenPipeError:
                 pass
             except BaseException:
                 movie.kill()
                 raise
+            finally:
+                # What is left in the buffer cannot be sent, and leaving `with` would try again.
+                with suppress(BrokenPipeError):
+                    movie.stdin.close()
             movie.wait()
             said.seek(0)
             reason = said.read().decode(errors="replace").strip()
-        if movie.returncode:
+        if movie.returncode or not whole:
             raise RuntimeError("FFmpeg could not join these movies. "+reason[-300:])
 
     publish(dest, write, (".mp4",".mov",".mkv"))
