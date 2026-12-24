@@ -151,6 +151,7 @@ def main(argv):
     from compare import frame_plan
     import encode
     import gl
+    import png_writers
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("mode", choices=("still","preview","photo","gate","crossing","full"))
     parser.add_argument("--fps", type=int, choices=(30,60), default=30,
@@ -162,6 +163,12 @@ def main(argv):
     parser.add_argument("--edit", type=Path, help="Bridge settings JSON, e.g. Lower.json or a prior settings.json")
     parser.add_argument("--require-gpu", action="store_true",
                         help="Stop instead of rendering on a software rasteriser such as llvmpipe")
+    parser.add_argument("--png-writers", type=int, choices=range(1, png_writers.LIMIT+1), metavar="N",
+                        default=png_writers.default(),
+                        help=f"Threads that save PNGs beside the drawing, 1 to {png_writers.LIMIT} (default here: %(default)s)")
+    parser.add_argument("--png-level", type=int, choices=range(1, 10), metavar="N",
+                        help="PNG compression, 1 fast and larger to 9 slow and smaller. The pixels stay the same "
+                             "(default: the original renderer's setting and files)")
     args = parser.parse_args(argv)
     if args.edit and args.mode == "gate":
         parser.error("The three reference frames use original settings only.")
@@ -185,8 +192,7 @@ def main(argv):
             parser.exit(1, f"{exc}\n")
         print(encoder, flush=True)
     sys.pycache_prefix = str(BASE / ".build/unused")
-    from ashen_core import Renderer
-    from ashen_core.ordered_v1 import render
+    from ashen_core import Renderer, ordered_v1
     scene = flight(settings, fps, draft)
     (BASE / "takes").mkdir(exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix=f"{args.mode}-{fps}fps-", dir=BASE / "takes"))
@@ -206,7 +212,10 @@ def main(argv):
         print(f"{gl.summary(name)}{note} · {len(frames)} frames at {fps} fps", flush=True)
         audit = RenderAudit(scene, out)
         try:
-            trace = render(r, scene, zip(frames, paths))
+            with png_writers.Writers(ordered_v1, args.png_writers, args.png_level) as pngs:
+                trace = ordered_v1.render(r, scene, zip(frames, paths))
+        except png_writers.NotSaved as exc:
+            parser.exit(1, f"{exc}\n")
         finally:
             audit.active = False
         if r.ctx.error != "GL_NO_ERROR":
@@ -216,10 +225,13 @@ def main(argv):
         (out / "Incomplete.html").write_text(f"<!doctype html><title>Incomplete take</title><p>{message}</p>")
         raise RuntimeError(f"{message} Denied {audit.denied}, missing {sorted(map(str, audit.inputs-audit.opened))}")
     elapsed = perf_counter() - start
+    for entry, seconds in zip(trace["frames"], pngs.seconds, strict=True):
+        entry["save_s"] = seconds  # in its thread. Core only saw the handover.
     trace.update(mode=args.mode, fps=fps, scene=scene.report, kit=pins["kit"], backend="OpenGL",
                  platform=f"{os.uname().sysname} {os.uname().machine}", software_rasteriser=software,
                  manifest=pins["manifest"], pins_sha256=hashlib.sha256((PACK/"pins.json").read_bytes()).hexdigest(),
                  resources=sorted(scene.paths), denied=audit.denied, elapsed_s=elapsed,
+                 png_writers=args.png_writers, png_level=args.png_level,
                  draw_frames_s=sum(entry["draw_s"] for entry in trace["frames"]),
                  peak_rss_bytes=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024)
     if exports:

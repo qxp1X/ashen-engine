@@ -85,6 +85,10 @@ Bridge needs the full repository. Every mode from the [Mac guide](MAC.md#bridge)
 
 Linux runs the original Reach passes and GLSL shaders from `Ashen Bridge/` through the original Core renderer, unchanged, so a Linux take shows the original OpenGL look rather than the Mac's Metal re-implementation. [linux/bridge.py](linux/bridge.py) adds the Mac fork's 60 fps frame plan, the four scene settings, the release checks, the resource audit and the receipt. Full-size modes draw 1920 × 1080 with eight jittered passes per frame. The original release refuses software rasterisers because its takes were matched to one GPU. The Linux launcher allows llvmpipe and records it in the receipt (`software_rasteriser`). Pass `--require-gpu` or set `ASHEN_RENDERER=gpu` to stop instead.
 
+PNGs are compressed on up to four threads while the next frame is drawn, as on the Mac. By default one processor stays free for drawing if there is more than one. The files are the same bytes as with a single thread. `--png-writers N` sets the number, from 1 to 16. At most N + 3 finished 1080p frames of 6.2 MB wait in memory. If a file cannot be written, for example because the disk is full, the launcher names it, exits with an error and writes no receipt. In the receipt `save_s` is the time a frame took in its thread, so the sum can exceed the length of the render.
+
+`--png-level N` compresses the PNGs less (1, faster and larger) or more (9, slower and smaller). The pixels are the same at every level. Without it the files are byte for byte those of the original renderer.
+
 ## Shots, agent scenes and Core
 
 ```sh
