@@ -70,6 +70,7 @@ This fork's choice of card and its NVIDIA encoding have been tried on one card, 
 | Movie encoding on NVIDIA cards (NVENC) | Off by default. Set `ASHEN_ENCODER=auto`, also for films and HEVC, or add `--encoder auto` to Bridge movies. It needs your distribution's `ffmpeg` package |
 | Safer export: an error instead of a shortened movie, no hang when FFmpeg prints many messages | Always on |
 | Saving the PNGs of Bridge on separate threads while the next frame is drawn. On the computer above with three logical processors, two such threads cut a 1080p frame from 0.68 to 0.33 seconds, without the movie | Always on. `--png-writers N` sets the number of threads, and `--png-level 1` makes [faster, larger files](LINUX.md#bridge) |
+| Films: right pictures where one shot blends into another with different settings or shader hooks | Always on. Blends drawn by an earlier version are drawn again |
 | Measuring how much a finished movie flickers | `./run.sh flicker takes/NAME/film.mp4`. `--help` explains the numbers and limits |
 | Spoken lines in English and Czech | `ASHEN_SPEECH=piper` or `espeak`. You [install the speech program](LINUX.md#spoken-lines) yourself |
 | For agents: what an edit changed in the scene, where in the picture and how long it took, as a line of JSON for each preview | Off by default. Set `ASHEN_EDIT_LOG=takes/edits.jsonl` |

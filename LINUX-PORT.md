@@ -13,6 +13,8 @@ This is an unofficial community fork for Linux and WSL, published at <https://gi
 | [nirzaf](https://github.com/nirzaf) | The first headless Linux renderer through OpenGL, its film and high qualities, and the CUDA renderer through Warp |
 | [qxp1X](https://github.com/qxp1X), this fork | The additions listed below |
 
+Two of the additions to films began with ideas of nirzaf, in the branch `feature/linux-cinematic` of [nirzaf/ashen-engine](https://github.com/nirzaf/ashen-engine): the description of the problem when one shot blends into the next (commit `38ad904`), and checking the decoded frames around a cut (commit `27a14a0`). That branch states no licence, so no code was taken from it. The solution and the tests are this fork's own.
+
 ## What this fork adds
 
 **The picture on Linux is embwl0x's and nirzaf's.** This fork draws with their shader and renderer unchanged. Its own film, lens, character, glass, smoke and lamp options, and 10-bit and HDR movies, were removed on 24 December 2026, when theirs arrived. [What to use instead](LINUX.md#if-you-used-an-earlier-version-of-this-fork).
@@ -35,6 +37,9 @@ HEVC on the processor is embwl0x's. This fork adds:
 - NVIDIA encoding, when asked: *Encode movies on an NVIDIA card when asked* and *Say why NVENC did not work, in the words of a real card*
 - Only whole movies, also when FFmpeg writes many messages: *Stop with an error when FFmpeg does not finish a movie*
 - One encoder for all pieces of a film: *Keep the pieces of a film to one encoder*
+- Right pictures where one shot blends into another with different settings or shader hooks: *Blend two shots of a film as each looks alone*
+- Films with sound that do not hang when FFmpeg has many warnings, and name the reason when it stops early: *Finish the sound of a film even when FFmpeg has many warnings* and *Say why FFmpeg stopped before it had all the sound of a film*
+- A test that no frame beside a cut shows the other shot: *Test that a cut in a finished film shows one shot at a time*
 - Numbers for flicker in a finished movie, with limits for tests: *Measure how much a movie flickers with ./run.sh flicker*
 
 libx264 is the default again. Before 24 December 2026 it was `auto`, which uses an NVIDIA card if a test encode works.
@@ -75,15 +80,16 @@ Compared with embwl0x's commit `5e7c55b`:
 | `linux/gl.py`, `linux/main.py` | Device choice and messages. `main.py` also starts the edit log and `flicker` |
 | `linux/encode.py` | Encoder choice, test encode, errors of FFmpeg |
 | `linux/flicker.py` | New. Measures how much a movie flickers |
+| `linux/lib/media.py` | Adding sound to a movie: no hang on many warnings, and the reason when FFmpeg stops early |
 | `linux/lib/studio/export.py` | New. Settles the encoder before the first frame |
 | `linux/lib/studio/opengl.py` | Takes the encoder from `export.py` |
 | `linux/lib/studio/edit_log.py` | New. Compares a preview with the one before and writes the log |
-| `linux/lib/studio/film.py` | New. Adds the encoder to the names of film pieces and to the record, and keeps what `auto` chose while a film is drawn |
+| `linux/lib/studio/film.py` | New. Adds the encoder to the names of film pieces and to the record, and keeps what `auto` chose while a film is drawn. Each shot of a blend draws in its own OpenGL context |
 | `linux/lib/studio/speech.py` | New. Speech engines, approved voices and messages |
 | `linux/bridge.py` | `--encoder`, `--png-writers`, `--png-level` and the device line |
 | `linux/png_writers.py` | New. Threads that save the PNGs of Bridge, and their compression level |
 | `linux/run.sh`, `run.sh` | Help text, and the start without the permission to execute |
-| `linux/tests/` | New: `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_flicker.py`, `test_picture.py`, `test_png_writers.py`, `test_speech.py`. Changed: `test_linux.py` |
+| `linux/tests/` | New: `test_blends.py`, `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_flicker.py`, `test_media.py`, `test_picture.py`, `test_png_writers.py`, `test_speech.py`. Changed: `test_linux.py` |
 | `gpu/kernels.py`, `gpu/backend.py` | Water reflections, sample positions and painted figures. Stops at lamps |
 | `gpu/studio_backend.py`, `gpu/test_backend.py` | Lamps, the message for shader hooks and tests of the corrections above |
 | `mac/studio/flatten.py` | Bodies arrive bent by their bones and sculptures in plain materials. Vertices are packed in blocks. The Mac does not use this file |
