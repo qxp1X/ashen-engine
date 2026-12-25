@@ -4,7 +4,7 @@ The file is data. Every place and size it states is checked against what is real
 there, and the files it names are only read from its own folder.
 
 Modified 2026-12-25 by qxp1X, unofficial Linux work: files made to do harm end in words sooner, glass can have
-a picture, and what a material asks for in vain is told.
+a picture, what a material asks for in vain is told, and what copies cost is known before they are made.
 """
 import base64
 from functools import cached_property, lru_cache
@@ -549,20 +549,23 @@ def look(file, key, shelf):
                 least=0 if not faint else 1 if way == "holes" else 2, bumps=float(numbers((bump or {}).get("scale"), 1, 0)), green="opengl", exact=True, notes=notes, glass=glass, opaque=opaque, over=over)
 
 
-def instances(file, node, notes):
-    """Read mesh-local transforms. Children of the node are not instanced."""
+def instances(file, node, left, custom):
+    """Read mesh-local transforms. Children of the node are not instanced.
+    `left` is how many copies the file may still have, and `custom` gathers what is left out."""
     attributes = node["extensions"][INSTANCES]["attributes"]
     if not isinstance(attributes, dict) or not attributes:
         raise Broken("A set of mesh instances has no attributes")
-    count, rows = None, {}
+    sizes = {whole(file.one("accessors", index)["count"]) for index in attributes.values()}
+    if len(sizes) > 1 or not 0 < (count := sizes.pop()) <= MOST[0]:
+        raise Broken("Mesh instance attributes need the same positive number of rows within the model limit")
+    if count > left:
+        raise Broken("Too many mesh instances to draw. Split this model into smaller files")
+    budget.spend(40*count)                              # before a row is read, and also for a list that other nodes use too
+    rows = {}
     for name, index in attributes.items():
         accessor = file.one("accessors", index)
-        size = whole(accessor["count"])
-        if not size or size > MOST[0] or count is not None and count != size:
-            raise Broken("Mesh instance attributes need the same positive number of rows within the model limit")
-        count = size
         if name.startswith("_"):
-            notes.append(f"Custom mesh instance attribute {name[:60]} is left out")
+            custom[name[:60]] = True
             continue
         rotation = name == "ROTATION"
         kind = accessor["componentType"]
@@ -639,7 +642,7 @@ def read(data, path):
         if len(binds) != len(joints) or not np.isfinite(binds).all():
             raise Broken("The file is damaged: a skin has too few numbers")
         skins[k] = joints, binds
-    holders, skipped, copies = {}, {}, {}
+    holders, skipped, copies, custom = {}, {}, {}, {}
     total, bends = 0, False
     for i, node in enumerate(nodes):
         if "mesh" in node and i in seen:
@@ -648,14 +651,16 @@ def read(data, path):
                     raise Broken("A skinned mesh in this file "+BENDS)
                 bends = True                            # it stands where its bones are, so one is shown
             elif INSTANCES in node.get("extensions", {}):
-                copies[i] = instances(file, node, notes)
                 # Reusing one accessor across nodes must not bypass the row budget.
-                total += copies[i][0]*len(file.one("meshes", node["mesh"])["primitives"])
-                if total > MOST[0]:
-                    raise Broken("Too many mesh instances to draw. Split this model into smaller files")
+                many = max(1, len(file.one("meshes", node["mesh"])["primitives"]))
+                copies[i] = instances(file, node, (MOST[0]-total)//many, custom)
+                total += copies[i][0]*many
             holders.setdefault((whole(node["mesh"]), node.get("skin"), tuple(channels.get(i, ()))), []).append(i)
     if bends:                                           # begins otherwise than the note of older imports, which models.py reads again
         notes.append("A skinned mesh in this file "+BENDS+". Only one of each is here")
+    if custom:
+        named = list(custom)
+        notes.append("Custom mesh instance attributes are left out: "+", ".join(named[:4])+(f" and {len(named)-4} more" if len(named) > 4 else ""))
     drawn = []
     for (k, skin, own), where in holders.items():
         mesh = file.one("meshes", k)

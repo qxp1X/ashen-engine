@@ -595,14 +595,77 @@ class Hostile(Bench):
         g.root["meshes"][0]["primitives"][0]["targets"] = [{"POSITION": 0}]*1000
         g.root["nodes"] = [dict(mesh=0)]*1000
         cases["face_shapes_without_end"] = g.data(), "face shapes"
+        cases.update(self.crowds())
         self.assertGreater(len(cases), 40)
+        self.table(cases)
+
+    def table(self, cases, end=".glb"):
         for name, (data, _) in cases.items():
-            self.file(data, name+".glb")
+            self.file(data, name+end)
         said = self.told()
-        self.assertEqual(set(said), {name+".glb" for name in cases})
+        self.assertEqual(set(said), {name+end for name in cases})
         for name, (_, words) in cases.items():
             with self.subTest(name):
-                self.assertRegex(said[name+".glb"], words)
+                self.assertRegex(said[name+end], words)
+
+    def crowds(self):
+        """Copies that EXT_mesh_gpu_instancing asks for, wrongly or without end."""
+        name, many = "EXT_mesh_gpu_instancing", 1 << 22
+
+        def crowd(nodes=1, glb=None, **rows):
+            """A wall whose copies stand as `rows` say: a list, how many rows of nothing, or an accessor as it is."""
+            g = glb or self.covered()
+            has = {}
+            for word, one in rows.items():
+                if isinstance(one, int):
+                    one = dict(componentType=5126, type="VEC4" if word == "ROTATION" else "VEC3", count=one)
+                has[word] = g.add("accessors", **one) if isinstance(one, dict) else g.rows(one)
+            g.root["nodes"][0]["extensions"] = {name: dict(attributes=has)}
+            g.root["scenes"][0]["nodes"] += range(len(g.root["nodes"]), len(g.root["nodes"])+nodes-1)
+            g.root["nodes"] += [dict(g.root["nodes"][0])]*(nodes-1)
+            return g
+        two, turns = [(0, 0, 0), (3, 0, 0)], [(0, 0, 0, 1), (0, 1, 0, 0)]
+        nan, inf = float("nan"), float("inf")
+        cases = {
+            "copies_without_end": (crowd(TRANSLATION=many), "more than 65,536 parts"), "one_copy_too_many": (crowd(TRANSLATION=65_537), "more than 65,536 parts"),
+            "copies_past_all_numbers": (crowd(TRANSLATION=1 << 40), "same positive number"), "copies_of_nodes_without_end": (crowd(3000, TRANSLATION=1000), "more than 65,536 parts"),
+            "one_list_of_copies_for_all": (crowd(60_000, TRANSLATION=100), "Too many mesh instances"), "copies_that_only_have_numbers_of_their_own": (crowd(60_000, _ID=70), "Too many|65,536 parts"),
+            "fewer_copies_than_none": (crowd(TRANSLATION=-2), "no whole number"), "no_copies": (crowd(TRANSLATION=0), "same positive number"),
+            "copies_in_halves": (crowd(TRANSLATION=dict(componentType=5126, type="VEC3", count=1.5)), "no whole number"), "copies_that_are_true": (crowd(TRANSLATION=dict(componentType=5126, type="VEC3", count=True)), "no whole number"),
+            "copies_past_the_end": (crowd(TRANSLATION=dict(bufferView=0, componentType=5126, type="VEC3", count=500)), "past its end"),
+            "more_places_than_sizes": (crowd(TRANSLATION=two, SCALE=[(1, 1, 1)]), "same positive number"), "more_places_than_numbers_of_their_own": (crowd(TRANSLATION=two, _ID=5), "same positive number"),
+            "a_copy_nowhere": (crowd(TRANSLATION=[(0, 0, 0), (nan, 0, 0)]), "invalid transform"), "a_copy_without_end": (crowd(SCALE=[(1, 1, 1), (1, inf, 1)]), "invalid transform"),
+            "a_copy_turned_by_nothing": (crowd(ROTATION=[(0, 0, 0, 1), (0, 0, nan, 1)]), "invalid transform"), "a_copy_without_a_turn": (crowd(ROTATION=[(0, 0, 0, 1), (0, 0, 0, 0)]), "invalid transform"),
+            "a_copy_out_of_the_world": (crowd(TRANSLATION=[(0, 0, 0), (3e38, 0, 0)]), "nowhere"), "a_copy_larger_than_the_world": (crowd(SCALE=[(1, 1, 1), (3e38, 3e38, 3e38)]), "nowhere"),
+            "copies_without_a_size": (crowd(SCALE=[(0, 0, 0)]*2), "drawn"), "copies_that_are_mirrored": (crowd(TRANSLATION=two, SCALE=[(1, 1, 1), (-1, -2, 1)], ROTATION=turns), "drawn"),
+            "copies_that_say_nothing": (crowd(), "no attributes"), "copies_of_another_kind": (crowd(TRANSLATION=dict(componentType=5123, type="VEC3", count=2)), "unsupported format"),
+            "copies_in_a_word": (crowd(LIKE=two), "unsupported format"), "turns_of_three": (crowd(ROTATION=two), "unsupported format"),
+            "skins_that_can_do_without": (crowd(glb=bar(), TRANSLATION=many), "drawn")}
+        for word, has in (("a_list", []), ("nothing", None), ("a_list_that_is_not_there", {"TRANSLATION": 99}), ("a_list_before_the_first", {"TRANSLATION": -1}), ("a_word", {"TRANSLATION": "x"})):
+            g = crowd()
+            g.root["nodes"][0]["extensions"][name]["attributes"] = has
+            cases["copies_as_"+word] = g, "no attributes|not there|no whole number"
+        g = crowd(TRANSLATION=two)
+        g.root["nodes"][0]["extensions"][name] = 7
+        cases["copies_as_a_number"] = g, "damaged"
+        g = crowd(glb=bar(), TRANSLATION=two)
+        g.root["extensionsRequired"] = [name]
+        cases["skins_that_cannot_do_without"] = g, "skinned mesh in this file bends with bones"
+        g = crowd(3, TRANSLATION=many)                   # nothing to show, so nothing to count but the copies
+        g.root["meshes"].append(dict(primitives=[]))
+        for node in g.root["nodes"]:
+            node["mesh"] = 1
+        cases["copies_of_nothing"] = g, "Too many mesh instances"
+        g = crowd(TRANSLATION=many, SCALE=many)          # only points, which are left out with all of their copies
+        g.root["meshes"].append(dict(primitives=[dict(g.root["meshes"][0]["primitives"][0], mode=0)]))
+        g.root["nodes"] = [dict(g.root["nodes"][0], mesh=1), dict(mesh=0)]
+        g.root["scenes"][0]["nodes"] = [0, 1]
+        cases["copies_of_what_is_left_out"] = g, "drawn"
+        return {k: (g.data(), words) for k, (g, words) in cases.items()}
+
+    def test_a_table_of_crooked_copies_as_text(self):
+        """The copies of the table above, from .gltf files that carry their numbers as text."""
+        self.table({k: (written(data), words) for k, (data, words) in self.crowds().items()}, ".gltf")
 
     @staticmethod
     def chunk(kind, data):

@@ -3,6 +3,7 @@ and what they may cost.
 
 Added 2026-12-25 by qxp1X, unofficial Linux work.
 """
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -117,3 +118,100 @@ class Copies(files.Bench):
         for end, file in ((".glb", data), (".gltf", written(data))):
             with self.subTest(end), self.assertRaisesRegex(Problem, "skinned mesh in this file bends with bones and is repeated .* with every copy as its own object$"):
                 models.take_in(self.file(file, "bar"+end))
+
+    def test_numbers_of_their_own_are_told_once(self):
+        """However many nodes carry them, and however many there are."""
+        g = scene(True, nodes=3)
+        ids = g.rows([1, 2, 3])
+        for node in g.root["nodes"][1:]:
+            node["extensions"][COPIES]["attributes"].update({"_"+"X"*300: ids}, **{f"_N{k}": ids for k in range(40)})
+        from studio import models
+        notes = models.take_in(self.file(g))[1]["meta"]["notes"]
+        self.assertEqual(len(notes), 1)
+        self.assertRegex(notes[0], "^Custom mesh instance attributes are left out: _X+, _N0, _N1, _N2 and 37 more$")
+        self.assertLess(len(notes[0]), 200)
+
+
+class Costs(files.Bench):
+    """A row of twelve bytes stands for a part of a kilobyte, and a list for as many rows as there are nodes."""
+
+    def read(self, g, **change):
+        from studio import model
+        with patch.multiple(model, **change) if change else nullcontext():
+            return model.read(g.data(), Path(self.folder/"a.glb"))
+
+    def test_the_most_parts_hold_for_all_copies_together(self):
+        """Each case has 18 parts, or 24 with one node more: copies of nodes and surfaces, counted before the first is made."""
+        from studio.found import Broken
+        for nodes, most, fits in ((1, 6, True), (1, 5, False), (3, 18, True), (3, 17, False), (4, 18, False)):
+            with self.subTest(nodes=nodes, most=most), nullcontext() if fits else self.assertRaisesRegex(Broken, f"more than {most} parts"):
+                self.assertEqual(len(self.read(scene(True, nodes=nodes), PARTS=most)[0]["parts"]), 6*nodes)
+
+    def test_no_copy_is_made_before_all_are_counted(self):
+        """Two hundred thousand take a hundred megabytes, and four million the whole machine."""
+        import tracemalloc
+        from studio import model
+        from studio.found import Broken
+        g = self.covered()
+        g.root["nodes"][0]["extensions"] = {COPIES: dict(attributes=dict(_ID=g.add("accessors", componentType=5126, type="SCALAR", count=200_000)))}
+        data = g.data()
+        tracemalloc.start()
+        try:
+            with self.assertRaisesRegex(Broken, "more than 65,536 parts"):
+                model.read(data, Path(self.folder/"a.glb"))
+            self.assertLess(tracemalloc.get_traced_memory()[1], 2_000_000)
+        finally:
+            tracemalloc.stop()
+
+    def test_copies_that_are_not_shown_do_not_count(self):
+        from studio.found import Broken
+        g = scene(True, nodes=3)
+        for node in g.root["nodes"][2:]:
+            node["extensions"]["KHR_node_visibility"] = {"visible": False}
+        meta, arrays, _ = self.read(g, PARTS=6)
+        self.assertEqual((len(meta["parts"]), [k for k in arrays if k.startswith("instances.")]), (6, ["instances.1"]))
+        with self.assertRaises(Broken):
+            self.read(g, PARTS=5)
+
+    def test_a_copy_costs_what_the_budget_says(self):
+        """Also with the longest name, and not three times as much."""
+        import tracemalloc
+        from studio import gltf, model
+        from studio.found import Broken, budget
+        many = 40_000
+        g = self.covered()
+        g.root["nodes"][0].update(name="n"*300, extensions={COPIES: dict(attributes=dict(TRANSLATION=g.rows(np.random.default_rng(3).normal(size=(many, 3)))))})
+        data = g.data()
+        tracemalloc.start()
+        try:
+            meta, arrays, _ = model.read(data, Path(self.folder/"a.glb"))
+            taken = tracemalloc.get_traced_memory()[0]/many
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(len(meta["parts"]), many)
+        self.assertLess(taken, model.COPY)
+        self.assertGreater(3*taken, model.COPY)
+        with budget:                                       # with room for the rows and half of the copies
+            budget.left = model.COPY*many//2
+            with self.assertRaisesRegex(Broken, "more than this computer"):
+                model.read(data, Path(self.folder/"a.glb"))
+        with budget:                                       # and the rows count before one is read
+            text = data[:data.index(b"BIN\0")]
+            budget.left = 40*many-1+64*sum(text.count(c) for c in (b"[", b"{", b","))
+            with patch.object(gltf.File, "raw", side_effect=AssertionError("read")), self.assertRaisesRegex(Broken, "more than this computer"):
+                gltf.read(data, Path(self.folder/"a.glb"))
+
+    def test_the_time_is_looked_at_for_every_node(self):
+        """A list that was read once is at hand for the other nodes, and reading it was what looked at the time."""
+        from studio import gltf
+        from studio.found import Broken, budget
+        for has in ("TRANSLATION", "_ID"):
+            g = self.covered()
+            g.root["nodes"][0]["extensions"] = {COPIES: dict(attributes={has: g.rows(PLACES)})}
+            file = gltf.File(g.data(), self.folder/"a.glb")
+            node = file.root["nodes"][0]
+            with self.subTest(has), budget:
+                self.assertEqual(gltf.instances(file, node, 3, {})[0], 3)
+                budget.until = 0
+                with self.assertRaisesRegex(Broken, "takes too long"):
+                    gltf.instances(file, node, 3, {})

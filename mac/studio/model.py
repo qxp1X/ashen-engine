@@ -4,7 +4,7 @@
 tree of nodes, skins, face shapes and clips. It keeps them as plain arrays, so a
 model opens in a moment the second time. `Model.at` then gives its pose at a time.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: files made to do harm end in words sooner.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: files made to do harm end in words sooner, also by copies.
 """
 from pathlib import Path
 import re
@@ -20,6 +20,7 @@ ORDERS = ("XYZ", "XZY", "YZX", "YXZ", "ZXY", "ZYX")
 QUATERNION = len(ORDERS)
 HIDDEN = ("ucx_", "ubx_", "usp_", "ucp_")            # shapes games use to test for collisions
 WIDE, MANY = 1e-6, 64
+COPY = 1000                                         # bytes of one more copy of a part: what is known of it, its name and its matrix
 
 
 # ---- geometry -----------------------------------------------------------------------------
@@ -542,9 +543,9 @@ def read(data, path, own=None):
                     number = 1001+np.floor(mid[:, 0]).astype(int)+10*np.floor(mid[:, 1]).astype(int)
                     pieces = [(int(k), keep[number == k]) for k in np.unique(number)]
                 for tile, tri in pieces:
-                    budget.spend()
-                    if len(parts) >= PARTS:
+                    if len(parts)+copies > PARTS:       # before the first of them is made
                         raise Broken(f"This file shows more than {PARTS:,} parts. Join some of them where it was made")
+                    budget.spend(COPY*(copies-1))
                     ink = own.get("vertex_colors", q["exact"] or "base" not in q["pictures"])
                     kind = (keys[s], tile)
                     if kind not in slots:
@@ -613,9 +614,8 @@ def read(data, path, own=None):
     for k, v in T.items():
         arrays["tree."+k] = v
     arrays["tree.own"], arrays["tree.base"] = file.own, file.base
-    for node, (count, rows) in file.instances.items():
-        if node in unseen:
-            continue
+    for node in dict.fromkeys(p["node"] for p in parts if "instance" in p):
+        count, rows = file.instances[node]
         local = np.tile(np.eye(4), (count, 1, 1))
         if "ROTATION" in rows:
             local[:, :3, :3] = matrix(rows["ROTATION"].astype(float))
