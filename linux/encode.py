@@ -11,6 +11,8 @@ the same kind: libx265 for libx264 and hevc_nvenc for h264_nvenc.
 
 Modified 2026-12-24 by qxp1X, unofficial Linux work: the encoder choice and an error
 when FFmpeg does not finish a movie.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: write() can tell who draws the frames that
+FFmpeg runs, and an odd size is refused in words that also fit ProRes.
 """
 import argparse
 from contextlib import suppress
@@ -236,16 +238,22 @@ def _listen(pipe, said):
             del said[:-SAID]
 
 
-def write(destination, frames, fps, width, height, codec="h264", encoder=None):
+def check_size(width, height):
+    """Refuse a size that FFmpeg cannot encode right. An odd one stops an MP4 and spoils the last column of ProRes."""
+    if any(type(x) is not int or x <= 0 or x % 2 for x in (width, height)):
+        raise ValueError(f"A movie needs an even width and height, in MP4 and in ProRes. {width}x{height} does not fit.")
+
+
+def write(destination, frames, fps, width, height, codec="h264", encoder=None, started=None):
     """Encode an iterable of top-down RGB8 frames and atomically publish the file.
 
-    encoder is a name, a result of select() or None for the user's choice.
+    encoder is a name, a result of select() or None for the user's choice. started is called with the
+    FFmpeg process and the folder of the unfinished movie before the first frame is asked for.
     """
     destination = Path(destination)
     if os.path.lexists(destination):
         raise FileExistsError(f"Keeping existing movie at {destination}.")
-    if any(type(x) is not int or x <= 0 or x % 2 for x in (width, height)):
-        raise ValueError("H.264 requires positive even frame dimensions.")
+    check_size(width, height)
     if not isinstance(encoder, Encoder):
         encoder = select(codec, encoder, width, height, fps)
     with tempfile.TemporaryDirectory(prefix=".movie-", dir=destination.parent) as staging:
@@ -257,6 +265,8 @@ def write(destination, frames, fps, width, height, codec="h264", encoder=None):
         listener.start()
         count, whole = 0, False
         try:
+            if started:
+                started(process, Path(staging))
             for rgb in frames:
                 rgb = np.ascontiguousarray(rgb)
                 if rgb.shape != (height, width, 3) or rgb.dtype != np.uint8:
@@ -331,6 +341,8 @@ def from_take(directory: Path, encoder=None) -> Path:
     data = json.loads(receipt.read_bytes())
     if data.get("denied") != [] or not data.get("resources"):
         raise ValueError("Missing or failed resource audit.")
+    if data.get("pngs") is False:
+        raise ValueError("This take was made with --no-pngs. It has its movie and no pictures to encode again.")
     mode, fps = data["mode"], data["fps"]
     if mode == "full" and fps in (30, 60):
         indices = range(8 * fps)

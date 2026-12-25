@@ -6,6 +6,7 @@ Ashen Core renderer on an EGL context. Adds the Mac fork's 60 fps frame plan,
 take folders, receipts and MP4 export.
 Modified 2026-12-24 by qxp1X, unofficial Linux work: a choice of movie encoder, a device line with
 the rendering mode, and PNGs saved by threads beside the drawing, with a choice of compression level.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: flights that go straight into the movie, without PNGs.
 """
 import argparse
 import hashlib
@@ -56,8 +57,9 @@ def verify():
 
 class RenderAudit:
     """Record resource reads and refuse network, processes and stray files during the draw."""
-    def __init__(self, scene, out):
+    def __init__(self, scene, out, staging=None):
         self.out = out
+        self.staging = staging  # the folder of an unfinished movie, listed only to remove it if FFmpeg fails
         self.inputs = set(scene.paths.values())
         self.opened = set()
         self.denied = []
@@ -78,6 +80,8 @@ class RenderAudit:
                     return
             elif path in self.inputs:
                 self.opened.add(path)
+                return
+            elif path == self.staging:
                 return
             elif path.suffix == ".pyc" and not path.exists():
                 return
@@ -147,34 +151,62 @@ def flight(settings, fps, draft):
     return scene
 
 
+def check(ctx, audit, out):
+    """Stop after the last frame if OpenGL or the resource audit found something wrong."""
+    if ctx.error != "GL_NO_ERROR":
+        raise RuntimeError(f"OpenGL error {ctx.error}")
+    if audit.denied or len(audit.inputs) != 17 or audit.inputs != audit.opened:
+        message = "Incomplete take. Resource audit failed. Keep this folder out of comparisons."
+        (out / "Incomplete.html").write_text(f"<!doctype html><title>Incomplete take</title><p>{message}</p>")
+        raise RuntimeError(f"{message} Denied {audit.denied}, missing {sorted(map(str, audit.inputs-audit.opened))}")
+
+
 def main(argv):
+    from movie_writer import Stops
+    with Stops() as stops:
+        fly(argv, stops)
+
+
+def fly(argv, stops):
     from compare import frame_plan
     import encode
     import gl
+    import movie_writer
     import png_writers
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("mode", choices=("still","preview","photo","gate","crossing","full"))
     parser.add_argument("--fps", type=int, choices=(30,60), default=30,
                         help="Full-resolution output rate (draft preview is always 6 fps)")
     parser.add_argument("--format", choices=("mp4","webm","both","png"), default="mp4",
-                        help="Movie format. Original PNGs are always kept.")
+                        help="Movie format. Original PNGs are kept, except with --no-pngs")
     parser.add_argument("--encoder", choices=encode.ENCODERS,
                         help="Movie encoder for MP4. auto tries an NVIDIA card. Overrides ASHEN_ENCODER")
     parser.add_argument("--edit", type=Path, help="Bridge settings JSON, e.g. Lower.json or a prior settings.json")
     parser.add_argument("--require-gpu", action="store_true",
                         help="Stop instead of rendering on a software rasteriser such as llvmpipe")
     parser.add_argument("--png-writers", type=int, choices=range(1, png_writers.LIMIT+1), metavar="N",
-                        default=png_writers.default(),
-                        help=f"Threads that save PNGs beside the drawing, 1 to {png_writers.LIMIT} (default here: %(default)s)")
+                        help=f"Threads that save PNGs beside the drawing, 1 to {png_writers.LIMIT} "
+                             f"(default here: {png_writers.default()})")
     parser.add_argument("--png-level", type=int, choices=range(1, 10), metavar="N",
                         help="PNG compression, 1 fast and larger to 9 slow and smaller. The pixels stay the same "
                              "(default: the original renderer's setting and files)")
+    parser.add_argument("--no-pngs", action="store_true",
+                        help="Encode the MP4 of preview, crossing or full while it is drawn and save no PNGs. "
+                             "Such a take cannot be compared or encoded again")
     args = parser.parse_args(argv)
     if args.edit and args.mode == "gate":
         parser.error("The three reference frames use original settings only.")
     exports = args.mode in ("preview","full","crossing") and args.format in ("mp4","both")
     if args.encoder and not exports:
         parser.error("--encoder is for the MP4 of preview, crossing and full.")
+    if args.no_pngs:
+        if not exports or args.format != "mp4":
+            parser.error("--no-pngs is for preview, crossing and full with --format mp4. Everything else needs the PNGs.")
+        if args.png_writers or args.png_level:
+            parser.error("--no-pngs saves no PNGs, so --png-writers and --png-level have nothing to do.")
+        stops.listen()
+    elif args.png_writers is None:
+        args.png_writers = png_writers.default()
     pins = verify()
     path = args.edit or PACK / "Original.json"
     if path == Path("Lower.json"):
@@ -187,6 +219,8 @@ def main(argv):
     if exports:
         # Find out before hours of drawing. The audit below also bars new processes.
         try:
+            if args.no_pngs:
+                encode.check_size(*size)
             encoder = encode.select("h264", args.encoder, *size, fps)
         except (ValueError, RuntimeError) as exc:
             parser.exit(1, f"{exc}\n")
@@ -210,23 +244,40 @@ def main(argv):
         if hint:
             print(hint, flush=True)
         print(f"{gl.summary(name)}{note} · {len(frames)} frames at {fps} fps", flush=True)
-        audit = RenderAudit(scene, out)
-        try:
-            with png_writers.Writers(ordered_v1, args.png_writers, args.png_level) as pngs:
-                trace = ordered_v1.render(r, scene, zip(frames, paths))
-        except png_writers.NotSaved as exc:
-            parser.exit(1, f"{exc}\n")
-        finally:
-            audit.active = False
-        if r.ctx.error != "GL_NO_ERROR":
-            raise RuntimeError(f"OpenGL error {r.ctx.error}")
-    if audit.denied or len(audit.inputs) != 17 or audit.inputs != audit.opened:
-        message = "Incomplete take. Resource audit failed. Keep this folder out of comparisons."
-        (out / "Incomplete.html").write_text(f"<!doctype html><title>Incomplete take</title><p>{message}</p>")
-        raise RuntimeError(f"{message} Denied {audit.denied}, missing {sorted(map(str, audit.inputs-audit.opened))}")
+        if args.no_pngs:
+            film = out / f"Bridge-{fps}fps.mp4"
+            try:
+                # FFmpeg starts here, before the audit bars new processes, and the movie appears after the checks.
+                with movie_writer.MovieWriter(ordered_v1, film, fps, size, encoder) as movie:
+                    audit = RenderAudit(scene, out, movie.staging)
+                    try:
+                        trace = ordered_v1.render(r, scene, zip(frames, paths))
+                    finally:
+                        audit.active = False
+                    check(r.ctx, audit, out)
+            except movie_writer.NotEncoded as exc:
+                parser.exit(1, f"{exc}\n")
+        else:
+            audit = RenderAudit(scene, out)
+            try:
+                with png_writers.Writers(ordered_v1, args.png_writers, args.png_level) as pngs:
+                    trace = ordered_v1.render(r, scene, zip(frames, paths))
+            except png_writers.NotSaved as exc:
+                parser.exit(1, f"{exc}\n")
+            finally:
+                audit.active = False
+            check(r.ctx, audit, out)
     elapsed = perf_counter() - start
-    for entry, seconds in zip(trace["frames"], pngs.seconds, strict=True):
-        entry["save_s"] = seconds  # in its thread. Core only saw the handover.
+    if args.no_pngs:
+        for entry, digest in zip(trace["frames"], movie.hashes, strict=True):
+            del entry["png"]
+            entry["wait_s"] = entry.pop("save_s")  # until FFmpeg had room for the frame
+            entry["rgb_sha256"] = digest
+        trace.update(pngs=False, movie=film.name, finish_movie_s=movie.finish_s,
+                     wait_encoder_s=sum(entry["wait_s"] for entry in trace["frames"]))
+    else:
+        for entry, seconds in zip(trace["frames"], pngs.seconds, strict=True):
+            entry["save_s"] = seconds  # in its thread. Core only saw the handover.
     trace.update(mode=args.mode, fps=fps, scene=scene.report, kit=pins["kit"], backend="OpenGL",
                  platform=f"{os.uname().sysname} {os.uname().machine}", software_rasteriser=software,
                  manifest=pins["manifest"], pins_sha256=hashlib.sha256((PACK/"pins.json").read_bytes()).hexdigest(),
@@ -238,6 +289,10 @@ def main(argv):
         trace.update(encoder.report())
     (out / "settings.json").write_text(json.dumps(settings, indent=2))
     (out / "receipt.json").write_text(json.dumps(trace, indent=2))
+    if args.no_pngs:
+        print(f"Rendered and encoded in {elapsed:.2f}s including setup · {trace['draw_frames_s']:.2f}s drawing frames · "
+              f"{trace['wait_encoder_s']+movie.finish_s:.2f}s waiting for FFmpeg", film, sep="\n", flush=True)
+        return
     print(f"Rendered in {elapsed:.2f}s including setup and PNGs · {trace['draw_frames_s']:.2f}s drawing frames",
           flush=True)
     if args.mode in ("preview","full","crossing"):

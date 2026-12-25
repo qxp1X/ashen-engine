@@ -14,6 +14,8 @@ Film settings (subframes, shutter, lens, bloom, detail, exposure) work in linear
 light like the Metal renderer. lighting="reflections" and "gi" use screen-space
 passes in place of rays: ambient occlusion, reflections of what is on screen and,
 for "gi", one diffuse bounce.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: models from files with all their pictures.
 """
 from contextlib import ExitStack
 from hashlib import sha256
@@ -27,7 +29,7 @@ import moderngl as gl
 import numpy as np
 
 from gl import create_standalone_context, describe
-from studio.flatten import flatten
+from studio.flatten import bent, flatten
 from .scene import Camera, Scene, unit, vector, view_matrix
 
 # How the sun's maps follow the camera is worked out in one place, for the Mac and here.
@@ -50,6 +52,8 @@ VERTEX = "3f 3f 3f 3f 1f 1f 1f 1f"
 ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "tag", "optics")
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
 UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20)
+MAPS = dict(paintFinish=21, paintNormal=22, paintGlow=23)  # only in the programs of a model with such pictures
+SRGB, PLAIN = 0x8C43, 0x8058  # what the numbers of a picture stand for: colours as they look, or shares
 
 
 def sections(source, kind=()):
@@ -58,7 +62,7 @@ def sections(source, kind=()):
         source = source.decode()
     parts, name, lines = {}, None, []
     for line in source.splitlines():
-        match = re.match(r"^//// (\S+)\s*$", line)
+        match = re.match(r"^//// (\S+)\s*$", line)  # "//// + name" is not one: it stands in a section for another
         if match:
             if name:
                 parts[name] = "\n".join(lines) + "\n"
@@ -78,7 +82,7 @@ def sections(source, kind=()):
     return parts
 
 
-def stage_source(parts, stage, defines=None):
+def stage_source(parts, stage, defines=None, model=False):
     text = parts["prelude"]
     if defines:
         # Defines must follow the version line, which opens the prelude.
@@ -89,7 +93,9 @@ def stage_source(parts, stage, defines=None):
     for name in SHARED.get(stage, ()):
         if not (name in ("trace", "looking") and stage == "surface.frag" and defines and defines["ASHEN_SCREEN"]):
             text += parts[name]
-    return text + parts[stage]
+    # A model's program holds more sections. In every other one the lines that stand for them are not there.
+    text = re.sub(r"(?m)^//// \+ (\S+)\n", lambda m: parts[m[1]] if model else "", text + parts[stage])
+    return text.replace("gl_PrimitiveID", "vFacet") if model and stage == "surface.frag" else text
 
 
 def _explain(error, text, stage):
@@ -128,6 +134,28 @@ def _axes(way):
     right = np.cross((0., 0., 1.) if abs(way[2]) < .98 else (0., 1., 0.), way)
     right /= np.linalg.norm(right)
     return right, np.cross(way, right)
+
+
+def _metal_in(paint):
+    """Whether any of a paint is metal. Most models carry a picture of it, and most of those are black."""
+    if not hasattr(paint, "metal"):
+        finish = paint.pictures[1]
+        paint.metal = finish is None or bool(finish[..., 1].max(initial=0) > 7)
+    return paint.metal
+
+
+def _frozen(items):
+    """What a scene with models is made of, so that one that stands still is packed once for all frames.
+    None if a mesh could be changed in place, which only its author would know."""
+    out = []
+    for item in items:
+        mesh = item.mesh
+        if any(a.flags.writeable for a in vars(mesh).values() if isinstance(a, np.ndarray)):
+            return None
+        where = (item.records.tobytes(), item.count) if hasattr(item, "records") else \
+                (np.asarray(item.position, float).tobytes(), np.asarray(item.transform, float).tobytes(), item.material)
+        out.append((id(mesh), item.casts_shadow, *where))
+    return out
 
 
 def capabilities():
@@ -185,7 +213,7 @@ class Renderer:
         self._resources.callback(self._uploads.close)
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
         self._turns = (None,)                            # how many lamps, and which of them share the maps
-        self._paints = {}
+        self._paints, self._wraps, self._white, self._still = {}, None, None, None
         if source is None:
             source = SOURCE.read_bytes()
         self.shader_sha256 = sha256(source.encode() if isinstance(source, str) else source).hexdigest()
@@ -318,12 +346,14 @@ class Renderer:
         return depth
 
     def _program(self, name, vertex=None, fragment=None):
-        """One pass's program. "surface paint" is the surface with a picture on it, built when a scene has one."""
+        """One pass's program. "surface paint" is the surface with a picture on it and "surface model" one of a
+        model from a file, with all of its pictures. They are built when a scene has one."""
         if name not in self.programs:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
-            defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name == "air" and self._samples > 1)
-            texts = stage_source(self._parts, vertex, defines), stage_source(self._parts, fragment, defines)
+            model = name.endswith(" model")
+            defines = self._defines | dict(ASHEN_PAINT="paint" in name or model, ASHEN_MANY=name == "air" and self._samples > 1)
+            texts = stage_source(self._parts, vertex, defines, model), stage_source(self._parts, fragment, defines, model)
             try:
                 program = self.ctx.program(vertex_shader=texts[0], fragment_shader=texts[1])
             except gl.Error as exc:
@@ -333,7 +363,7 @@ class Renderer:
             if program.get("CoreView", None) is not None:
                 program["CoreView"].binding = 0
             if vertex != "screen.vert" or name == "air":
-                for uniform, unit_ in UNITS.items():
+                for uniform, unit_ in (UNITS | MAPS if model else UNITS).items():
                     _set(program, uniform, unit_)
                 _set(program, "coverage_", self._samples)
         return self.programs[name]
@@ -409,7 +439,12 @@ class Renderer:
         key = stamp, shadows
         if stamp is not None and self._geometry_key == key:
             return self._packed
-        vertices = flatten(scene, False, self._local, optics=True)[0]
+        whole = bent(scene)
+        now = _frozen(whole.objects) if any(getattr(getattr(item.mesh, "paint", None), "modelled", False) for item in whole.objects) else None
+        if now is not None and self._still is not None and self._still[0] == (shadows, now):
+            self._geometry_key, self._packed = key, self._still[2]
+            return self._packed
+        vertices = flatten(whole, False, self._local, optics=True)[0]
         items = [(item, getattr(item, "count", 1)) for item in scene.objects]
         each = [len(getattr(item.mesh, "corners", None) if getattr(item.mesh, "corners", None) is not None else item.mesh.positions) for item, _ in items]
         # A part is one object, or one copy in a swarm.
@@ -419,17 +454,24 @@ class Renderer:
         starts = np.cumsum(sizes) - sizes
         first = vertices[starts]
         clear = (np.where(first[:, 15] < 0, -1 - first[:, 15], first[:, 15]).astype(np.uint32) % 256) / 255
-        paints, extra = [getattr(item.mesh, "paint", None) for item, _ in items], None
+        rests = [getattr(item.mesh, "rest", item.mesh) for item, _ in items]  # a pose wears what its mesh at rest does
+        paints, extra = [getattr(rest, "paint", None) for rest in rests], None
         if any(paints):
-            extra = np.zeros((len(vertices), 3), "f4")
-            for start, size, k in zip(starts, sizes, owner):
-                if paints[k]:
-                    mesh = items[k][0].mesh
-                    extra[start:start+size] = mesh.wrap[mesh.corners] if mesh.corners is not None else mesh.wrap
+            # Where the pictures lie does not change with the pose, so the next frame uses the same rows again.
+            worn = [rest if paint else None for rest, paint in zip(rests, paints)]
+            layout = [(id(rest), n, count) for rest, n, (_, count) in zip(worn, each, items)]
+            if self._wraps is None or self._wraps[0] != layout:
+                extra = np.zeros((len(vertices), 3), "f4")
+                for start, size, k in zip(starts, sizes, owner):
+                    if paints[k]:
+                        mesh = rests[k]
+                        extra[start:start+size] = mesh.wrap[mesh.corners] if mesh.corners is not None else mesh.wrap
+                self._wraps = layout, worn, extra
+            extra = self._wraps[2]
         painted = np.array([bool(paints[k]) for k in owner], bool)
         glass = (clear > 0) & ~painted
         shiny = (first[:, 11] >= 0) & ((first[:, 10] > 0) | (first[:, 12] > 0) | self._anywhere) & ~glass & ~painted
-        shiny |= np.array([bool(paints[k]) and paints[k].numbers[5] > 0 for k in owner], bool)
+        shiny |= np.array([bool(paints[k]) and paints[k].numbers[5] > 0 and _metal_in(paints[k]) for k in owner], bool)
         # The later passes of the screen-space modes light what is behind glass, so it casts no shadow there.
         casts = (first[:, 15] >= 0) & shadows & ~(glass & bool(self._screen))
         sun = spheres = None
@@ -441,6 +483,7 @@ class Renderer:
                                    paint=np.where(painted, owner, -1), paints=paints, spheres=spheres, sun=sun,
                                    shades=casts & (clear < .5))
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
+        self._still = None if now is None else ((shadows, now), [item.mesh for item in whole.objects], geometry)
         return geometry
 
     def _sample(self, scene, camera, shadows, i, frame_time, geometry):
@@ -461,8 +504,9 @@ class Renderer:
             else:
                 offset = self._offsets[i]
             jitter = 2 * np.asarray(offset) / self._size
-            if self._aperture:
-                radius = .0005 * self._aperture * np.sqrt((i // 2 + .5) / ((total + 1) // 2))
+            opening = self._aperture and getattr(scene, "aperture_mm", self._aperture)  # a scene can choose its own
+            if opening:
+                radius = .0005 * opening * np.sqrt((i // 2 + .5) / ((total + 1) // 2))
                 angle = (i // 2) * 2.3999632297 + (i % 2) * np.pi
                 pupil = radius * np.array([np.cos(angle), np.sin(angle)])
                 distance = self._focus or getattr(scene, "focus_m", None) or np.linalg.norm(np.asarray(camera.target) - eye)
@@ -532,9 +576,11 @@ class Renderer:
         old, self._paints = self._paints, {}
         for paint in filter(None, geometry.paints):
             if id(paint) not in self._paints:
-                self._paints[id(paint)] = old.pop(id(paint), None) or (paint, self._picture(paint.pictures[0]))
-        for _, texture in old.values():
-            texture.release()
+                self._paints[id(paint)] = old.pop(id(paint), None) or (paint, *self._pictures(paint))
+        for _, *textures in old.values():
+            for texture in textures:
+                if texture is not self._white:
+                    texture.release()
         self._vaos = {}
         if len(geometry.vertices):
             buffer = own(ctx.buffer(geometry.vertices.tobytes()))
@@ -545,14 +591,27 @@ class Renderer:
                 self._vaos["thick"] = own(ctx.vertex_array(self._program("thick"), [(buffer, layout, *names)], skip_errors=True))
             inputs = {"caster": [(buffer, "3f 64x" if self._local else "3f 52x", "point")], "surface": [(buffer, layout, *names)]}
             wrap = [(own(ctx.buffer(geometry.extra.tobytes())), "2f 4f1", "wrap", "ink")] if geometry.extra is not None else None
+            kinds = {self._kind(paint) for paint in geometry.paints if paint}
             for name, content in inputs.items():
                 self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
-                if wrap:
-                    self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+wrap, skip_errors=True))
+                for kind in kinds if name == "surface" else {" paint"} if wrap else ():
+                    self._vaos[name+kind] = own(ctx.vertex_array(self._program(name+kind), content+wrap, skip_errors=True))
         self._loaded = geometry
 
-    def _picture(self, rgba):
-        texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba).tobytes(), internal_format=0x8C43)  # sRGB
+    @staticmethod
+    def _kind(paint):
+        """Which program draws a paint: a panel with a picture, or a material of a model from a file."""
+        return " model" if paint.modelled else " paint"
+
+    def _pictures(self, paint):
+        """Every picture of a paint on the GPU. White stands for one it does not have."""
+        if self._white is None and any(a is None for a in paint.pictures):
+            self._white = self._keep(self.ctx.texture((1, 1), 4, b"\xff"*4))
+        most = 1 if self._kind(paint) == " paint" else 4
+        return [self._white if a is None else self._picture(a, SRGB if k in (0, 3) else PLAIN) for k, a in enumerate(paint.pictures[:most])]
+
+    def _picture(self, rgba, form=SRGB):
+        texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba).tobytes(), internal_format=form)
         texture.build_mipmaps()
         texture.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
         texture.anisotropy = min(8., self.ctx.max_anisotropy)
@@ -567,12 +626,18 @@ class Renderer:
             paint = geometry.paints[k] if k >= 0 else None
             if paint is None or (through and not paint.veil):
                 continue
-            program = self._program(name+" paint")
+            kind = " paint" if through else self._kind(paint)
+            program = self._program(name+kind)
             for uniform, at in (("paintColor", 0), ("paintMatter", 4), ("paintLight", 8)):
                 _set(program, uniform, tuple(paint.numbers[at:at+4]))
-            self._paints[id(paint)][1].use(UNITS["paintMap"])
+            _, base, *maps = self._paints[id(paint)]
+            base.use(UNITS["paintMap"])
+            if kind == " model":
+                _set(program, "paintBumps", int(paint.pictures[2] is not None))
+                for unit_, texture in zip(MAPS.values(), maps):
+                    texture.use(unit_)
             for first, count in _runs(chosen & (geometry.paint == k), geometry.starts, geometry.sizes):
-                self._vaos[name+" paint"].render(vertices=count, first=first)
+                self._vaos[name+kind].render(vertices=count, first=first)
         plain = geometry.paint < 0
         if through and not plain.all():
             plain = plain | np.array([k >= 0 and not geometry.paints[k].veil for k in geometry.paint])
@@ -705,7 +770,7 @@ class Renderer:
         def draw_view(target, size, values, mirror, chosen, *, seen=0, fresh=True):
             target.use()
             self.view_buffer.write(values.tobytes())
-            for name in ("sky", "surface", "surface paint"):
+            for name in ("sky", "surface", "surface paint", "surface model"):
                 if name in programs:
                     _set(programs[name], "targetSize", size)
                     _set(programs[name], "seen", seen)

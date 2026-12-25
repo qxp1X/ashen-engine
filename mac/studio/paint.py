@@ -4,6 +4,9 @@ Files name the same thing in many ways, link half of their pictures or none, and
 point at folders of another computer. So a picture is looked for in the file, then
 where the file says, then by its name beside the model, and last by its set: a
 material that has Robot_BaseColor also gets Robot_Normal and Robot_Roughness.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: pictures are measured before they are opened, and
+an .fbx file no longer gets pictures from folders that are not its own.
 """
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
@@ -12,6 +15,8 @@ import re
 
 import numpy as np
 from PIL import Image
+
+from .found import MAC, Broken, Unfit, budget
 
 KINDS = (".png", ".jpg", ".jpeg", ".tga", ".tif", ".tiff", ".bmp", ".webp", ".psd", ".dds", ".gif")
 ROLES = ("base", "normal", "rough", "gloss", "metal", "ao", "glow", "opacity", "packed")
@@ -27,6 +32,7 @@ CHANNELS = {"orm": "arm", "arm": "arm", "occlusionroughnessmetallic": "arm", "me
             "rma": "rma", "mra": "mra", "metallicsmoothness": "m--g", "specularglossiness": "---g"}
 OPENS = ("PNG", "JPEG", "MPO", "TGA", "TIFF", "BMP", "DIB", "WEBP", "PSD", "DDS", "GIF", "JPEG2000", "AVIF", "PPM", "SGI", "PCX")
 MOST, ROOM = 8192, 3 << 29                          # pixels across, and bytes for all pictures of a model
+WHOLE, HANDS = (1 << 28, 8) if MAC else (1 << 26, 3)  # pixels in a file that may be opened, and how many are open at once
 
 
 def words(stem):
@@ -56,7 +62,7 @@ class Shelf:
             near += [] if closed else [d for d in here.parent.iterdir() if d != here and d.is_dir() and re.search(r"^(tex|map|mat|image)", d.name, re.I)]
         except OSError:
             pass
-        self.names, self.stems, self.sets, self.here = {}, {}, {}, here
+        self.names, self.stems, self.sets, self.here, self.near = {}, {}, {}, here, near
         for folder in near:
             try:
                 files = sorted(folder.iterdir())
@@ -71,8 +77,9 @@ class Shelf:
                         self.sets.setdefault(name, {}).setdefault(use, (p, word))
 
     def ours(self, p):
-        """A closed shelf holds what lies in the model's own folder and in the one the user named."""
-        return not self.closed or any(p.resolve().is_relative_to(d.resolve()) for d in (self.here, self.folder) if d is not None)
+        """A closed shelf holds what lies in the model's own folder and in the one the user named, and an open one
+        also what is in a folder for pictures next to that. A file from a stranger must not reach for any others."""
+        return any(p.resolve().is_relative_to(d.resolve()) for d in ((self.here, self.folder) if self.closed else self.near) if d is not None)
 
     def find(self, paths, chosen=False):
         """The first of some paths that leads to a picture. The user may have `chosen` it from anywhere."""
@@ -95,6 +102,13 @@ def pixels(source, notes, name):
     """A picture as rows of 8-bit L, RGB or RGBA, or None."""
     try:
         with Image.open(BytesIO(source) if isinstance(source, bytes) else source, formats=OPENS) as im:
+            if im.size[0]*im.size[1] > WHOLE:               # its header says so. A JPEG can be opened at a half, a quarter or an eighth
+                part = next((k for k in (2, 4) if im.size[0]*im.size[1] <= WHOLE*k*k), 8)
+                im.draft(None, (im.size[0]//part, im.size[1]//part))
+            if im.size[0]*im.size[1] > WHOLE:
+                notes.append(f"{name} has {im.size[0]:,} by {im.size[1]:,} pixels, too many to open. Save it smaller")
+                return None
+            budget.spend(dots=im.size[0]*im.size[1])
             if im.mode.startswith("I;16") or im.mode == "I":
                 wide = np.asarray(im).astype("f4")
                 return np.clip(wide/(257 if wide.max(initial=0) > 255 else 1)+.5, 0, 255).astype("u1")[..., None]
@@ -105,6 +119,8 @@ def pixels(source, notes, name):
             im = im.convert("RGBA" if alpha else "L" if im.mode in ("1", "L") else "RGB")
             out = np.asarray(im)
             return out if out.ndim == 3 else out[..., None]
+    except Broken:
+        raise
     except Exception:
         notes.append(f"{name} could not be read and is left out")
         return None
@@ -195,7 +211,7 @@ def gather(name, look, shelf, alone, own):
             else:
                 p = shelf.find([path], True)
                 if p is None:
-                    raise ValueError(f"No picture at {path}")
+                    raise Unfit(f"No picture at {path}")
                 pictures[use] = (p, told(p.stem)[2] if use == "packed" else p.name)
     # What the user set, as a picture or a number, is not missed any more.
     numbers = {"base": "color", "rough": "roughness", "gloss": "roughness", "metal": "metallic", "opacity": "see_through", "glow": "glows"}
@@ -231,7 +247,7 @@ def pack(q, tile=None):
             source = tiles(source).get(tile, source)
         return pixels(source, notes, name)
 
-    with ThreadPoolExecutor(8) as pool:
+    with ThreadPoolExecutor(HANDS) as pool:
         got = dict(zip(ROLES, pool.map(load, ROLES)))
     base, opacity = got["base"], got["opacity"]
     alpha = None
@@ -313,6 +329,8 @@ def pack(q, tile=None):
     numbers = [*q["color"], solid,
                times[0] if "r" in parts else q["rough"], times[1] if "m" in parts else q["metal"], times[2] if "a" in parts else 0., -1. if flip else 1.,
                *q["glow"], float(veil), 0., 0., 0., 0.]
+    most = [1e3]*3+[1.]*4+[1.]+[1e5]*3+[2.]+[0.]*4       # a number past any light would leave black holes in the picture
+    numbers = [min(max(float(v), -1. if k == 7 else 0.), m) for k, (v, m) in enumerate(zip(numbers, most))]
     return [base, finish, normal, glow], numbers
 
 
@@ -339,6 +357,8 @@ class Paint:
     """What covers a solid: up to four pictures, 16 numbers, and how light passes through it
     (0 not at all, 1 through holes, 2 like glass or gauze)."""
 
+    modelled = False                                # a material of a model from a file, not a panel with a picture
+
     def __init__(self, pictures, numbers):
         self.pictures, self.numbers, self.veil = pictures, np.asarray(numbers, "f4"), int(numbers[11])
 
@@ -359,16 +379,30 @@ def restore(here, saved):
     """All paints of a model, read at once."""
     jobs = [(i, j, n) for i, s in enumerate(saved) for j, n in enumerate(s["pictures"]) if n]
 
-    def one(job):
+    def measured(job):
         with Image.open(here/job[2]) as im:
-            return np.asarray(im.convert("RGBA"))
+            return im.size
 
-    with ThreadPoolExecutor(8) as pool:
-        read = list(pool.map(one, jobs))
-    while sum(a.nbytes for a in read) > ROOM:
-        big = max(a.size for a in read)
-        read = [np.asarray(Image.fromarray(a).reduce(2)) if a.size == big else a for a in read]
+    # The largest are halved until all of them fit, and that is settled before any is opened.
+    sizes, halved = [measured(job) for job in jobs], [0]*len(jobs)
+    while sum(4*w*h for w, h in sizes) > ROOM:
+        big = max(w*h for w, h in sizes)
+        halved = [n+(w*h == big) for n, (w, h) in zip(halved, sizes)]
+        sizes = [((w+1)//2, (h+1)//2) if w*h == big else (w, h) for w, h in sizes]
+
+    def one(job, times):
+        with Image.open(here/job[2]) as im:
+            im = im.convert("RGBA")
+            for _ in range(times):
+                im = im.reduce(2)
+            return np.asarray(im)
+
+    with ThreadPoolExecutor(HANDS) as pool:
+        read = list(pool.map(one, jobs, halved))
     table = [[None]*4 for _ in saved]
     for (i, j, _), a in zip(jobs, read):
         table[i][j] = a
-    return [Paint(p, s["numbers"]) for p, s in zip(table, saved)]
+    paints = [Paint(p, s["numbers"]) for p, s in zip(table, saved)]
+    for q in paints:
+        q.modelled = True
+    return paints

@@ -1,6 +1,7 @@
 """Connect Warp to Studio without probing Metal on a headless worker.
 
 Modified 2026-12-24 by qxp1X, unofficial Linux work: a scene with lamps stops before the first frame.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: so does one with a model from a file.
 """
 from functools import partial
 
@@ -24,6 +25,9 @@ class WarpStudio(HeadlessStudio):
         """Name the field in a plan too. A Python shot shows its lamps only once it draws."""
         if shot.data.get("lamps"):
             raise Problem("lamps", LAMPS)
+        for name, item in (shot.data.get("objects") or {}).items():
+            if item.get("shape") == "model":
+                raise Problem(f"objects.{name}", "Warp does not draw models from files. Draw the scene with ./run.sh, whose OpenGL renderer does")
         return self.draw(shot, action, args, revision)
 
     def capabilities(self):

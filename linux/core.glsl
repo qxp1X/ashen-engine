@@ -607,6 +607,7 @@ in vec2 wrap;
 in vec4 ink;
 out vec2 vWrap;
 out vec4 vInk;
+//// + facet
 #endif
 out vec3 vWorldPoint;
 out vec3 vNormal;
@@ -645,6 +646,7 @@ void main() {
 #if ASHEN_PAINT
     vWrap = wrap;
     vInk = vec4(pow(ink.rgb, vec3(2.2)), ink.a);
+//// + facets
 #endif
     vLightClip = view.sunMatrix * p;
     gl_Position = view.camera * p;
@@ -680,6 +682,7 @@ in vec4 vInk;
 uniform sampler2D paintMap;
 uniform vec4 paintColor, paintMatter, paintLight;
 uniform int coverage_; // samples a pixel
+//// + maps
 #endif
 #if !ASHEN_SCREEN
 uniform int seen; // 1: the picture without this surface is there to look at, for mirrors and glass
@@ -777,6 +780,7 @@ void main() {
     aglow = paintLight.rgb;
     // Thin things have one surface for both sides. Turn it to whoever looks.
     if (dot(n, facet) < 0.0) n = -n;
+//// + look
     if (paintLight.w > .5) {
         float solid = saturate(look.a);
         // Glass is clearest looked straight through, and turns to a mirror at a slant.
@@ -1034,6 +1038,42 @@ void main() {
     fragColor = vec4(rgb, mask);
 #endif
 }
+
+//// facet
+// Only a program for a model from a file holds this section and the three after it, where a line
+// with a plus and the name stands. Every other program is what it was without them.
+// Added 2026-12-25 by qxp1X, unofficial Linux work. It says so here, as the first lines go into every program.
+flat out int vFacet;
+
+//// facets
+    vFacet = gl_VertexID / 3;
+
+//// maps
+flat in int vFacet; // which triangle. Asked for the number OpenGL counts, llvmpipe of Mesa 26.0 reads wrap and ink as nothing
+uniform sampler2D paintFinish; // roughness, metal, and how much light creases let in
+uniform sampler2D paintNormal;
+uniform sampler2D paintGlow;
+uniform int paintBumps;        // 1: there is a normal map
+
+//// look
+    {
+        float finer = -.5 * log2(clamp(view.shutter.w, 1.0, 8.0));
+        vec3 made = texture(paintFinish, vWrap, finer).rgb;
+        roughness = clamp(made.r * paintMatter.x, .03, 1.0);
+        metalness = made.g * paintMatter.y;
+        crease = mix(1.0, made.b, paintMatter.z);
+        aglow *= texture(paintGlow, vWrap, finer).rgb;
+        if (paintBumps == 1) {
+            vec3 m = texture(paintNormal, vWrap, finer).xyz * 2.0 - 1.0;
+            m.y *= -paintMatter.w; // rows of a picture go down
+            m.z = max(m.z, .05);
+            // Which way the picture runs over the surface, from how both change to the next pixel.
+            vec2 ux = dFdx(vWrap), uy = dFdy(vWrap);
+            vec3 a = cross(py, n), b = cross(n, px), t = a * ux.x + b * uy.x, s = a * ux.y + b * uy.y;
+            float most = max(dot(t, t), dot(s, s));
+            if (most > 1e-20) n = normalize((t * m.x + s * m.y) * inversesqrt(most) * (dot(a, px) < 0.0 ? -1.0 : 1.0) + n * m.z);
+        }
+    }
 
 //// thick.frag
 // How much glass lies on the straight way through a pixel. Every face adds its distance, those
