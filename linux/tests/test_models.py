@@ -636,6 +636,33 @@ class ImportedModels(unittest.TestCase):
         self.assertGreater(centers[1] - centers[0], 10)
         self.assertEqual(centers[0], centers[2])
 
+    def test_secondary_parts_reuse_model_placement(self):
+        from ashen_core import Scene
+        from studio import models
+        from studio.scene import Shot, Surface
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        del doc["skins"]
+        doc["nodes"] = [dict(mesh=0, translation=[i,0,0]) for i in range(4)]
+        doc["scenes"][0]["nodes"] = list(range(4))
+        path.write_text(json.dumps(doc))
+        name, _ = models.take_in(path)
+        placement = dict(position=[1,-2,3], rotation=[18,30,65], scale=[.5,2,1], casts_shadow=False)
+        data = models.stage(name, ([-1,-.1,0],[4,.1,2]), dict(clip="slide", **placement))
+        data["materials"]["floor"]["emission"] = .15
+        shot = Shot(data)
+        for at in (0, .5):
+            scene, _ = shot.frame(at)
+            parts, _ = shot.models["model"].at(at, "slide")
+            self.assertEqual(len(scene.objects), 1+len(parts))
+            for actual, (_, mesh, transform) in zip(scene.objects[1:], parts):
+                ref = Scene().add(mesh, Surface("#ffffff", emission=.15), **placement)
+                self.assertIs(actual.material, scene.objects[1].material)
+                self.assertEqual(actual.material, ref.material)
+                self.assertFalse(actual.casts_shadow)
+                np.testing.assert_array_equal(actual.position, ref.transform @ transform[:3,3]+ref.position)
+                np.testing.assert_array_equal(actual.transform, ref.transform @ transform[:3,:3])
+
     def test_model_swarm_preserves_uvs_colors_and_shadow_membership(self):
         from ashen_core import Renderer
         from studio import models
