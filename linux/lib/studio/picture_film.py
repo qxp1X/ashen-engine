@@ -129,16 +129,22 @@ def extend(film):
     def one_each(name, local=True):
         """Two folders of the same name have a film each."""
         home, path = place(name, local), Path(name).expanduser()
-        if local and path.is_dir() and home != path.resolve() and "/" in name:
-            other = lambda p: film.read(p/NOTE).get("folder") not in (None, str(path.resolve()))
-            return next(p for p in (home, *(home.with_name(f"{home.name[:42]}-{k}") for k in range(2, 9999))) if not other(p))
+        if not (local and path.is_dir() and "/" in name) or (path/"film.json").is_file():
+            return home
+        folder = path.resolve()
+        if home == folder:  # no picture is there any more. Its film still is, and says so
+            return next((p.parent for p in sorted(film.FILMS.glob(f"*/{NOTE}")) if noted(film, p.parent).get("folder") == str(folder)), home)
+        home = next(p for p in (home, *(home.with_name(f"{home.name[:42]}-{k}") for k in range(2, 9999))) if noted(film, p).get("folder") in (None, str(folder)))
+        if any(p.is_symlink() for p in (film.FILMS.parent, film.FILMS, home, home/"film.json", home/NOTE, home/"pieces")):
+            raise Problem("film", "A link stands where the film should be")
         return home
 
     def told_apart(doc, change):
         """Changes by the names that the answers show: the second shot of one scene is "halo 2", and stays it."""
         items = [dict(item) for item in doc.get("shots", [])]
         for item, name in zip(items, called(items)):
-            if item.get("name", name) != name or "name" not in item and Path(str(item.get("scene"))).stem != name:
+            own = item.get("name") or Path(str(item.get("scene"))).stem
+            if own != name and re.fullmatch(film.SHOT["properties"]["name"]["pattern"], name):
                 item["name"] = name
             if isinstance(item.get("camera"), str) and any(isinstance(q, dict) and isinstance(q.get("camera"), dict) and name.lower().startswith(n.lower()) for n, q in change.items()):
                 item["camera"] = {"move": item["camera"]}  # so that its move is not lost under what is added to it
@@ -162,26 +168,32 @@ def extend(film):
     film.pictures_in, film.by_name, film.awake, film.place, film.advance = pictures_in, told_apart, few_at_once, one_each, go_on
 
 
+def noted(film, home):
+    """What a film knows of the folder it was made from."""
+    note = film.read(home/NOTE)
+    return note if isinstance(note, dict) else {}
+
+
 def _belongs(film, name):
     """The folder of a film and the folder of the pictures it was made from, or None for any other film."""
     path = Path(name).expanduser()
     home = film.place(name)
     if path.is_dir() and "/" in name and home != path.resolve():
         return home, path.resolve()
-    noted = film.read(home/NOTE).get("folder")
-    return home, Path(noted) if isinstance(noted, str) and Path(noted).is_dir() else None
+    folder = noted(film, home).get("folder")
+    return home, Path(folder) if isinstance(folder, str) and Path(folder).is_dir() else None
 
 
 def follow(film, home, folder):
     """Bring the list of a film up to its folder. Says what came and went."""
-    if any(p.is_symlink() for p in (home, home/"film.json", home/NOTE)):
+    if (home/NOTE).is_symlink():  # place() looked at the others
         raise Problem("film", "A link stands where the film should be")
     listed, now = home/"film.json", film.pictures_in(folder)[0]
     try:
         doc = json.loads(listed.read_text()) if listed.is_file() else {}
     except ValueError as exc:  # it is never written over
         raise Problem("film", f"{listed} is not JSON: {exc}") from None
-    note = film.read(home/NOTE)
+    note = noted(film, home)
     known = note.get("pictures") if note.get("folder") == str(folder) else None
     known = set(known) if isinstance(known, list) else {p.name for p in now}
     items = doc.get("shots", []) if isinstance(doc, dict) else []

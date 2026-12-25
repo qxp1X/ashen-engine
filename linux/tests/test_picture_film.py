@@ -188,12 +188,30 @@ class Folder(Bench):
         shots = self.listed()["shots"]
         self.assertEqual((shots[2]["seconds"], shots[2]["camera"]), (2, {"move": "into"}))
         self.assertEqual([bool(s.get("fade")) for s in shots], [True, False, False, False])
-        for n in (1, 2, 3, 4):
+        for n in (1, 2, 3, 4, 6):
             (self.photos/f"{n}.png").unlink()
         self.assertIn("Put them back", self.problem(self.follow))
+        self.assertEqual(list(self.photos.iterdir()), [])                       # and no film was begun among the pictures
         file.write_text("{")                                                    # it is never written over
         self.assertIn("is not JSON", self.problem(self.follow))
         self.assertEqual(file.read_text(), "{")
+
+    def test_a_link_or_a_strange_note_among_films_does_no_harm(self):
+        self.save("1.png", checks(RED))
+        home = self.folder/"films/Our-trip"
+        home.mkdir(parents=True)
+        mine = self.folder/"mine.json"
+        mine.write_text("[]")
+        for name in ("film.json", "pictures.json", "pieces"):
+            (home/name).symlink_to(mine)
+            with self.subTest(name):
+                self.assertIn("A link stands", self.problem(self.film.place, str(self.photos)))
+            (home/name).unlink()
+        self.assertEqual(mine.read_text(), "[]")
+        for text in ("[]", "5", "{", '{"folder": 7, "pictures": 7}'):
+            (home/"pictures.json").write_text(text)
+            with self.subTest(text):
+                self.assertEqual(self.own._belongs(self.film, "Our-trip"), (home, None))
 
     def test_two_folders_of_one_name_have_a_film_each(self):
         self.save("1.png", checks(RED))
@@ -215,6 +233,8 @@ class ByName(Bench):
         self.assertEqual(self.own.called(doc["shots"]), ["halo", "halo 2", "end"])
         self.assertEqual(self.film.by_name(doc, {"halo 2": {"seconds": 3}, "halo": None}), [{"name": "halo 2", "scene": "halo", "seconds": 3}, {"name": "end", "scene": "start"}])
         self.assertEqual([s["seconds"] for s in self.film.by_name(doc, {"halo": {"seconds": 5}})[:2]], [5, 2])
+        odd = {"shots": [{"scene": "a(1).json"}, {"scene": "a(1).json"}, {"scene": "halo"}]}      # a name that a list may not hold
+        self.assertEqual(self.film.by_name(odd, {"halo": {"seconds": 2}}), [*odd["shots"][:2], {"scene": "halo", "seconds": 2}])
         self.assertIn("halo, halo 2, end", self.problem(self.film.by_name, doc, {"stars": None}))
 
     def test_a_move_stays_when_something_is_added_to_it(self):
