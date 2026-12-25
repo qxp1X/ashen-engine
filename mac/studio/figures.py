@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 import re
 import shlex
+import warnings
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -369,12 +370,18 @@ def unlinked(here):
     if here.is_symlink() or here.is_dir() and any(p.is_symlink() for p in here.iterdir()): raise Problem("picture", "Use a local, unlinked takes/figures and takes/places directory")
 
 
+def begun(path, formats):
+    """A picture of which only the first bytes are read. Pillow would warn of a large one with its whole path, and opened() judges that itself."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", Image.DecompressionBombWarning); return Image.open(path, formats=formats)
+
+
 def opened(path, sent=False):
     """The picture in a file, upright. What its first bytes say about its size is judged before its dots are read.
     A path that was `sent` by a client opens nothing but the three kinds the guide names. No message holds more than the file's name."""
     if sent and path.suffix.lower() not in FILES: raise Problem("picture", "Pass the path of a PNG, JPEG or WebP picture")
     try:
-        with Image.open(path, formats=("PNG", "JPEG", "MPO", "WEBP") if sent else OPENS) as im:
+        with begun(path, ("PNG", "JPEG", "MPO", "WEBP") if sent else OPENS) as im:
             w, h = im.size
             if w*h > WHOLE: k = next((k for k in (2, 4) if w*h <= WHOLE*k*k), 8); im.draft("RGB", (w//k, h//k))        # a JPEG can be opened at a part of its size
             if im.size[0]*im.size[1] <= WHOLE:

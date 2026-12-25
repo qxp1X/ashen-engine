@@ -10,6 +10,7 @@ import struct
 import tempfile
 import unittest
 from unittest.mock import patch
+import warnings
 from zlib import crc32
 
 import numpy as np
@@ -203,6 +204,15 @@ class Figures(Bench):
             big[29:33] = struct.pack(">I", crc32(big[12:29]))
             with patch.object(Image.Image, "load", side_effect=AssertionError("opened")):
                 self.refused("Save it smaller", picture=file("big.png", bytes(big)))
+        # From 89 million dots on Pillow warns by itself, with the whole path. Here only our own words come, and elsewhere it still may.
+        big = bytearray(head(10000, 10000))+b"\0\0\1\0IDAT"
+        big[29:33] = struct.pack(">I", crc32(big[12:29]))
+        with warnings.catch_warnings(record=True) as said:
+            warnings.simplefilter("always")
+            self.refused("10,000 by 10,000 pixels", picture=file("wide.png", bytes(big)))
+            self.assertEqual([str(w.message) for w in said], [])
+            Image.open(self.folder/"wide.png").close()
+            self.assertEqual([w.category for w in said], [Image.DecompressionBombWarning])
         with patch.object(figures, "WHOLE", 300*300):
             doll().resize((800, 920)).save(self.folder/"photo.jpg", quality=90)
             self.assertEqual(figures.opened(self.folder/"photo.jpg").size, (200, 230))
