@@ -602,6 +602,8 @@ def _map_plan(here, jobs):
     # source even if its decoded pixels alone exceed a quarter of the budget.
     largest_bytes = -4*sizes[0][0]
     workers = max(1, min(8, ROOM // (4*largest_bytes)))
+    if not MAC and -sizes[0][0] > LARGE:
+        workers = 1                                     # while one is opened it is there twice, so those past 4096 by 4096 come one after another
     while pixels*4 > ROOM:
         # Reduce every tie together, even when the first would free enough.
         largest = -sizes[0][0]
@@ -630,12 +632,6 @@ def restore(here, saved, *, share=False):
 
     steps, workers = _map_plan(here, jobs)              # settled before any is opened
 
-    def large(job):
-        with Image.open(here/job[0]) as im:
-            return im.size[0]*im.size[1] > LARGE
-    # While one is opened it is there twice, so on Linux those past 4096 by 4096 come one after another.
-    workers = min(workers, HANDS if MAC or not any(map(large, jobs)) else 1)
-
     def one(job, times):
         with Image.open(here/job[0]) as im:
             if im.mode not in ("L", "LA", "RGB", "RGBA"):
@@ -646,7 +642,7 @@ def restore(here, saved, *, share=False):
         out.flags.writeable = False                     # materials that share it are drawn together
         return out
 
-    with ThreadPoolExecutor(workers) as pool:
+    with ThreadPoolExecutor(min(workers, HANDS)) as pool:
         read = list(pool.map(one, jobs, steps))
     # Also cover files replaced between the header pass and decode.
     while sum(a.nbytes for a in read) > ROOM:

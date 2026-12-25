@@ -1088,6 +1088,9 @@ class Costs(Bench):
             large, small = (paint.restore(self.folder, [dict(pictures=[name, name, None, None], numbers=[0.]*16)])[0].pictures[0] for name in ("large.png", "small.png"))
         self.assertEqual((large.shape, small.shape), ((2100, 2100, 4), (300, 300, 4)))
         self.assertEqual((large[5, 5].tolist(), asked), ([9, 99, 199, 255], [1, paint.HANDS]))
+        with patch.object(paint, "ROOM", 1 << 32), patch.object(paint, "ThreadPoolExecutor", side_effect=lambda n: (asked.append(n), real(n))[1]):
+            paint.restore(self.folder, [dict(pictures=["large.png", "small.png", None, None], numbers=[0.]*16)])
+        self.assertEqual(asked[2], 1)                      # not because the room is small
 
     def test_many_corners_at_one_point_keep_to_the_time(self):
         """Every round over them takes long, and there are sixty."""

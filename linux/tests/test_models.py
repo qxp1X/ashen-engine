@@ -104,7 +104,7 @@ class ImportedModels(unittest.TestCase):
             path.write_text(json.dumps(doc))
             name, saved = models.take_in(path, change={"keep_origin": True})
             if mode == "copies":
-                saved["meta"]["notes"].append("It repeats shapes with GPU instancing. Only one of each is here")
+                saved["source"]["reader"] = 13              # from before copies were read
                 (models.folder(name)/"model.json").write_text(json.dumps(saved))
                 with patch.object(models.model_, "read", wraps=models.model_.read) as read:
                     models.take_in(path)

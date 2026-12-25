@@ -171,11 +171,7 @@ def take_in(path, change=None, height=None, name=None):
     if height:
         own["height"] = height
     checked(own)
-    # Older optional instances were saved as one copy with this diagnostic.
-    # Refresh just those imports when their source is supplied again.
-    missing_copies = saved and any(note.startswith("It repeats shapes with GPU instancing.")
-                                   for note in saved.get("meta", {}).get("notes", ()))
-    if saved and not missing_copies and saved["format"] == FORMAT and saved["source"].get("reader", 1) == reader \
+    if saved and saved["format"] == FORMAT and saved["source"].get("reader", 1) == reader \
             and saved["source"]["mark"] == mark and saved["own"] == own and not change \
             and all(stamp(Path(p)) == m for p, m in saved["source"].get("beside", {}).items()):
         return name, saved
