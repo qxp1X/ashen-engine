@@ -16,7 +16,8 @@ passes in place of rays: ambient occlusion, reflections of what is on screen and
 for "gi", one diffuse bounce.
 
 Modified 2026-12-25 by qxp1X, unofficial Linux work: models from files with all their pictures, and
-pictures on panels without a graphics card too. A frame is fetched while the next one is prepared.
+pictures on panels without a graphics card too. A frame is fetched while the next one is prepared. The hair of sculptures has a
+program of its own.
 """
 from contextlib import ExitStack
 from hashlib import sha256
@@ -56,6 +57,8 @@ LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
 UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20)
 MAPS = dict(paintFinish=21, paintNormal=22, paintGlow=23)  # only in the programs of a model with such pictures
 PAINTED = "facet", "facets", "face", "kept"  # sections that every program with a picture holds, not only a model's
+HAIR = "along", "ribbon", "lifted", "turned", "fibre"  # and these only the program for the hair of a sculpture
+STRAND = -11  # its kind in the rows of flatten.py
 SRGB, PLAIN = 0x8C43, 0x8058  # what the numbers of a picture stand for: colours as they look, or shares
 
 
@@ -85,7 +88,7 @@ def sections(source, kind=()):
     return parts
 
 
-def stage_source(parts, stage, defines=None, model=False):
+def stage_source(parts, stage, defines=None, model=False, hair=False):
     text = parts["prelude"]
     if defines:
         # Defines must follow the version line, which opens the prelude.
@@ -98,7 +101,8 @@ def stage_source(parts, stage, defines=None, model=False):
             text += parts[name]
     # A program with pictures holds more sections. In every other one the lines that stand for them are not there.
     painted = bool(defines and defines.get("ASHEN_PAINT"))
-    text = re.sub(r"(?m)^//// \+ (\S+)\n", lambda m: parts[m[1]] if model or painted and m[1] in PAINTED else "", text + parts[stage])
+    held = lambda name: hair if name in HAIR else model or painted and name in PAINTED
+    text = re.sub(r"(?m)^//// \+ (\S+)\n", lambda m: parts[m[1]] if held(m[1]) else "", text + parts[stage])
     return text.replace("gl_PrimitiveID", "vFacet") if (model or painted) and stage == "surface.frag" else text
 
 
@@ -352,13 +356,14 @@ class Renderer:
 
     def _program(self, name, vertex=None, fragment=None):
         """One pass's program. "surface paint" is the surface with a picture on it and "surface model" one of a
-        model from a file, with all of its pictures. They are built when a scene has one."""
+        model from a file, with all of its pictures. "surface hair" draws the hairs of a sculpture. They are built
+        when a scene has one."""
         if name not in self.programs:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
             model = name.endswith(" model")
             defines = self._defines | dict(ASHEN_PAINT="paint" in name or model, ASHEN_MANY=name == "air" and self._samples > 1)
-            texts = stage_source(self._parts, vertex, defines, model), stage_source(self._parts, fragment, defines, model)
+            texts = [stage_source(self._parts, stage, defines, model, name.endswith(" hair")) for stage in (vertex, fragment)]
             try:
                 program = self.ctx.program(vertex_shader=texts[0], fragment_shader=texts[1])
             except gl.Error as exc:
@@ -486,7 +491,7 @@ class Renderer:
             sun = _Sun(low[casts].min(axis=0), high[casts].max(axis=0), spheres * casts[:, None], sizes / 3 * casts)
         geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny,
                                    paint=np.where(painted, owner, -1), paints=paints, spheres=spheres, sun=sun,
-                                   shades=casts & (clear < .5))
+                                   shades=casts & (clear < .5), hair=first[:, 11] == STRAND)
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
         self._still = None if now is None else ((shadows, now), [item.mesh for item in whole.objects], geometry)
         return geometry
@@ -602,6 +607,8 @@ class Renderer:
                 self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
                 for kind in kinds if name == "surface" else {" paint"} if wrap else ():
                     self._vaos[name+kind] = own(ctx.vertex_array(self._program(name+kind), content+wrap, skip_errors=True))
+            if geometry.hair.any():
+                self._vaos["surface hair"] = own(ctx.vertex_array(self._program("surface hair"), inputs["surface"], skip_errors=True))
         self._loaded = geometry
 
     @staticmethod
@@ -646,11 +653,15 @@ class Renderer:
                 if kind == " paint":
                     _set(program, "firstVertex", first)
                 self._vaos[name+kind].render(vertices=count, first=first)
-        plain = geometry.paint < 0
+        hair = geometry.hair & (name == "surface")
+        plain = (geometry.paint < 0) & ~hair
         if through and not plain.all():
             plain = plain | np.array([k >= 0 and not geometry.paints[k].veil for k in geometry.paint])
         for first, count in _runs(chosen & plain, geometry.starts, geometry.sizes, most):
             self._vaos[name].render(vertices=count, first=first)
+        if hair.any():
+            for first, count in _runs(chosen & hair, geometry.starts, geometry.sizes, most):
+                self._vaos["surface hair"].render(vertices=count, first=first)
 
     def _cast(self, geometry, chosen, light, fit=(1, 1, 0, 0)):
         for name in ("caster", "caster paint"):
@@ -778,7 +789,7 @@ class Renderer:
         def draw_view(target, size, values, mirror, chosen, *, seen=0, fresh=True):
             target.use()
             self.view_buffer.write(values.tobytes())
-            for name in ("sky", "surface", "surface paint", "surface model"):
+            for name in ("sky", "surface", "surface paint", "surface model", "surface hair"):
                 if name in programs:
                     _set(programs[name], "targetSize", size)
                     _set(programs[name], "seen", seen)

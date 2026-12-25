@@ -159,6 +159,35 @@ class Bones(unittest.TestCase):
         crossed = (np.diff(red.astype(int), axis=1) > 0).sum(1)
         self.assertGreater(np.median(crossed), 15)  # a row of the picture meets most of the hairs in view
 
+    def test_a_scene_without_hair_is_drawn_by_the_programs_it_always_had(self):
+        """One more line in a shader, even one that is never reached, moves pixels elsewhere by a level."""
+        from hashlib import sha256
+        from ashen_core import Renderer, renderer
+        from studio.direct import Stage
+        from studio.strands import ribbons
+        parts = renderer.sections(renderer.SOURCE.read_text(), ("film", "screen"))
+        said = sha256()
+        for stage in sorted({s for part in (renderer.PROGRAMS, renderer.EXTRA, renderer.FILM, renderer.SCREEN) for pair in part.values() for s in pair}):
+            for k in range(16):
+                defines = {f"ASHEN_{word}": k >> i & 1 for i, word in enumerate(("LINEAR", "FILM", "SCREEN", "MANY"))} | {"ASHEN_PAINT": 0}
+                text = renderer.stage_source(parts, stage, defines)
+                self.assertNotIn("//// +", text)
+                for name in renderer.HAIR:
+                    self.assertNotIn(parts[name].strip(), text)
+                said.update(text.encode())
+        # The programs of commit f58c4d2. This number changes only together with the pictures that everything is compared with.
+        self.assertEqual(said.hexdigest()[:32], "f1928fb3902da46cf57e55e57a0e2671")
+        lines = np.stack((np.zeros((9, 5)), np.linspace(-8, 8, 9)[:, None]+np.zeros(5), np.tile(np.linspace(-9, 9, 5), (9, 1))), 2)
+        for hair in (False, True):
+            s = Stage(0, 1)
+            s.camera((1, 0, 0), (0, 0, 0), 20)
+            s.add("sphere", "#8899aa", scale=.05)
+            if hair:
+                s.add(ribbons(lines, .1, np.ones((9, 3))*.5))
+            with Renderer(32, 32, samples=1) as r:
+                r.render(s.scene, s.view)
+                self.assertEqual("surface hair" in r.programs, hair)
+
 
 if __name__ == "__main__":
     unittest.main()
