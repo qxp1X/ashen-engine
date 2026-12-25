@@ -1,6 +1,8 @@
 # Ashen on Apple Silicon
 
-Work from the root of [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). [Feature index](FEATURES.md) · [Shot and MCP reference](STUDIO.md) · [Troubleshooting](MAC.md#troubleshooting)
+Modified 2026-12-25 by qxp1X, unofficial Linux work: where the Linux guide is and what works there.
+
+Work from the root of the checkout. On a Mac that is [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine), on Linux and WSL2 this fork, [qxp1X/ashen-engine](https://github.com/qxp1X/ashen-engine). [Feature index](FEATURES.md) · [Shot and MCP reference](STUDIO.md) · [Troubleshooting](MAC.md#troubleshooting)
 
 ## What did the user ask for?
 
@@ -9,7 +11,7 @@ Work from the root of [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-en
 - **A new idea** — reuse the checkout or complete setup first. Choose unspecified details creatively. Ask only when a missing decision blocks the shot.
 - **A revision** — start with the previous take’s `scene.json` or revision ID for JSON, or the working `shot.py` and its assets for Python. Recover quality and delivery settings from `receipt.json`. Save changes separately and keep the earlier take.
 
-Keep the original `Ashen Core/` and `Ashen Bridge/` kits intact. On Linux follow [the Linux guide](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md) and render with `--quality film` or `high`; the same commands and scenes work there, a hosted workspace without a GPU included. On Windows use [the Windows guide](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md). An agent that can run neither can supply source and a launch command. Claim a render only when you have its output.
+Keep the original `Ashen Core/` and `Ashen Bridge/` kits intact. On Linux and WSL2 follow [the Linux guide](https://github.com/qxp1X/ashen-engine/blob/main/LINUX.md) and render with `--quality film` or `high`; the same commands and scenes work there, a hosted workspace without a GPU included. On Windows use [the Windows guide](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md). An agent that can run neither can supply source and a launch command. Claim a render only when you have its output.
 
 ## Connect from any local agent
 
@@ -35,7 +37,7 @@ Check `./run.sh agent capabilities` or MCP `ashen_capabilities` for GPU support.
 | Music, sound effects or recordings | Add `--soundtrack auto` to a render or use `./run.sh agent score MOVIE` on a finished film. MCP uses `ashen_score` with the returned `take`. [Sound guide](SOUND.md) · [Original music](examples/ashen_theme.json) |
 | Original meshes, shaders or sample synthesis | Write a trusted Python file in a fresh folder. Review before executing, even for dry runs. [Short example](STUDIO.md#python-shots) · [Complete film](examples/observatory.py) |
 | Words on the picture | [`titles`](FILMS.md#titles) in a film, `s.title` in Python |
-| A sign, logo, poster or a screen that plays a movie | Use [`s.text` and `s.picture`](STUDIO.md#letters-and-pictures) in Python or the shapes `text` and `picture` in JSON. Any font on the Mac works by its name. Set `glow` to 1 for a screen. Start from [Titles](examples/titles.py). |
+| A sign, logo, poster or a screen that plays a movie | Use [`s.text` and `s.picture`](STUDIO.md#letters-and-pictures) in Python or the shapes `text` and `picture` in JSON. Any font on the computer works by its name. Set `glow` to 1 for a screen. Start from [Titles](examples/titles.py). |
 | Fields, crowds, waves or wind | Place copies with [`s.swarm`](STUDIO.md#swarms-and-cloth) and bend them on the GPU with the [`MOVE` hook](STUDIO.md#custom-metal). Give each kind of surface a whole-number `tag` so its shader stays small. Start from [Meadow](examples/meadow.py). |
 | A room lit by bulbs, tubes or spotlights, beams in the dust, a hologram or a ghost | Add [`lamps`](STUDIO.md#lamps) to the scene and `air` to its light. Their shadows need no flag. `--lighting gi` adds bounced light. See-through and glowing surfaces use the [`MATERIAL` hook](STUDIO.md#custom-metal) in Python with `--subframes 24`. |
 | A film of several shots, with music and titles | Run `./run.sh agent film NAME`, list the shots in its `film.json`, look at the sheet in `look`, do what `do` says, then run `next`. Repeat until `ready` is true and draw it with `--final`. It joins, scores, titles and watches the film for you and draws only what changed. Try `./run.sh agent film lightkeeper`. [Film guide](FILMS.md) |

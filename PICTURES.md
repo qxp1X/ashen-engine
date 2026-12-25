@@ -2,7 +2,9 @@
 
 [Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Characters](CHARACTERS.md)
 
-Give Ashen a drawing or photo. Everything runs on the Mac. Nothing is uploaded and no other model is used.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: what differs on Linux.
+
+Give Ashen a drawing or photo. Everything runs on your computer. Nothing is uploaded and no other model is used. On Linux you draw round the people and things of a whole scene yourself. [What else differs there](LINUX.md#figures-and-places-from-pictures)
 
 | The picture shows | It becomes | Try |
 | --- | --- | --- |
@@ -114,6 +116,8 @@ The engine sees one side. The front and a turned view follow the picture closely
 ./run.sh agent bring FOLDER
 ```
 
+This needs a Mac.
+
 Put pictures of one person or character from different sides in a folder and pass the folder. Ashen works out the shape, wears your pictures on it and gives it joints. From each side you photographed or drew, it looks like that picture. The figure is one solid thing in one coat of color, so nothing jumps or changes as a camera goes round it. A person gets a real face in the round, with its nose, cheeks and jaw fitted to all your pictures at once. A set of eight takes about 40 seconds on an M5 Max.
 
 The sheet in `look` shows your pictures, the figure from the same sides under them, a full turn of the body and the head, and the figure in motion.
@@ -147,7 +151,7 @@ Name each picture by its side, in degrees.
 - To change one thing, have the tool edit a picture you have instead of drawing a new one. That keeps the angle and the face.
 - A badge or pocket on one sleeve belongs in every picture that shows this sleeve, and at the same height.
 
-Use it like any other figure, with the moves in the table above. Everything stays on your Mac. The figure and its pictures are kept in `takes/figures`.
+Use it like any other figure, with the moves in the table above. Everything stays on your computer. The figure and its pictures are kept in `takes/figures`.
 
 With 8 pictures, close shots can show smudges on the cheeks, a line across the top of the hair and a loose flap under an arm. A set of 30 with close pictures of the head came out cleaner. What nobody photographed is filled in from what is next to it. Fingers move as one hand, and the face keeps the expression of the pictures. When an arm goes up, the cloth under it shows a plain color. Arms that hang against the body in every picture come out thick when they lift, so hold them out. Light that changes from picture to picture leaves patches, most of all on smooth white things such as a robot.
 

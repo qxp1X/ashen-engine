@@ -1,4 +1,8 @@
-# What can Ashen make on a Mac?
+# What can Ashen make?
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: what works on Linux.
+
+Written by embw_l0x for the Mac. On Linux and WSL2 the same commands work, except for ray tracing, the `cinema`, `master` and `quick` presets, HDR, MetalFX, finding people in a picture and figures from pictures of several sides. [What differs on Linux](LINUX.md#what-differs-from-the-mac)
 
 [Set up once](ONBOARDING.md) · [Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Troubleshooting](MAC.md#troubleshooting)
 
@@ -70,7 +74,7 @@ For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent
 | [Figures from pictures](PICTURES.md) | `figure` in JSON or `s.bring()` in Python. Fourteen moves that add up, single joints with `pose`, and the light of the picture or of the scene. |
 | [Sculptures](SCULPTING.md) | `sculpture` in JSON or `s.sculpt()` in Python. Solid shapes from plain strokes with skin, eyes, hair, fur, hanging cloth, scales and hard edges. Bones are found from the strokes, so it takes the same `do`, `pose` and `life` as a figure. |
 | [Models from other programs](MODELS.md) | `model` in JSON or `s.model()` in Python. Clips that follow or blend into each other, face shapes, single bones with `pose`, crowds, and materials you can set by name. |
-| [Letters and pictures](STUDIO.md#letters-and-pictures) | `text` and `picture` in JSON, `s.text()` and `s.picture()` in Python. Any font on the Mac with depth and a bevel, whole or letter by letter. Prints, see-through logos, and screens with `glow` that play a movie. Words over the picture with `s.title()`. |
+| [Letters and pictures](STUDIO.md#letters-and-pictures) | `text` and `picture` in JSON, `s.text()` and `s.picture()` in Python. Any font on the computer with depth and a bevel, whole or letter by letter. Prints, see-through logos, and screens with `glow` that play a movie. Words over the picture with `s.title()`. |
 | Shapes and scenery | `sphere`, `ring`, `box`, `cylinder`, `terrain`, `city`, `sparks`, `mug`, `carrier`, `key`, `bottle`, `pool`, `spray`, `reeds`, `dust`, `smoke`. Use `tube` on rings, `count` for populations and `seed` for repeatability. Check `./run.sh agent describe object shape`. |
 | Custom models | Python `s.mesh` for indexed triangles. Pass reusable Core meshes to `s.add`. Use `lathe` for turned profiles, `prism` for extrusions and `Mesh` for custom normals. |
 | Materials and water | Hex color, roughness, metallic, grain, emission, reflection, [transmission, thickness, brush](OPTICS.md) and shadow casting. Metal and glass show what is around them in every preset. Use `light.reflection_z` with a reflective surface or Python `s.water()` for one level of water or wet floor, sharp or blurred by its `roughness`. |

@@ -1,5 +1,7 @@
 # Make a whole film
 
+Modified 2026-12-25 by qxp1X, unofficial Linux work: what works on Linux.
+
 [Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Sound](SOUND.md)
 
 A film is a list of shots. Ashen draws each one, joins them, adds music, effects and titles, watches the result from start to end and tells you what a person would notice. You decide what it looks like.
@@ -109,7 +111,7 @@ Shots that share a set can share its code. A shot can `import` any Python file t
 "titles": [{"text": "THE LIGHTKEEPER", "place": [0.5, 0.86], "size": 0.042, "font": "Futura Medium", "spacing": 0.32, "at": 1.4, "seconds": 3.2, "fade": 0.8}]
 ```
 
-They lie on the finished picture, sharp at any size. `place` is `center`, `top`, `bottom left` and so on, or `[x, y]` from 0 to 1 from the top left. `size` is the height of a capital as a share of the picture. Any font on the Mac works by its name, and `\n` starts a line. `shade` is the soft dark behind the letters, 0 for none. In a Python shot, `s.title("Words", "bottom left", opacity=...)` does the same for one frame. For letters that stand in the scene, use [`s.text`](STUDIO.md#letters-and-pictures).
+They lie on the finished picture, sharp at any size. `place` is `center`, `top`, `bottom left` and so on, or `[x, y]` from 0 to 1 from the top left. `size` is the height of a capital as a share of the picture. Any font on the computer works by its name, and `\n` starts a line. `shade` is the soft dark behind the letters, 0 for none. In a Python shot, `s.title("Words", "bottom left", opacity=...)` does the same for one frame. For letters that stand in the scene, use [`s.text`](STUDIO.md#letters-and-pictures).
 
 ## What it notices
 
@@ -145,7 +147,7 @@ Call `ashen_film` with `{"film": "harbor"}` and follow `next`. The sheet comes b
 
 ## Good to know
 
-- Films work the same on [Linux](LINUX.md), with the fonts of that computer.
+- Films work the same on [Linux](LINUX.md#films-and-titles), with the fonts of that computer. A [folder of pictures](LINUX.md#a-film-from-a-folder-of-pictures) becomes a film there too, but nobody in the pictures is found by itself.
 - Up to five helpers draw at once, each a process of its own. `--stop` ends them and keeps what is finished. They end by themselves when the film is done.
 - Pieces are kept in the film's `pieces` folder. Delete that folder to win the space back. The film can be drawn again from its shots.
 - The finished sound is set to about −14 LUFS, where most sites play films.
