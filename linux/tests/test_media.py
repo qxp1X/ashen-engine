@@ -110,6 +110,23 @@ class Trimmed(Fresh):
                     media.join([path], self.folder / "joined.mkv")  # Matroska cannot hide them
             self.assertEqual(list(self.folder.glob("joined*")), [])
 
+    def test_a_first_clip_that_starts_before_zero_lasts_as_long_as_it_is_seen(self):
+        """join() refuses a trimmed clip where FFmpeg marks its hidden frames. Without the marks they only start before zero,
+        and what is hidden must not become a pause before the next clip."""
+        usual = Path.write_text
+        for path, _ in self.clips():
+            if not path.name.startswith("start"):
+                continue
+            lists = []
+            def write(file, text, *more, **options):
+                lists.append(text)
+                return usual(file, text, *more, **options)
+            with self.subTest(path.name), patch.object(media, "HIDDEN", media.re.compile(b"(?!)")):
+                self.assertAlmostEqual(media._probe(path)[0][1][0], -.5, delta=.001)
+                with patch.object(Path, "write_text", write):
+                    media.join([path, self.whole], self.folder / f"joined-{path.name}")
+                self.assertEqual(lists, [f"ffconcat version 1.0\nfile '{path}'\nduration 1.500000\nfile '{self.whole}'\nduration 2.000000\n"])
+
     def test_hidden_sound_does_not_make_a_clip_trimmed(self):
         """An AAC track starts with a packet that nobody hears. It carries the same mark."""
         loud = self.folder / "loud.mp4"
