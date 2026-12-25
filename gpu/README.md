@@ -1,6 +1,6 @@
 # Ashen Core on NVIDIA GPUs
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: what the Linux OpenGL launcher draws.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: what the Linux OpenGL launcher draws, what stops here with a message, and how far the two pictures are apart.
 
 Run Core 0.1.0rc6 scenes, Python shots or the data-only Studio tools on a CUDA worker. The backend uses [NVIDIA Warp](https://pypi.org/project/warp-lang/1.20.1/) and runs without a desktop or window server. The existing Mac launcher, Bridge and both upstream release trees remain separate.
 
@@ -41,7 +41,22 @@ For a trusted local [Python shot](../STUDIO.md#python-shots), use `python -I -B 
 2. Warp builds a triangle acceleration structure on the selected device. The ray kernel evaluates direct light, shadow visibility, material highlights, procedural sky, fog and one planar reflection. Choose 1, 2 or 4 spatial samples per pixel. Ray shadows ignore the Metal shadow-map resolution.
 3. The renderer returns RGB8 to Studio for image output or streaming through FFmpeg. A higher sample count can soften jagged edges. Detail and realism still depend on geometry, animation, lighting and the shader.
 
-Use the standard SDR preset at all sizes, including 4K. The CLI and MCP expose samples and geometry options for this backend. Use the [Linux OpenGL backend](../LINUX.md#quality) for Film and High, or the Mac launcher for Film, Cinema, Master, MetalFX and HDR. This backend implements its own shading. Metal-specific `COMMON`, `SKY`, `MOVE`, `MATERIAL`, `SURFACE` and `POST` hooks require the Mac or Linux OpenGL launcher. The two renderers can produce different images. Generated characters get plain matte materials, glass draws as a solid surface, area lights fall back to the sun direction, and lamps, smoke and focus are left out. Bridge is outside the CUDA port. For pictures, solid letters, models, sculptures and [whole films](../FILMS.md) use the Linux OpenGL launcher or a Mac.
+Use the standard SDR preset at all sizes, including 4K. The CLI and MCP expose samples and geometry options for this backend. Use the [Linux OpenGL backend](../LINUX.md#quality) for Film and High, or the Mac launcher for Film, Cinema, Master, MetalFX and HDR. This backend implements its own shading. Metal-specific `COMMON`, `SKY`, `MOVE`, `MATERIAL`, `SURFACE` and `POST` hooks require the Mac or Linux OpenGL launcher. The two renderers can produce different images. Generated characters get plain matte materials, glass draws as a solid surface, area lights fall back to the sun direction, and smoke and focus are left out. A scene with `lamps`, a picture, a place or a model from a file, and a shot with shader hooks, stop with a message. Bridge is outside the CUDA port. For pictures, solid letters, models, sculptures and [whole films](../FILMS.md) use the Linux OpenGL launcher or a Mac.
+
+## How it differs from the OpenGL picture
+
+Pixel edges, the planar reflection and the colours of painted figures follow the Linux OpenGL renderer in `standard`. Its metal and mirrors that show the scene, light from an area, glass and smoke are not here. Mean difference at 640 x 360 with 4 samples, in steps of 255:
+
+| Example | Difference |
+| --- | --- |
+| `person`, `windwalk` | 0.4 |
+| `keyfall` | 1.0 |
+| `shallows` (water, smoke left out) | 2.7 |
+| `start` | 5.5 |
+| `halo` (metal) | 20 |
+| `glass` (glass and an area light) | 23 |
+
+Finish a film with the renderer you started with.
 
 ## Reusing geometry
 
