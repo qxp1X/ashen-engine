@@ -15,7 +15,8 @@ light like the Metal renderer. lighting="reflections" and "gi" use screen-space
 passes in place of rays: ambient occlusion, reflections of what is on screen and,
 for "gi", one diffuse bounce.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: pictures without a graphics card.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: pictures without a graphics card, and the hair and the skin of
+sculptures have programs of their own.
 """
 from contextlib import ExitStack
 from functools import lru_cache
@@ -31,7 +32,7 @@ import moderngl as gl
 import numpy as np
 
 from gl import create_standalone_context, describe
-from studio.flatten import BATCH, flatten
+from studio.flatten import BATCH, STRAND, flatten
 from .scene import Camera, Scene, unit, vector, view_matrix
 
 # How the sun's maps follow the camera is worked out in one place, for the Mac and here.
@@ -55,6 +56,8 @@ ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
 UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20,
              finishMap=21, normalMap=22, glowMap=23, paletteMap=24)
+# Sections of core.glsl that only the program for the hair or for the skin of a sculpture holds.
+LIVING = {" hair": ("along", "ribbon", "lifted", "turned", "fibre"), " skin": ("home", "stays", "rest", "flesh", "alike", "lives")}
 GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT = 33071, 33648
 FACET = "flat in uint vTriangle;"  # only in programs with pictures
 PAINT_MAPS = ("paintMap", "finishMap", "normalMap", "glowMap")
@@ -69,7 +72,7 @@ def sections(source, kind=()):
         source = source.decode()
     parts, name, lines = {}, None, []
     for line in source.splitlines():
-        match = re.match(r"^//// (\S+)\s*$", line)
+        match = re.match(r"^//// (\S+)\s*$", line)  # "//// + name" is not one: it stands in a section for another
         if match:
             if name:
                 parts[name] = "\n".join(lines) + "\n"
@@ -89,7 +92,7 @@ def sections(source, kind=()):
     return parts
 
 
-def stage_source(parts, stage, defines=None):
+def stage_source(parts, stage, defines=None, living=()):
     text = parts["prelude"]
     if defines:
         # Defines must follow the version line, which opens the prelude.
@@ -100,7 +103,8 @@ def stage_source(parts, stage, defines=None):
     for name in SHARED.get(stage, ()):
         if not (name in ("trace", "looking") and stage == "surface.frag" and defines and defines["ASHEN_SCREEN"]):
             text += parts[name]
-    text += parts[stage]
+    # In every program but its own, the line that stands for a section of hair or skin is not there.
+    text = re.sub(r"(?m)^//// \+ (\S+)\n", lambda m: parts[m[1]] if m[1] in living else "", text + parts[stage])
     if stage == "surface.frag" and defines and defines.get("ASHEN_PAINT") and FACET in text:
         # Asked for the number OpenGL counts, llvmpipe of Mesa 26.0 reads the picture's places and colors as nothing.
         # The vertex shader counts too, from the start of the buffer instead of the draw.
@@ -780,7 +784,8 @@ class Renderer:
         return depth
 
     def _program(self, name, vertex=None, fragment=None):
-        """One pass's program. "surface paint" is the surface with a picture on it, built when a scene has one."""
+        """One pass's program. "surface paint" is the surface with a picture on it, "surface hair" and "surface skin" are
+        those of a sculpture. They are built when a scene has one."""
         if name not in self.programs:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
@@ -789,7 +794,8 @@ class Renderer:
                 defines["ASHEN_TOP_DOWN"] = True
                 if self._linear and self._subframes == 1:
                     defines["ASHEN_SINGLE_LINEAR"] = True
-            texts = stage_source(self._parts, vertex, defines), stage_source(self._parts, fragment, defines)
+            living = LIVING.get(name.removeprefix("surface"), ())
+            texts = [stage_source(self._parts, stage, defines, living) for stage in (vertex, fragment)]
             try:
                 program = self.ctx.program(vertex_shader=texts[0], fragment_shader=texts[1])
             except gl.Error as exc:
@@ -959,7 +965,8 @@ class Renderer:
         key = stamp, shadows
         if stamp is not None and self._geometry_key == key:
             return self._packed
-        if any(hasattr(item.mesh, "rest") for item in scene.objects):
+        whole = [item.mesh for item in scene.objects]
+        if any(hasattr(mesh, "rest") for mesh in whole):
             from .deform import pose_scene
             scene = pose_scene(scene)
         vertices = flatten(scene, False, self._local, optics=True)[0]
@@ -1015,6 +1022,21 @@ class Renderer:
             shiny &= ~painted
             metallic = np.array([p is not None and p.numbers[5] > 0 for p in paints], bool)
             shiny |= metallic[owner]
+        # 1 for the hair and 2 for the skin of a sculpture. Skin remembers where it is on the body at rest.
+        living = rest = None
+        if any(hasattr(item.mesh, "surface") for item, _ in items):
+            kind = first[:, 11]
+            living = np.where(kind == STRAND, 1, 0)+np.where((kind > -9.6) & (kind < -8.5), 2, 0)
+            if (living == 2).any():
+                rest = np.zeros((int((starts+sizes)[living == 2].max()), 3), "f4")
+                start = 0
+                for (item, count), size, own in zip(items, each, whole):
+                    end = start+count*size
+                    if size and end <= len(rest) and hasattr(item.mesh, "surface") and -9.6 < vertices[start, 11] < -8.5:
+                        home = getattr(own, "rest", own)
+                        rest[start:end].reshape(count, size, 3)[:] = home.positions if home.corners is None else home.positions[home.corners]
+                    start = end
+            living = living if living.any() else None
         # The later passes of the screen-space modes light what is behind glass, so it casts no shadow there.
         casts = (first[:, 15] >= 0) & shadows & ~(glass & bool(self._screen))
         # Plain objects and swarm copies have one finish per part. Hooks
@@ -1035,7 +1057,7 @@ class Renderer:
         geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny,
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
                                    caster_paint=caster_paint, spheres=spheres, sun=sun,
-                                   shades=casts & (clear < .5))
+                                   shades=casts & (clear < .5), living=living, rest=rest)
         geometry.errors = None if self._custom else _position_errors(items, each, vertices)
         geometry.corrected = geometry.errors is not None
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
@@ -1207,11 +1229,17 @@ class Renderer:
             for name, content in inputs.items():
                 content += correction
                 self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
+                if name == "surface" and geometry.living is not None:
+                    if (geometry.living == 1).any():
+                        self._vaos["surface hair"] = own(ctx.vertex_array(self._program("surface hair"), content, skip_errors=True))
+                    if geometry.rest is not None:
+                        home = [(own(ctx.buffer(geometry.rest)), "3f", "rest")]
+                        self._vaos["surface skin"] = own(ctx.vertex_array(self._program("surface skin"), content+home, skip_errors=True))
                 if wrap and (name == "surface" or geometry.caster_paint is not None):
                     self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+wrap, skip_errors=True))
         # A cached pose reuses these GPU buffers. Only the draw ranges,
         # materials and lighting bounds are needed on the CPU from here.
-        geometry.vertices = geometry.extra = geometry.palette = None
+        geometry.vertices = geometry.extra = geometry.palette = geometry.rest = None
         self._loaded = geometry
         geometry.errors = None
 
@@ -1280,6 +1308,11 @@ class Renderer:
             if bridgeable is not None:
                 # Even a culled cutout must never fill a gap as solid geometry.
                 bridgeable = bridgeable & plain
+        if name == "surface" and geometry.living is not None:
+            for k, kind in enumerate(LIVING, 1):
+                for first, count in _runs(chosen & (geometry.living == k), geometry.starts, geometry.sizes):
+                    self._vaos[name+kind].render(vertices=count, first=first)
+            chosen = chosen & (geometry.living == 0)
         limit = 48 if bridgeable is not None else 0
         for first, count in _runs(chosen, geometry.starts, geometry.sizes, limit, bridgeable):
             self._vaos[name].render(vertices=count, first=first)
@@ -1577,7 +1610,7 @@ class Renderer:
         def draw_view(target, size, values, mirror, chosen, *, seen=0, fresh=True):
             target.use()
             self.view_buffer.write(values.tobytes())
-            for name in ("sky", "surface", "surface paint"):
+            for name in ("sky", "surface", "surface paint", *map("surface".__add__, LIVING)):
                 if name in programs:
                     _set(programs[name], "targetSize", size)
                     _set(programs[name], "seen", seen)

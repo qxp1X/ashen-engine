@@ -252,6 +252,8 @@ vec3 onScreen(vec3 y) {
 #endif
 }
 
+//// + along
+//// + flesh
 // Generated characters store local millimetres or iris coordinates in finish.xy.
 // Translated from figureSurface in mac/metal/Core.metal. The surface keeps its
 // finished base colour in albedo for the light that arrives from all around.
@@ -322,6 +324,8 @@ vec3 figureSurface(inout vec3 albedo, vec3 finish, vec3 n, vec3 v, vec3 light,
     } else if (part == 7) {
         spec = vec3(0.0);
     }
+//// + fibre
+//// + lives
     albedo = base;
     return lit * sun * (base * diffuse + spec * saturate(3.0 * nl)) + extra;
 }
@@ -756,6 +760,7 @@ flat out uint vTriangle;
 out vec2 vWrap;
 out vec4 vInk;
 #endif
+//// + home
 out vec3 vCameraPoint;
 out vec3 vNormal;
 out vec3 vAlbedo;
@@ -771,6 +776,7 @@ centroid out vec4 vLightClip;
 void main() {
     vec3 at = point, facing = normal, tint = albedo;
     float glow = emission;
+//// + ribbon
     {
         // Attributes are read-only. Give a hook copies under the same names.
         vec3 normal = facing, albedo = tint;
@@ -791,6 +797,7 @@ void main() {
     vTag = tag;
     vOptics = optics;
     vLocal = local;
+//// + stays
 #if ASHEN_PAINT
     vTriangle = uint(gl_VertexID) / 3u;
     vWrap = wrap;
@@ -801,6 +808,7 @@ void main() {
 }
 
 //// surface.frag
+//// + rest
 in vec3 vCameraPoint;
 in vec3 vNormal;
 in vec3 vAlbedo;
@@ -861,6 +869,7 @@ void main() {
         // An offset along the sculpted normal reduces self-shadow speckle on
         // features whose thickness is close to a single shadow-map texel.
         lightClip += view.sunMatrix * vec4(normalize(vNormal) * .0013, 0.0);
+//// + lifted
         lightClip.z -= .0014 * 2.0 / sunDeep();
     }
 #if ASHEN_PAINT
@@ -902,6 +911,7 @@ void main() {
     vec3 n = normalize(vNormal);
     vec3 eyeVector = coreLocalEye() - vCameraPoint;
     vec3 v = normalize(eyeVector);
+//// + turned
     bool smoke = vFinish.z > 1.5;
     if (smoke) {
         // Resolve overlapping puffs by stochastic coverage. Stable screen
@@ -1008,6 +1018,7 @@ void main() {
 #endif
     // A figure brought from a picture keeps the picture's own light.
     if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) { unlit = true; base = onScreen(vAlbedo); }
+//// + alike
     // ASHEN_MATERIAL
     if (clear > 0.0 && coreShuffle(fragIn.position.xy, view.shutter.z) < clear) discard;
     CoreEmitter emitter = coreEmitter(vCameraPoint);
@@ -1272,6 +1283,204 @@ void main() {
     fragColor = vec4(rgb, mask);
 #endif
 }
+
+//// along
+// Only the program for hair holds this section and the four after it. It draws the hairs of a sculpture and
+// nothing else. Added 2026-12-25 by qxp1X, unofficial Linux work.
+vec3 along; // the way a hair runs, which it has in place of a normal
+
+//// ribbon
+    // A hair is a flat ribbon with its direction for a normal and half its width in finish.y. The light sees it as it
+    // lies. For the eye it turns, and from afar it is at least a part of a pixel wide, a line and not a row of dots.
+    vec3 side = normalize(cross(normal, abs(normal.z) < .95 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0)));
+    at -= side * finish.y;
+    vec3 here = at - view.cameraOrigin.xyz;
+    mat4 seen_ = view.localCamera;
+    float deep = dot(vec4(here, 1.0), vec4(seen_[0].w, seen_[1].w, seen_[2].w, seen_[3].w));
+    float pixel = 2.0 * abs(deep) / (length(vec3(seen_[0].y, seen_[1].y, seen_[2].y)) * view.viewportAndFlags.y);
+    at += normalize(cross(normal, view.localEyeAndPlane.xyz - here)) * finish.y * clamp(.35 * pixel / max(abs(finish.y), 1e-7), 1.0, 2.6);
+
+//// lifted
+    // A hair has no side to be lifted from, so look a little closer to the light.
+    lightClip += view.sunMatrix * vec4(view.directionAndPower.xyz * .004 - normalize(vNormal) * .0013, 0.0);
+
+//// turned
+    along = n;
+    n = normalize(v - along * dot(along, v) + n * 1e-4);
+
+//// fibre
+    // A thin round fibre: it is bright where light crosses it, whichever way it faces. The first shine has
+    // the colour of the light and sits a little towards the root, the second that of the hair, towards the tip.
+    float tl = dot(along, light), th = dot(along, h);
+    float across = sqrt(max(0.0, 1.0 - tl * tl)), one = th + .06, two = th - .09;
+    float shone = .35 + .65 * saturate(.5 + .5 * nl);
+    diffuse = vec3(.62 * across * shone);
+    spec = shone * across * (.045 * exp(-one * one * 90.0) + .55 * base * exp(-two * two * 26.0));
+    albedo = base;
+    return lit * sun * (base * diffuse + spec) + base * .10 * rim * sun;
+
+//// home
+// Only the program for skin holds this section and the five after it. Skin finds its pores by where it is on the body
+// at rest, so they stay on it however it bends. The relief, the colours and the shine are embw_l0x's, translated from
+// living() in mac/metal/Core.metal, in the light that does not need rays.
+// Added 2026-12-25 by qxp1X, unofficial Linux work.
+in vec3 rest;
+out vec3 vRest;
+
+//// stays
+    vRest = rest;
+
+//// rest
+in vec3 vRest;
+
+//// flesh
+// The nearest of the points scattered through space, one to a unit cube, how far the next one is, and two numbers of its own.
+struct SkinCell { float near, next, dice, other; };
+SkinCell skinCell(vec3 p) {
+    vec3 low = floor(p - .5);
+    SkinCell c = SkinCell(9.0, 9.0, 0.0, 0.0);
+    for (uint i = 0u; i < 8u; ++i) {
+        vec3 at = low + vec3(float(i & 1u), float(i >> 1u & 1u), float(i >> 2u));
+        uvec3 k = uvec3(ivec3(at));
+        uint h = k.x * 73856093u ^ k.y * 19349663u ^ k.z * 83492791u;
+        h ^= h >> 15u; h *= 2246822519u; h ^= h >> 13u; h *= 3266489917u; h ^= h >> 16u;
+        uint g = h * 1664525u + 1013904223u;
+        g ^= g >> 14u;
+        vec3 d = at + .5 + (vec3(h & 1023u, h >> 10u & 1023u, h >> 20u & 1023u) / 1023.0 - .5) * .82 - p;
+        float far = dot(d, d);
+        if (far < c.near) c = SkinCell(far, c.near, float(g & 4095u) / 4095.0, float(g >> 12u & 4095u) / 4095.0);
+        else c.next = min(c.next, far);
+    }
+    c.near = sqrt(c.near);
+    c.next = sqrt(c.next);
+    return c;
+}
+
+vec3 bumped(vec3 n, vec3 p, float height) { // a height in metres turns the normal
+    vec3 px = dFdx(p), py = dFdy(p), r1 = cross(py, n), r2 = cross(n, px);
+    float det = dot(px, r1);
+    vec3 g = sign(det) * (dFdx(height) * r1 + dFdy(height) * r2);
+    return normalize(abs(det) * n - g);
+}
+
+float lobe(float nh, float nv, float nl, float a) { // GGX with its shadowing, times pi
+    float a2 = a * a, d = nh * nh * (a2 - 1.0) + 1.0, k = a * .5;
+    return a2 / (d * d) * .25 / ((nv * (1.0 - k) + k) * (nl * (1.0 - k) + k));
+}
+
+struct Flesh { vec3 shining; float film, gloss, down, wet, far; } skin_; // what the light needs to know of this place
+
+void flesh(inout vec3 base, inout vec3 n, vec3 v, vec3 p, vec3 rest, vec3 finish) {
+    // What this place is like, and the whole numbers that hold for the whole body. told() in clay.py packs them.
+    uvec2 whole = uvec2(max(finish.xy, 0.0) * .25);
+    vec2 place = finish.xy - 4.0 * vec2(whole);
+    float open = place.x, lined = place.y;
+    float oily = float(whole.x & 15u) * (2.0 / 15.0), size = float(whole.x >> 4u & 15u) * (2.0 / 15.0);
+    float freckled = float(whole.x >> 8u & 15u) / 15.0, old = float(whole.y & 15u) / 15.0;
+    float wet = smoothstep(.22, .62, (-finish.z - 9.0) * 2.5), sun = saturate((finish.z + 9.0) * 2.4), dry = 1.0 - wet;
+    vec3 home = rest * 1000.0; // millimetres on the body at rest, and nobody has the marks of another
+    vec3 own = vec3(dot(home, vec3(.36, .48, -.8)), dot(home, vec3(-.8, .6, 0.0)), dot(home, vec3(.48, .64, .6))) +
+               float(whole.y >> 4u) * vec3(37.7, 91.3, 53.9);
+    float foot = max(length(dFdx(home)), length(dFdy(home))) / min(2.0, sqrt(max(1.0, view.shutter.w)));
+    // Pores, the net of furrows between them and the creases that movement leaves. Each goes before it is too small to see.
+    float fine = 1.0 - smoothstep(.07, .34, foot), mid = 1.0 - smoothstep(.22, .9, foot), broad = 1.0 - smoothstep(.8, 3.0, foot);
+    float height = 0.0, pit = 0.0, crease = 0.0, net = 0.0;
+    if (mid > 0.0) {
+        vec3 bend = vec3(coreGrain(home * .45), coreGrain(home * .45 + 31.0), coreGrain(home * .45 + 67.0)) - .5;
+        if (fine > 0.0) {
+            SkinCell mesh = skinCell((home + bend * .5) * 2.3 + bend.zxy * .6);
+            float furrow = 1.0 - smoothstep(0.0, .52, mesh.next - mesh.near);
+            net = furrow - .4;
+            SkinCell hole = skinCell(own * 1.32 + bend * .35);
+            float wide = max(1e-3, (.10 + .20 * hole.dice) * (.55 + .65 * open) * size * 1.32);
+            pit = (1.0 - smoothstep(wide * .25, wide, hole.near)) * smoothstep(.02, .30, open * (.55 + hole.dice));
+            height -= fine * dry * (.017 * (1.0 + .9 * old) * furrow + .095 * min(open * size, 1.6) * (.4 + .6 * hole.dice) * pit);
+            height += fine * dry * .007 * (coreGrain(home * 7.0) - .5);
+        }
+        vec3 way = home * vec3(.13, .13, 1.05) + bend * vec3(.7, .7, 1.5);
+        float a = 1.0 - abs(2.0 * coreGrain(way) - 1.0), b = 1.0 - abs(2.0 * coreGrain(way * 2.3 + 19.0) - 1.0);
+        a *= a; a *= a; b *= b; b *= b;
+        crease = dry * lined * (a * a * (.35 + 1.1 * old) + .45 * b * b * (.5 + old));
+        height -= mid * .060 * crease;
+        if (lined > .8) { // folds over a joint
+            float d = 1.0 - abs(2.0 * coreGrain(way * .42 + 43.0) - 1.0);
+            d *= d; d *= d * d; d *= dry * smoothstep(.8, 1.25, lined);
+            crease = max(crease, d);
+            height -= .16 * d * (1.0 + old);
+        }
+        if (wet > 0.0) { // lips crease from the mouth outward
+            vec3 up = home * vec3(1.15, .25, .16) + bend * .55;
+            float c = 1.0 - abs(2.0 * coreGrain(up) - 1.0), d = 1.0 - abs(2.0 * coreGrain(up * vec3(2.4, 2.0, 2.2) + 7.0) - 1.0);
+            c *= c * c; d *= d * d;
+            crease = max(crease, wet * lined * c);
+            height -= wet * lined * (mid * .085 * c * (1.0 + .5 * old) + fine * .030 * d);
+        }
+    }
+    if (broad > 0.0) height += broad * dry * (.055 + .05 * old) * (coreGrain(home * .42) - .5);
+    height *= .001;
+    float pale = smoothstep(.06, .45, max(base.r, 1e-3)), show = 1.0 + .5 * pale; // light that wanders under pale skin softens its relief
+    vec3 smoothed = n;
+    n = bumped(smoothed, p, height * .8 * show);
+    skin_.shining = bumped(smoothed, p, height * 1.35 * show);
+    // Colour comes from blood below and from melanin above it, each in its own patches.
+    float slow = coreGrain(own * .13) - .5, blotch = coreGrain(own * .42 + 11.0) - .5, dust = coreGrain(own * 1.25 + 23.0) - .5;
+    float blood = (.16 * slow + .22 * blotch * (1.0 - smoothstep(1.0, 4.0, foot)) + .16 * dust * mid) * (.35 + .65 * pale) * (1.0 + .2 * old);
+    float ink = .10 * (coreGrain(own * .21 + 41.0) - .5) * (1.0 + .4 * old) + .07 * dust * mid;
+    ink += dry * (.19 * pit * fine + .05 * fine * net + .10 * mid * crease * (.4 + old));
+    blood += .22 * wet * mid * crease + .10 * pit * fine;
+    float marks = 1.0 - smoothstep(.9, 3.2, foot);
+    if (marks * dry > 0.0) {
+        float ragged = .55 * (coreGrain(own * 1.9 + 5.0) - .5);
+        if (freckled > 0.0) for (int k = 0; k < 2; ++k) {
+            SkinCell s = skinCell(own * (k == 1 ? .62 : .33) + float(k) * 17.0);
+            float chance = freckled * (.08 + 1.3 * sun * sun) * (.6 + 1.1 * coreGrain(own * .09 + 3.0));
+            float wide = (.15 + .34 * s.dice * s.dice) * (.8 + .4 * freckled);
+            ink += marks * (s.other < chance ? 1.0 : 0.0) * (.22 + .62 * fract(s.dice * 7.0)) *
+                   (1.0 - smoothstep(.30, 1.0, (s.near + ragged * .30) / wide)) * (.45 + .55 * pale);
+        }
+        if (old > .3) {
+            float smear = coreGrain(own * .55 + 13.0) - .5;
+            SkinCell s = skinCell(own * .115 + 29.0);
+            ink += marks * (s.other < (old - .3) * sun ? 1.0 : 0.0) * (.10 + .24 * fract(s.dice * 5.0)) *
+                   (1.0 - smoothstep(.55, 1.0, (s.near + ragged * .14 + smear * .26) / (.08 + .36 * s.dice * s.dice)));
+        }
+        SkinCell s = skinCell(own * .055 + 53.0); // a mole here and there
+        ink += marks * (s.other < .05 + .06 * sun ? 1.0 : 0.0) * (.5 + .7 * s.dice) *
+               (1.0 - smoothstep(.6, 1.0, (s.near + ragged * .02) / (.035 + .035 * s.dice)));
+    }
+    base *= exp(-blood * vec3(.10, .74, .60) - ink * vec3(.46, .76, 1.0));
+    // Oil gathers where pores are open and lies in patches. The down of a face catches light that grazes it.
+    // Pores too small to see still spread the shine.
+    skin_.far = 1.0 - fine;
+    skin_.wet = wet;
+    skin_.film = saturate((.10 + .55 * saturate(open * 1.1) + .16 * coreGrain(own * .06 + 61.0)) * oily *
+                          (.35 + 1.15 * coreGrain(own * .8 + 71.0)) * (1.0 - .7 * pit * fine));
+    skin_.gloss = .145 + .09 * skin_.far + .06 * coreGrain(own * .3 + 83.0);
+    float hairs = coreGrain(home * vec3(6.5, 6.5, .45)), nv = max(dot(smoothed, v), .02);
+    skin_.down = .075 * dry * pow(1.0 - nv, 2.8) * mix(.7, .35 + .8 * smoothstep(.35, .85, hairs), fine);
+}
+
+//// alike
+    bool fleshy = vFinish.z < -8.5 && vFinish.z > -9.6; // a stroke can paint something else on a body
+    if (fleshy) flesh(base, n, v, vCameraPoint, vRest, vFinish);
+
+//// lives
+    if (finish.z < -8.5 && finish.z > -9.6) {
+        // Light enters at one place and leaves at another, red the furthest.
+        const vec3 soft = vec3(.36, .20, .14);
+        vec3 shine = vec3(0.0), scattered = saturate((nl + soft) / (1.0 + soft)) / (1.0 + soft);
+        float ns = saturate(dot(skin_.shining, light)), nv = max(dot(n, v), .02);
+        nh = saturate(dot(skin_.shining, h));
+        // A wide light has a wide shine, which its rays would find one by one.
+        float wide = .5 * spread, f = .028 + .972 * pow(1.0 - saturate(dot(v, h)), 5.0);
+        if (ns > 0.0) {
+            shine += ns * f * mix(.72 * lobe(nh, nv, ns, .33 + .08 * skin_.far) + skin_.film * lobe(nh, nv, ns, min(1.0, skin_.gloss + wide)),
+                                  lobe(nh, nv, ns, min(1.0, .10 + .08 * skin_.far + wide)) * .34 + .5 * lobe(nh, nv, ns, .26), skin_.wet);
+            shine += ns * skin_.down * (.4 + .6 * pow(saturate(.5 + .5 * dot(v, -light)), 2.0));
+        }
+        albedo = base;
+        return lit * sun * (base * scattered + shine);
+    }
 
 //// thick.frag
 // How much glass lies on the straight way through a pixel. Every face adds its distance, those
