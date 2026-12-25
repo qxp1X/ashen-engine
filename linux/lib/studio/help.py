@@ -68,7 +68,7 @@ title glow|letter glow|text glow|word glow > material.emission s.title --bloom
 font|typeface > LINUX.md#films-and-titles s.title
 photo|picture|image|logo|poster|jpg|jpeg|png|screenshot scene > object.picture s.picture PICTURES.md
 picture place|picture 3d|picture world|fly picture > bring=place object.place s.place PICTURES.md#a-whole-picture-as-a-place
-picture figure|drawing figure|convert drawing|convert drawing person|drawing alive|drawing walk|drawing person walk|picture person figure|picture life|picture alive|picture walk|picture person walk > bring=figure PICTURES.md object.figure s.bring
+picture figure|drawing figure|convert drawing|convert drawing person|drawing alive|drawing walk|drawing person walk|picture person figure|picture life|picture alive|picture walk|picture person walk > bring=person PICTURES.md object.figure s.bring
 model|3d model|blender|glb|gltf|fbx|obj|stl|ply|usd|import > bring MODELS.md s.model object.model
 sculpt|dragon|creature|monster|animal|statue|clay > sculpt SCULPTING.md object.sculpture
 person|people|man|woman|human|character|actor|somebody|someone|girl|boy > s.person person.motion CHARACTERS.md object.person
@@ -189,7 +189,7 @@ ABOUT = {
     "option.codec": "The format of the movie. hevc makes smaller files than h264, prores is for editing.",
     "option.size": "The size of the picture: draft, hd, full, 4k, or exact pixels such as 1080x1350."}
 # What `bring` is given for a picture, by what the picture is to become.
-PICTURE = {"place": ("photo.png --kind place", "photo.png, a picture of your own"), "figure": ("drawing.png --kind person", "drawing.png, a picture of one figure")}
+PICTURE = {"place": ("photo.png --kind place", "photo.png, a picture of your own"), "person": ("drawing.png --kind person", "drawing.png, a picture of one figure")}
 # Changes to the scene `start` that show a field at work. Anything else is led to its description instead.
 CHANGES = {
     "camera.focus": '{"camera":{"focus":3}}', "camera.eye": '{"camera":{"eye":[3,-6,2]}}', "camera.target": '{"camera":{"target":[0,0,1]}}',

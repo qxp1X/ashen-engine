@@ -131,7 +131,7 @@ class Native(unittest.TestCase):
         self.assertTrue(native.private(path))
         # Without a compiler the finished library still serves, and a changed source would not find it.
         self.assertEqual(self.child("print(native.library()._name)", PATH="/nonexistent", CXX="").communicate(timeout=60)[0].strip(), str(path))
-        said = self.child("native.source = lambda: 'other'\ntry: native.library()\nexcept RuntimeError as e: print(e)", PATH="/nonexistent", CXX="").communicate(timeout=60)[0]
+        said = self.child("native.source = lambda *_: 'other'\ntry: native.library()\nexcept RuntimeError as e: print(e)", PATH="/nonexistent", CXX="").communicate(timeout=60)[0]
         self.assertIn("sudo apt install g++", said)
         self.assertIn("Everything else works without it", said)
 
