@@ -290,8 +290,7 @@ class Figures(Bench):
                 return np.asarray(im.convert("RGB"))
 
         def panel(file):
-            with Image.open(file) as im:
-                return pictures.dots(im)
+            return pictures.held(file, .5, 0).paint.pictures[0]                 # as a scene or a shot asks for it
 
         plain = lambda shot, tile, **more: Image.new("RGB", (tile, tile))
         with patch.object(clay, "KEPT", self.folder/"kept"), patch.object(sculpture, "draw", plain):
