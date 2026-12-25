@@ -53,7 +53,17 @@ QUESTIONS = [
     ("how many frames will it draw", "--dry-run", ""),
     ("smaller file for whatsapp", "--codec --size --final", ""),
     ("transparent background", None, ""),
-    ("can it edit my holiday video", None, "")]
+    ("can it edit my holiday video", None, ""),
+    ("bring in a 3d model from blender", "agent_bring", "MODELS.md"),
+    ("make a film from a folder of pictures", "agent_film_FOLDER", "LINUX.md agent_film"),
+    ("keep the speaker in focus", "--subject camera.subject", "LINUX.md"),
+    ("render the bridge without pngs", "run.sh_full_--no-pngs", "LINUX.md"),
+    ("sculpt a dragon", "agent_sculpt", "SCULPTING.md"),
+    ("make a flag of cloth", "STUDIO.md examples/standard.py", ""),
+    ("turn a drawing of a character into a figure that walks", "agent_bring", "PICTURES.md"),
+    ("letters that stand in the scene", "s.text object.text", "s.title"),
+    ("change one shot of my film", "agent_film filmed.shots", "LINUX.md"),
+    ("slideshow from my holiday photos", "agent_film_FOLDER", "LINUX.md")]
 SLIPS = {  # the same, typed in a hurry
     "how do I make a moovie": 0, "how do I see one pictrue befor rendering": 1, "how to joni several shtos": 2, "blurr the backgroud": 3,
     "make the backgruond shrap again": 4, "add musik": 5, "make a charcter speek": 6, "speak czehc": 7, "put a titel on the picture": 8,
@@ -61,7 +71,9 @@ SLIPS = {  # the same, typed in a hurry
     "rendr in 4k": 14, "60 fps please": 15, "use my nvdia card for encodign": 16, "why is it so sloow": 17, "it uses the cpu insted of the grahpics card": 18,
     "make leters glwo": 19, "rain or smoek": 20, "camrea moves aruond an object": 21, "cut betwen two camreas": 22, "make somthing shinny like metla": 23,
     "glas": 24, "where are my fiels": 25, "how do I stpo a rendr": 26, "hdr vidoe": 27, "turn a poto into a 3d palce": 28, "how many frmaes will it draw": 29,
-    "smaler file for watsapp": 30, "transparant backgroud": 31, "can it edit my holliday vidoe": 32}
+    "smaler file for watsapp": 30, "transparant backgroud": 31, "can it edit my holliday vidoe": 32, "bring in a 3d modle from blendr": 33,
+    "make a flim from a foldr of picturs": 34, "keep the speker in foucs": 35, "rendr the brigde without pngs": 36, "sclupt a dargon": 37, "make a falg of clohth": 38,
+    "turn a darwing of a charcter into a figrue that walks": 39, "leters that stnad in the scene": 40, "chnage one shot of my flim": 41, "slidshow from my holiday phtoos": 42}
 
 
 def backend():
@@ -97,7 +109,7 @@ def asked(question):
 def place(result, targets):
     """Where in the answers one of these names is, from 0, or None."""
     for i, one in enumerate(result["answers"]):
-        if any(one["name"] == t.replace("sh_", "sh ").replace("agent_", "agent ") or t.endswith(".md") and one["name"].startswith(t) for t in targets.split()):
+        if any(one["name"] in (t, t.replace("_", " ")) or t.endswith(".md") and one["name"].startswith(t) for t in targets.split()):
             return i
 
 
@@ -127,14 +139,14 @@ def score(questions):
 class Questions(unittest.TestCase):
     def test_a_beginner_is_led_to_the_right_thing(self):
         first, listed, missed = score([(q, i) for i, (q, _, _) in enumerate(QUESTIONS)])
-        self.assertGreaterEqual(first, 30, missed)
-        self.assertGreaterEqual(listed, 32, missed)
+        self.assertGreaterEqual(first, 40, missed)
+        self.assertGreaterEqual(listed, 42, missed)
 
     def test_slips_of_the_keyboard_change_little(self):
         self.assertEqual(sorted(SLIPS.values()), list(range(len(QUESTIONS))))
         first, listed, missed = score(SLIPS.items())
-        self.assertGreaterEqual(first, 28, missed)
-        self.assertGreaterEqual(listed, 30, missed)
+        self.assertGreaterEqual(first, 38, missed)
+        self.assertGreaterEqual(listed, 40, missed)
         self.assertEqual(asked("blurr the backgroud")[1]["read_as"], {"blurr": "blur", "backgroud": "background"})
 
     def test_plurals_and_filler_change_nothing(self):
@@ -211,6 +223,61 @@ class Knowledge(unittest.TestCase):
             entry = help.answer(help.entries(now)[action], now, [])
             self.assertEqual("try" in entry, away is None, action)
             self.assertEqual(entry.get("on_linux"), away)
+
+    def test_what_arrives_here_is_offered_at_once(self):
+        """The sentences about a Mac go from LINUX.md, and the refusals from the agent. Nothing in the help is changed."""
+        import inspect
+        from studio import agent, help
+        caches = [f for f in vars(help).values() if hasattr(f, "cache_clear")]
+        questions = {"sculpt a dragon": "agent sculpt", "make a flag of cloth": "examples/standard.py", "letters that stand in the scene": "s.text",
+                     "turn a drawing of a character into a figure that walks": "agent bring", "turn a photo into a 3d place": "agent bring"}
+        guide = (ROOT/"LINUX.md").read_text()
+        def bare(function, real=inspect.getsource):
+            return re.sub(r"if backend(?: and [^:]*)?: raise", "if False: raise", real(function))
+        def lacking(on_code):
+            with patch("inspect.getsource", side_effect=bare if on_code else inspect.getsource):
+                for f in caches:
+                    f.cache_clear()
+                return {q: asked(q)[1] for q in questions}
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp)
+            for name in ("linux", "examples", "gpu", "takes", *(p.name for p in ROOT.glob("*.md") if p.name != "LINUX.md")):
+                (copy/name).symlink_to(ROOT/name)
+            try:
+                with patch.object(help, "ROOT", copy):
+                    # Sentences of the kind the guide has, whatever is left of them by the time this runs.
+                    (copy/"LINUX.md").write_text(guide+"\n## More\n\n- Cloth from `studio.cloth` needs the Mac.\n- Letters, `s.text` and the shape `text`, need the Mac. Use `s.title`.\n")
+                    before = lacking(False)
+                    for question in ("make a flag of cloth", "letters that stand in the scene"):
+                        one = before[question]["answers"][place(before[question], questions[question].replace(" ", "_"))]
+                        self.assertIn("Mac", one["on_linux"], question)
+                        self.assertNotIn("try", one)
+                    (copy/"LINUX.md").write_text("\n".join(line for line in guide.splitlines() if line.startswith("|") or not help.ONLY_THERE.search(line)))
+                    for question, result in lacking(True).items():
+                        one = result["answers"][place(result, questions[question].replace(" ", "_"))]
+                        self.assertIn("try", one, question)
+                        self.assertNotIn("Mac", json.dumps([a.get("on_linux", "") for a in result["answers"]]), question)
+                        self.assertNotIn("on_linux", result, question)
+            finally:
+                for f in caches:
+                    f.cache_clear()
+
+    def test_models_come_in_though_pictures_do_not(self):
+        """One action can be open for one kind of file and closed for another."""
+        from studio import help
+        now = backend()
+        source = ("def run(action, params, backend=None):\n    if action == 'bring':\n        if backend and not backend.models: raise Problem('action', 'Models on a Mac')\n"
+                  "        if backend: raise Problem('picture', 'Pictures on a Mac')\n")
+        try:
+            with patch("inspect.getsource", return_value=source):
+                help.turned_away.cache_clear()
+                self.assertIsNone(help.turned_away("bring", now))
+                self.assertIsNone(help.turned_away("bring", now, "model"))
+                self.assertEqual(help.turned_away("bring", now, "picture"), "Pictures on a Mac")
+        finally:
+            help.turned_away.cache_clear()
+        if help.turned_away("bring", now, "model") is None:
+            self.assertEqual(asked("bring in a 3d model from blender")[1]["answers"][0]["try"], "./run.sh agent bring robot.glb")
 
     def test_a_mac_only_format_says_so(self):
         result = asked("hdr video")[1]
@@ -515,6 +582,8 @@ class Errors(unittest.TestCase):
         self.assertIn("line 2, column", said["next"])
         self.assertIn("--patch", self.fails("validate", "start", "--patch", '{"a":')["next"])
         self.assertIn(f"{self.folder}/no.png", self.shot(f's.picture("{self.folder}/no.png")')["next"])
+        if self.fails("bring", self.folder/"no.glb")["path"] == "model":
+            self.assertIn("A model is a .glb", self.fails("bring", self.folder/"no.glb")["next"])
         self.assertIn("is a folder", self.fails("validate", "start", "--patch", f"@{self.folder}")["next"])
 
     def test_the_text_of_a_broken_file_is_not_repeated(self):

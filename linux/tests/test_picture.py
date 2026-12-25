@@ -77,7 +77,7 @@ class Plans(unittest.TestCase):
         """agent.py names the flags of a backend one by one, so a new option could miss there."""
         from studio import agent
         options = dict(quality="film", geometry="original", samples=2, subframes=3, shutter=90, aperture=4, focus=2,
-                       bloom=.2, detail=.3, exposure=1, lighting="gi", gi_samples=2)
+                       bloom=.2, detail=.3, exposure=1, lighting="gi", gi_samples=2, subject="everything")
         self.assertEqual({*options, "dry_run"}, set(self.backend.options))
         flags = [text for key, value in options.items() for text in ("--"+key.replace("_", "-"), str(value))]
         out = StringIO()
@@ -86,7 +86,8 @@ class Plans(unittest.TestCase):
         self.assertEqual(status, 0, out.getvalue())
         reply = agent.tool_result("ashen_preview", {"scene": "start", "dry_run": True, **options}, backend=self.backend)
         for plan in (json.loads(out.getvalue())["plan"], json.loads(reply["content"][0]["text"])["plan"]):
-            self.assertEqual({key: plan[key] for key in options}, options)
+            told = {**plan, "subject": plan["lens"]["subject"]}  # the subject stands with the rest about the lens
+            self.assertEqual({key: told[key] for key in options}, options)
 
     def test_a_focus_in_the_scene_opens_the_lens(self):
         """As on the Mac. A standard picture of such a scene is eight draws, and the plan says so."""

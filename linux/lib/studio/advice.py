@@ -90,7 +90,7 @@ class Case:
     def mac(self):
         """Not a mistake of the user: this computer has no such thing."""
         action = self.given("run").get("action")
-        away = self.path == "action" and isinstance(action, str) and help.turned_away(action, self.backend)
+        away = isinstance(action, str) and self.message == help.turned_away(action, self.backend, self.path)
         if not away and not re.search(r"\b(?:needs?|on) (?:the|a) Mac\b", self.message):
             return None
         said = "You did nothing wrong. This part of Ashen has no Linux version yet. "
@@ -99,8 +99,9 @@ class Case:
             return said+"In its place: "+" or ".join(help.CALLS[n] for n in named if n in help.CALLS)
         limits = [help.plain(whole) for one, whole in help.only_on_a_mac() if away and help.stem(action) in help.tokens(one)]
         known = limits[0] if limits else help.beyond(help.tokens(self.message), self.backend)
-        return said+(known+" " if known else "")+("What draws here: ready shapes with s.add or the field shape, many copies with s.swarm, people with s.person, and pictures with "
-                                                  "s.picture. ./run.sh agent describe object shape lists the shapes")
+        return said+(known+" " if known else "")+("What draws here: ready shapes with s.add or the field shape, many copies with s.swarm, people with s.person, "
+                                                  +("" if help.turned_away("bring", self.backend, "model") else "models from files with ./run.sh agent bring FILE.glb, ")
+                                                  +"and pictures with s.picture. ./run.sh agent describe object shape lists the shapes")
 
     def shot(self):
         """Mistakes in a Python shot."""
@@ -146,7 +147,7 @@ class Case:
         """A file that is not there, or that is something else."""
         exc = self.exc
         name = getattr(exc, "filename", None) if isinstance(exc, OSError) else None
-        if name is None and (said := re.match(r"(?:There is no file|No (?:picture|model|movie)) at (.+)$", self.message)):
+        if name is None and (said := re.match(r"(?:There is no file|No (?:file|picture|model|movie)) at (.+)$", self.message)):
             name = said[1]
         if type(exc).__name__ == "UnidentifiedImageError":
             return "This file is not a picture that can be read. Save it as .png or .jpg and give that"
