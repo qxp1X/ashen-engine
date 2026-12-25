@@ -15,7 +15,8 @@ light like the Metal renderer. lighting="reflections" and "gi" use screen-space
 passes in place of rays: ambient occlusion, reflections of what is on screen and,
 for "gi", one diffuse bounce.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: the hair and the skin of sculptures have programs of their own.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: pictures without a graphics card, and the hair and the skin of
+sculptures have programs of their own.
 """
 from contextlib import ExitStack
 from functools import lru_cache
@@ -58,6 +59,7 @@ UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litM
 # Sections of core.glsl that only the program for the hair or for the skin of a sculpture holds.
 LIVING = {" hair": ("along", "ribbon", "lifted", "turned", "fibre"), " skin": ("home", "stays", "rest", "flesh", "alike", "lives")}
 GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT = 33071, 33648
+FACET = "flat in uint vTriangle;"  # only in programs with pictures
 PAINT_MAPS = ("paintMap", "finishMap", "normalMap", "glowMap")
 
 
@@ -102,7 +104,13 @@ def stage_source(parts, stage, defines=None, living=()):
         if not (name in ("trace", "looking") and stage == "surface.frag" and defines and defines["ASHEN_SCREEN"]):
             text += parts[name]
     # In every program but its own, the line that stands for a section of hair or skin is not there.
-    return re.sub(r"(?m)^//// \+ (\S+)\n", lambda m: parts[m[1]] if m[1] in living else "", text + parts[stage])
+    text = re.sub(r"(?m)^//// \+ (\S+)\n", lambda m: parts[m[1]] if m[1] in living else "", text + parts[stage])
+    if stage == "surface.frag" and defines and defines.get("ASHEN_PAINT") and FACET in text:
+        # Asked for the number OpenGL counts, llvmpipe of Mesa 26.0 reads the picture's places and colors as nothing.
+        # The vertex shader counts too, from the start of the buffer instead of the draw.
+        text = text.replace(FACET, FACET+" uniform uint firstTriangle;", 1)
+        text = re.sub(r"\bgl_PrimitiveID\b", "int(vTriangle - firstTriangle)", text)
+    return text
 
 
 def _tube_stride(subframes):
@@ -1293,6 +1301,7 @@ class Renderer:
                     if name == "surface" and self._batch_paint:
                         _set(self.programs["surface paint"], "usePalette", k in geometry.palette_keys)
                     bound = paint
+                _set(self.programs[name+" paint"], "firstTriangle", first//3)
                 self._vaos[name+" paint"].render(vertices=count, first=first)
             plain = keys < 0
             chosen = chosen & plain

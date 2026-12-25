@@ -1,5 +1,6 @@
 #!/bin/bash
 # Headless Linux renderer for Ashen. ./run.sh forwards here on Linux.
+# Modified 2026-12-25 by qxp1X, unofficial Linux work: help for the new settings.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1-}" in
@@ -30,6 +31,9 @@ Use ./run.sh full --help for the available camera and output options.
   ./run.sh gallery shot "Take 1"
   ./run.sh gallery scene "Take 2" --film
 
+ASHEN_RENDERER picks what draws: auto (default) uses a GPU if it can and Mesa llvmpipe
+if not, gpu stops if there is no GPU, and software uses llvmpipe even with one.
+On WSL2 auto and gpu ask for the Windows GPU.
 ASHEN_GL_BACKEND=x11 uses an X display instead of EGL. ASHEN_EGL_DEVICE=N picks
 an EGL device. ASHEN_FFMPEG=/path/to/ffmpeg replaces the bundled FFmpeg.
 Use a new name for each take. Relative paths start at the checkout root. See LINUX.md.

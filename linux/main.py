@@ -1,4 +1,7 @@
-"""Isolated launcher for Linux checkouts. Run via ./run.sh (or linux/run.sh)."""
+"""Isolated launcher for Linux checkouts. Run via ./run.sh (or linux/run.sh).
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: doctor names the kind of device.
+"""
 import importlib.util
 from pathlib import Path
 import platform
@@ -31,16 +34,18 @@ def doctor():
     """Report the OpenGL device and render a small lit, shadowed test scene."""
     import json
     import encode
-    from ashen_core.cli import main as core
-    print(f"Linux {platform.machine()} · CPython {sys.version.split()[0]}", flush=True)
-    status = core(["doctor"])
     import gl
-    import moderngl
-    ctx = moderngl.create_standalone_context(require=410)
-    hint = gl.nvidia_egl_hint(ctx.info["GL_RENDERER"])
-    ctx.release()
-    if hint:
-        print(hint, flush=True)
+    from ashen_core.cli import main as core
+    from ashen_core.renderer import capabilities
+    print(f"Linux {platform.machine()} · CPython {sys.version.split()[0]}", flush=True)
+    gl.quiet = True
+    status = core(["doctor"])
+    if not status:
+        device = capabilities()["device"]
+        print(gl.summary(device))
+        hint = gl.nvidia_egl_hint(device)
+        if hint:
+            print(hint, flush=True)
     try:
         print(f"FFmpeg {encode.ffmpeg()}")
     except RuntimeError as exc:
