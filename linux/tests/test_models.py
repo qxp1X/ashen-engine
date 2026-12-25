@@ -794,7 +794,7 @@ class Bring(Bench):
         from studio.schema import Problem
         png_ = self.folder/"fox.png"
         png_.write_bytes(png(flat(200, 100, 50)))
-        for what, words in ((str(png_), "Bring pictures in on a Mac"), (str(self.folder/"none.glb"), "No file at"), ("nobody", "Bring pictures in on a Mac"),
+        for what, words in ((str(png_), "too small to read"), (str(self.folder/"none.glb"), "No file at"), ("nobody", "No figure called nobody"),
                             (str(self.folder/"chair.blend"), "export it as .glb")):
             with self.subTest(what), self.assertRaises(Problem) as caught:
                 self.run_("bring", picture=what)
