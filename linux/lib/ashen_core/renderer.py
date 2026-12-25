@@ -16,7 +16,7 @@ passes in place of rays: ambient occlusion, reflections of what is on screen and
 for "gi", one diffuse bounce.
 
 Modified 2026-12-25 by qxp1X, unofficial Linux work: models from files with all their pictures, and
-pictures on panels without a graphics card too.
+pictures on panels without a graphics card too. A frame is fetched while the next one is prepared.
 """
 from contextlib import ExitStack
 from hashlib import sha256
@@ -30,6 +30,7 @@ import moderngl as gl
 import numpy as np
 
 from gl import create_standalone_context, describe
+from studio.fetch import Fetch
 from studio.flatten import bent, flatten
 from .scene import Camera, Scene, unit, vector, view_matrix
 
@@ -285,6 +286,7 @@ class Renderer:
                 self.glow.repeat_x = self.glow.repeat_y = False
                 self.glow_target = self._keep(ctx.framebuffer([self.glow]))
             self.output = self._keep(ctx.framebuffer([self._keep(ctx.renderbuffer((width, height), 4))]))
+            self._fetch = Fetch(ctx, self._size, self._keep, self._lock)
             self.dummy = self._keep(ctx.texture((1, 1), 4, bytes(4)))
             self.dummy.filter = gl.NEAREST, gl.NEAREST
         except BaseException:
@@ -420,8 +422,8 @@ class Renderer:
         with self._lock:
             geometry = self._geometry(scene, shadows)
             for i in range(self._subframes):
-                result = self._sample(scene, camera, shadows, i, scene.surface_time, geometry)
-            return lambda: result
+                pixels = self._sample(scene, camera, shadows, i, scene.surface_time, geometry)
+            return pixels
 
     def expose(self, poses, frame_time, *, shadows=True):
         return self.submit(poses, frame_time, shadows=shadows)()
@@ -432,8 +434,8 @@ class Renderer:
             it = iter(poses)
             for i in range(self._subframes):
                 scene, camera = next(it)
-                result = self._sample(scene, camera, shadows, i, frame_time, self._geometry(scene, shadows))
-            return lambda: result
+                pixels = self._sample(scene, camera, shadows, i, frame_time, self._geometry(scene, shadows))
+            return pixels
 
     def _geometry(self, scene, shadows):
         # Only immutable Studio geometry gets a token, as on the Mac. Every other
@@ -586,7 +588,8 @@ class Renderer:
                     texture.release()
         self._vaos = {}
         if len(geometry.vertices):
-            buffer = own(ctx.buffer(geometry.vertices.tobytes()))
+            buffer = own(ctx.buffer(geometry.vertices))
+            self._fetch.sent += geometry.vertices.nbytes
             # GLSL can optimise out any input unused by the shot (e.g. tag
             # without a SURFACE hook). Keep its slot in the packed stride.
             layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
@@ -873,8 +876,7 @@ class Renderer:
         self.output.use()
         image.use(3)
         self.post_vao.render(vertices=3)
-        raw = self.output.read(components=3, alignment=1)
-        return np.frombuffer(raw, np.uint8).reshape(self.height, self.width, 3)[::-1].copy()
+        return self._fetch(self.output)
 
     def _screen_passes(self, steps, glass=0):
         ctx = self.ctx

@@ -9,6 +9,7 @@ Modified 2026-12-24 by qxp1X, unofficial Linux work: bodies with bones arrive be
 sculptures in plain materials.
 Modified 2026-12-25 by qxp1X, unofficial Linux work: models from files arrive bent too, OpenGL shades the skin,
 cloth, eyes and hair of a sculpture, and what keeps the light of its own picture says so in its finish.
+A shared vertex is worked out as a whole row before it is copied to its corners.
 """
 from copy import copy
 
@@ -45,19 +46,14 @@ def _unit(normals):
     return normals
 
 
-def _single(chunk, item, pick, optics):
+def _single(chunk, item, shared, optics):
     mesh, mat = item.mesh, item.material
     inverse = np.linalg.inv(item.transform)
-    # A vertex that several triangles share is worked out once and then copied to its corners.
-    shared = not isinstance(pick, slice)
-    placed = np.empty((len(mesh.positions), 6), "f4") if shared else chunk
     with np.errstate(invalid="ignore" if shared else None):  # a vertex without a triangle may have no normal
-        for start in range(0, len(placed), BLOCK):
+        for start in range(0, len(chunk), BLOCK):
             part = slice(start, start+BLOCK)
-            placed[part, :3] = mesh.positions[part] @ item.transform.T + item.position
-            placed[part, 3:6] = _unit(mesh.normals[part] @ inverse)
-    if shared:
-        chunk[:, :6] = placed[pick]
+            chunk[part, :3] = mesh.positions[part] @ item.transform.T + item.position
+            chunk[part, 3:6] = _unit(mesh.normals[part] @ inverse)
     chunk[:, 6:15] = (*mat.linear_rgb(), mat.roughness, mat.metallic, mat.grain, mat.reflection,
                       getattr(mat, "emission", 0), getattr(mat, "tag", 0))
     if optics:
@@ -104,6 +100,14 @@ def _strands(chunk, item, pick):
     side = _unit(np.cross(along, np.where(np.abs(along[:, 2:]) < .95, (0, 0, 1), (0, 1, 0)).astype("f4")))
     half[1::2] *= -1
     chunk[:, :3], chunk[:, 3:6], chunk[:, 10] = (middle+side*half[:, None])[pick], along[pick], half[pick]
+
+
+def _corners(chunk, rows, order):
+    """Copy the rows of shared vertices to their corners."""
+    if order.min() >= 0 and order.max() < len(rows):
+        np.take(rows, order, axis=0, out=chunk, mode="clip")  # nothing to clip. The other modes copy twice
+    else:
+        chunk[:] = rows[order]
 
 
 def _bent(item, optics=False):
@@ -164,7 +168,14 @@ def flatten(scene, shadows=True, local=False, optics=False):
         start += size
         if not size:
             continue
-        (_swarm if hasattr(item, "records") else _single)(chunk, item, pick, optics)
+        # A vertex that several triangles share is worked out once and then copied to its corners.
+        shared = order is not None and not hasattr(item, "records")
+        if shared:
+            corner, chunk, pick = chunk, np.empty((len(mesh.positions), width), "f4"), slice(None)
+        if hasattr(item, "records"):
+            _swarm(chunk, item, pick, optics)
+        else:
+            _single(chunk, item, shared, optics)
         if hasattr(mesh, "surface"):
             surface = np.asarray(mesh.surface, "f4") if optics else _figure(mesh.surface)
             chunk[:, 6:12] = np.tile(surface[pick], (count, 1))
@@ -176,6 +187,8 @@ def flatten(scene, shadows=True, local=False, optics=False):
             chunk[:, 11] = 2+np.asarray(mesh.smoke, "f4")[pick]
         if local:
             chunk[:, -3:] = np.tile(mesh.positions[pick], (count, 1))
+        if shared:
+            _corners(corner, chunk, np.asarray(order))
     casters = None
     if shadows:
         mask = np.repeat([item.casts_shadow for item in items], sizes)
