@@ -119,6 +119,26 @@ sys.exit(1)
         self.assertFalse((self.folder / "film.mp4").exists())
 
 
+    def test_a_full_disk_is_named(self):
+        """What FFmpeg says would be lost in a file beside the movie."""
+        script = "import sys; sys.stdin.buffer.read(1); sys.exit('No space left on device')"
+        source = encode.write(self.folder / "shot.mp4", moving(), FPS, WIDTH, HEIGHT)
+        temporary, popen = tempfile.TemporaryFile, subprocess.Popen
+
+        def full(*args, dir=None, **options):
+            return open(os.devnull, "r+b", buffering=0) if dir else temporary(*args, **options)
+
+        def stopped(args, **options):
+            return popen([sys.executable, "-I", "-c", script] if "stdin" in options else args, **options)
+
+        for name, make in (("film.mp4", lambda path: encode.write(path, moving(), FPS, WIDTH, HEIGHT)),
+                           ("scored.mp4", lambda path: media.join([source], path, np.zeros((120000, 2), np.float32)))):
+            with self.subTest(name), patch.object(tempfile, "TemporaryFile", full), \
+                    patch.object(subprocess, "Popen", stopped), self.assertRaisesRegex(RuntimeError, "No space left on device$"):
+                make(self.folder / name)
+            self.assertFalse((self.folder / name).exists())
+
+
 class FilmFades(unittest.TestCase):
     def test_fades_keep_rounding_and_title_order(self):
         from studio import reel

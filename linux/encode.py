@@ -129,7 +129,8 @@ def write(destination, frames, fps, width, height, codec="h264"):
         temp = Path(staging) / destination.name
         args = command(temp, fps, width, height, codec)
         # FFmpeg can fill a stderr pipe while we are blocked writing video.
-        with tempfile.TemporaryFile(dir=staging) as errors, subprocess.Popen(
+        # On a full disk only memory still has room for the reason.
+        with open(os.memfd_create("errors"), "w+b") as errors, subprocess.Popen(
                 args, stdin=subprocess.PIPE, stderr=errors) as process:
             count = 0
             broken = False
