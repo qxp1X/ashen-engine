@@ -6,6 +6,7 @@ the one it carries. Solid letters use the same font choices and extrude their ou
 from difflib import get_close_matches
 import ctypes as ct
 from functools import cache, lru_cache
+from gc import get_referents
 from itertools import groupby
 from io import BytesIO
 import os
@@ -68,12 +69,16 @@ def fonts():
         for index in range(64 if file.suffix.lower() in (".ttc", ".otc") else 1):
             try:
                 font = ImageFont.truetype(file, 32, index)
+                font.getbbox("H")                                        # a damaged file can open and not draw
             except OSError:                                              # past the last one, or one Pillow cannot scale
                 break
             family, style = font.getname()
             try:
-                styles = [s.decode() for s in font.get_variation_names()]
-            except OSError:
+                # Pillow leaves a hole for a style whose name cannot be read, and touching it ends
+                # the program. The garbage collector passes over holes, so it counts the real names.
+                there = font.font.getvarnames()
+                styles = [s.decode() for s in font.get_variation_names()] if len(get_referents(there)) == len(there) else []
+            except (OSError, UnicodeDecodeError):
                 styles = []
             for one in styles or [style or ""]:
                 full = f"{family} {one}".strip()
