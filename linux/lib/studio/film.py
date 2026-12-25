@@ -1,0 +1,112 @@
+"""Films on Linux: mac/studio/film.py with pieces that remember their encoder.
+
+A finished piece is kept for as long as its name fits. The Mac has one encoder, so the name leaves it out. Here
+ASHEN_ENCODER may change between two runs, and one film would be joined from pieces of two encoders.
+
+Added 2026-12-24 by qxp1X, unofficial Linux work. The module below takes the place of this one in studio.film.
+"""
+from functools import cache
+from hashlib import sha256
+import importlib.util
+import os
+from pathlib import Path
+import sys
+
+import encode
+from .schema import Problem
+
+_spec = importlib.util.spec_from_file_location(__name__, Path(__file__).resolve().parents[3] / "mac/studio/film.py")
+_film = importlib.util.module_from_spec(_spec)
+sys.modules[__name__] = _film
+_spec.loader.exec_module(_film)
+_python, _finish, _plan_key = _film.python, _film.finish, _film.plan_key
+SETTLED = "ASHEN_FILM_ENCODER"  # what the first process of a film came to. The ones it starts take it as it is
+AUTO = "ASHEN_FILM_AUTO"  # set if auto came to it, not the user
+_last, _auto = None, False
+
+
+@cache
+def _settle(wanted, codec, *shape):
+    """auto becomes one name. A card that does not work stops the film before anything is started."""
+    if wanted == "auto" or wanted.endswith("_nvenc"):
+        return encode.select(codec, None, *shape).name
+    return wanted
+
+
+def _note(film):
+    return film.folder / "pieces" / f"encoder-{'final' if film.final else 'draft'}.json"
+
+
+def _plain(film):
+    """The names of its pieces as on the Mac, without an encoder."""
+    film.plain = True
+    try:
+        return [piece.key for piece in film.pieces()]
+    finally:
+        film.plain = False
+
+
+def _kept(film):
+    """What auto came to for just this film, while that is being drawn and as long as its pieces are whole.
+
+    Every question about a film is a new process. A card that is busy just then must not start the film again.
+    """
+    note = _film.read(_note(film))
+    name = note.get("encoder") if isinstance(note, dict) else None
+    if not isinstance(name, str) or name not in {encode.requested(film.codec, n) for n in ("h264_nvenc", encode.DEFAULT)} or note.get("pieces") != _plain(film):
+        return None
+    if (_film.running(film.folder) or {}).get("pid") == note.get("pid"):
+        return name
+    film.encoder = name
+    try:
+        return name if all(piece.good() for piece in film.pieces()) else None
+    finally:
+        film.encoder = None
+
+
+def settle(film):
+    global _last, _auto
+    if not getattr(film, "encoder", None):
+        try:
+            film.encoder = os.environ.get(SETTLED)
+            if not film.encoder:
+                wanted = encode.requested(film.codec)
+                _auto = wanted == "auto"
+                film.encoder = _auto and _kept(film) or _settle(wanted, film.codec, film.wide, film.high, film.fps)
+        except (ValueError, RuntimeError) as exc:
+            raise Problem("encoder", str(exc)) from None
+    _last = film.encoder
+    return _last
+
+
+class Piece(_film.Piece):
+    def __init__(self, film, *place):
+        super().__init__(film, *place)
+        if not getattr(film, "plain", False):
+            self.key = sha256(f"{self.key} {settle(film)}".encode()).hexdigest()[:20]
+            self.file = self.file.with_stem(self.key)
+
+
+def python(call):
+    """The command for another process of this film, with its encoder. ASHEN_ENCODER names a CPU encoder libx264."""
+    command = _python(call)
+    if _last:
+        name = _last if _last.endswith("_nvenc") else encode.DEFAULT
+        more = f", {AUTO}='1'" if _auto else ""
+        command[-1] = f"import os; os.environ.update(ASHEN_ENCODER={name!r}, {SETTLED}={_last!r}{more}); {command[-1]}"
+    return command
+
+
+def plan_key(film):
+    """The first process of a film asks for this before it says that it runs. It leaves word of the encoder."""
+    key = _plan_key(film)
+    if os.environ.get(AUTO):
+        _film.write(_note(film), dict(pid=os.getpid(), encoder=settle(film), pieces=_plain(film)))
+    return key
+
+
+def finish(film, *work):
+    return dict(_finish(film, *work), encoder=settle(film))
+
+
+_film.Piece, _film.python, _film.finish, _film.plan_key = Piece, python, finish, plan_key
