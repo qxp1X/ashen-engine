@@ -14,7 +14,7 @@ MAC = ROOT / "mac"
 CORE = ROOT / "Ashen Core"
 PACK = ROOT / "Ashen Bridge" / "Bridge"
 GALLERY = ROOT / "takes" / "gallery"
-TOOLS = ("setup", "doctor", "test", "agent", "shot", "core", "compare", "encode", "script", "gallery")
+TOOLS = ("setup", "doctor", "test", "agent", "shot", "core", "compare", "encode", "flicker", "script", "gallery")
 
 
 def prepare_gallery():
@@ -89,8 +89,9 @@ def main(args):
         return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
     if command in ("agent", "shot"):
         from studio.agent import main as agent
+        from studio.edit_log import logged
         from studio.opengl import OpenGLStudio
-        return agent(rest, script=command == "shot", backend=OpenGLStudio())
+        return agent(rest, script=command == "shot", backend=logged(OpenGLStudio()))
     if command == "core":
         from ashen_core.cli import main as core
         return core(rest)
@@ -99,6 +100,9 @@ def main(args):
         return compare(rest)
     if command == "encode":
         return execute(LINUX / "encode.py", rest)
+    if command == "flicker":
+        from flicker import main as flicker
+        return flicker(rest)
     if command == "script":
         if not rest or rest[0] in ("--help", "-h"):
             raise SystemExit("Usage: ./run.sh script path/to/scene.py [arguments]")

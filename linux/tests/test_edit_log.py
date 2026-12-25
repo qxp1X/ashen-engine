@@ -265,5 +265,17 @@ class Previews(unittest.TestCase):
         self.assertFalse(self.log.exists())
 
 
+class Launcher(unittest.TestCase):
+    def test_agent_and_shot_use_the_log(self):
+        import main
+        for command in ("agent", "shot"):
+            for name in ("", "edits.jsonl"):
+                with self.subTest(command=command, log=name), patch.dict(os.environ, ASHEN_EDIT_LOG=name), \
+                        patch.object(sys, "path", list(sys.path)), patch("studio.agent.main", return_value=0) as agent:
+                    self.assertEqual(main.main([command, "file"]), 0)
+                    draw = agent.call_args.kwargs["backend"].render
+                    self.assertEqual(getattr(draw, "__module__", None) == "studio.edit_log", bool(name))
+
+
 if __name__ == "__main__":
     unittest.main()

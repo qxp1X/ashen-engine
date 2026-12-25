@@ -16,6 +16,7 @@ Ashen for Linux (headless OpenGL through EGL)
   ./run.sh preview                           Render a small draft
   ./run.sh compare OLD NEW                   Compare two folders under takes/
   ./run.sh encode takes/NAME                 Make an MP4 from a completed take
+  ./run.sh flicker takes/NAME/film.mp4       Measure how much a movie flickers
 
 Bridge modes include still, preview, photo, gate, crossing and full.
 Use ./run.sh full --help for the available camera and output options.
@@ -25,6 +26,9 @@ Use ./run.sh full --help for the available camera and output options.
   ./run.sh agent guide                       JSON scene and command guide
   ./run.sh agent preview start               Render a data-only scene
   ./run.sh agent serve                       Local MCP over stdio
+  ASHEN_EDIT_LOG=takes/edits.jsonl ./run.sh agent preview start
+                                             Also note what an edit changed, as a line of JSON.
+                                             The file names scene objects and your graphics card
 
   ./run.sh core render meridian --output takes/meridian.png
   ./run.sh core sequence mobile --frames 24 --fps 24 --output takes/mobile
@@ -39,6 +43,8 @@ ASHEN_GL_BACKEND=x11 uses an X display instead of EGL. ASHEN_EGL_DEVICE=N picks
 an EGL device. ASHEN_FFMPEG=/path/to/ffmpeg replaces the bundled FFmpeg.
 ASHEN_ENCODER picks the MP4 encoder: libx264, h264_nvenc, hevc_nvenc or auto, which
 uses an NVIDIA card if a test encode works. Bridge movies and encode take --encoder too.
+ASHEN_SPEECH=piper or espeak speaks dialogue lines through an engine you install yourself.
+If something is missing, the message says what to run, how big it is and its licence.
 Use a new name for each take. Relative paths start at the checkout root. See LINUX.md.
 HELP
         exit 0
