@@ -65,7 +65,7 @@ The choice of the card and the NVIDIA encoding of this fork have been tried on o
 | Bridge PNGs saved on separate threads | Always on. `--png-writers N` and `--png-level N` [change it](LINUX.md#bridge) |
 | Bridge flights that go straight into the movie, without PNGs | `./run.sh full --fps 60 --no-pngs`. [What you give up](LINUX.md#bridge) |
 | Export that ends an FFmpeg which stands still, names a full disk, and leaves no FFmpeg behind after Ctrl-C | Always on |
-| [Sculptures](SCULPTING.md) with skin and hair | `./run.sh agent sculpt smaug --start dragon`. It needs a [C++ compiler](LINUX.md#cloth-sculptures-and-hair) once |
+| [Sculptures](SCULPTING.md) with skin and hair | `./run.sh agent sculpt ember --start dragon`. It needs a [C++ compiler](LINUX.md#cloth-sculptures-and-hair) once |
 | [Figures and places from one picture](PICTURES.md) | `./run.sh agent bring PICTURE`. You draw round people and things yourself. [What differs](LINUX.md#figures-and-places-from-pictures) |
 | Films from a [folder of pictures](LINUX.md#a-film-from-a-folder-of-pictures) on Linux, which keep up with the folder | `./run.sh agent film FOLDER` |
 | Limits for damaged and hostile [model files](LINUX.md#import-a-model), pictures, sculptures and fonts, more kinds of pictures, and glass from a picture | Always on |

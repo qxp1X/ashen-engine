@@ -9,7 +9,7 @@ Linux renders headless through OpenGL and EGL. No display, desktop session or GP
 | [Set up Linux or WSL2](#set-up) | `./run.sh setup` |
 | [Find out why it does not start](#if-something-stops) | `./run.sh doctor` |
 | [Bring in a 3D model](#import-a-model) | `./run.sh agent bring robot.glb` |
-| [Sculpt something, or hang up cloth](#cloth-sculptures-and-hair) | `./run.sh agent sculpt smaug --start dragon` |
+| [Sculpt something, or hang up cloth](#cloth-sculptures-and-hair) | `./run.sh agent sculpt ember --start dragon` |
 | [Turn a picture into a figure or a place](#figures-and-places-from-pictures) | `./run.sh agent bring PICTURE` |
 | [Make a film from a folder of pictures](#a-film-from-a-folder-of-pictures) | `./run.sh agent film FOLDER` |
 | [Encode movies on an NVIDIA card](#movies) | `ASHEN_ENCODER=auto ./run.sh agent render start` |
@@ -207,7 +207,7 @@ What a file may ask for is limited, so that a damaged or hostile one ends with a
 `./run.sh agent sculpt`, the shape `sculpture`, `s.sculpt`, cloth from `studio.cloth` and hair work here as in [Sculpting](SCULPTING.md):
 
 ```sh
-./run.sh agent sculpt smaug --start dragon
+./run.sh agent sculpt ember --start dragon
 ./run.sh agent sculpt ada --start amara
 ```
 

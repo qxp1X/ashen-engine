@@ -117,6 +117,7 @@ Compared with embw_l0x's commit `aa6501ec`:
 | `mac/studio/speech.py` | New. The macOS `say` call, moved from the next two files |
 | `mac/studio/dialogue.py`, `mac/studio/sound.py` | Ask `speech.py` for the voice |
 | `mac/studio/agent.py`, `mac/studio/headless.py` | A backend says whether it draws sculptures and pictures, and may answer questions, offer more MCP tools and add to an error. A request from the wire names no pictures to match, also on the Mac, and with the Linux launcher no picture files |
+| `.github/workflows/checks.yml` | More time for the Linux jobs |
 | `tools/package-linux.sh` | Takes `LINUX-PORT.md` along |
 | `NOTICE` | The notice of this fork below that of embw_l0x, which is unchanged |
 | `README.md`, `LINUX.md`, `LINUX-PORT.md` | The guides of this fork. `LINUX.md` is built on that of embw_l0x and nirzaf |
