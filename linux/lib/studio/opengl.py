@@ -2,11 +2,12 @@
 
 Modified 2026-12-24 by qxp1X, unofficial Linux work: export.py settles the movie encoder.
 Modified 2026-12-25 by qxp1X, unofficial Linux work: it draws models from files, and the lens can
-follow a subject, see focus.py. The guide names films from pictures.
+follow a subject, see focus.py. The guide names films from pictures. help.py answers questions and
+advice.py adds the next step to errors.
 """
 from ashen_core.renderer import Renderer
 from encode import stream
-from . import focus
+from . import advice, focus, help
 from .export import Export
 from .headless import HeadlessStudio
 from .quality import CODECS, OPTIONS, PRESETS, feature_report
@@ -39,6 +40,18 @@ class OpenGLStudio(Export, HeadlessStudio):
         usual = PRESETS[args.get("quality", "film")].get("subframes", 1)
         plan["lens"] = follow.report(usual, settings.get("subframes"))
         return plan, settings
+
+    tools = help.TOOL                                # what MCP offers beside the actions of agent.py
+    spoken = staticmethod(help.spoken)
+
+    def explain(self, argv):
+        return help.explain(argv, self)
+
+    def answer(self, args):
+        return help.tool(args, self)
+
+    def advise(self, exc, result):
+        return advice.beside(exc, result, self)
 
     def capabilities(self):
         return feature_report()

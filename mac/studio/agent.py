@@ -1,6 +1,7 @@
 """Local CLI and MCP tools share one operation table and error format.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: bring takes models where the backend draws them."""
+Modified 2026-12-25 by qxp1X, unofficial Linux work: bring takes models where the backend draws them,
+and a backend may answer questions and add advice to an error."""
 import argparse
 import base64
 from hashlib import sha256
@@ -326,14 +327,14 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
     return draw(shot, action, args, rev)
 
 
-def failure(exc):
+def failure(exc, backend=None):
     result = {"error": type(exc).__name__, "path": getattr(exc, "path", "$"), "message": str(exc)[:3000]}
     for frame in reversed(traceback.extract_tb(exc.__traceback__)):
         if frame.filename.endswith(".py") and Path(frame.filename).parent != Path(__file__).parent:
             if frame.name == "build" or frame.name == "<module>":
                 result["line"] = frame.lineno
                 break
-    return result
+    return backend.advise(exc, result) if hasattr(backend, "advise") else result
 
 
 def tool_result(name, args, *, backend=None):
@@ -341,7 +342,7 @@ def tool_result(name, args, *, backend=None):
         if not isinstance(name, str) or not name.startswith("ashen_"):
             raise Problem("name", "Use tools/list to discover Ashen tools")
         action = name[6:]
-        result = run(action, args, backend=backend, way="mcp")
+        result = backend.answer(args) if action in getattr(backend, "tools", ()) else run(action, args, backend=backend, way="mcp")
         content = [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}]
         shown = result.get("file" if action in ("preview", "board") else "look") if action in ("preview", "board", "bring", "sculpt", "film", "watch") else None
         if shown:
@@ -353,7 +354,7 @@ def tool_result(name, args, *, backend=None):
                                 "data": base64.b64encode(buf.getvalue()).decode()})
         return {"content": content, "isError": False}
     except Exception as exc:
-        return {"content": [{"type": "text", "text": json.dumps(failure(exc))}], "isError": True}
+        return {"content": [{"type": "text", "text": json.dumps(failure(exc, backend))}], "isError": True}
 
 
 def serve(*, backend=None):
@@ -382,7 +383,8 @@ def serve(*, backend=None):
                     reply["error"] = {"code": -32600, "message": "Initialize the session first"}
                 elif method == "tools/list":
                     reply["result"] = {"tools": [{"name": "ashen_"+k, "description": v[0],
-                                                  "inputSchema": inputs(k, backend=backend)} for k,v in ACTIONS.items()]}
+                                                  "inputSchema": inputs(k, backend=backend)} for k,v in ACTIONS.items()]
+                                                + [{"name": "ashen_"+k, "description": v[0], "inputSchema": v[1]} for k,v in getattr(backend, "tools", {}).items()]}
                 elif method == "tools/call" and isinstance(params, dict):
                     reply["result"] = tool_result(params.get("name"), params.get("arguments", {}), backend=backend)
                 else:
@@ -395,6 +397,8 @@ def serve(*, backend=None):
 def direct_request(argv, *, backend=None):
     """One data-only request per process, with the same validation as MCP."""
     if argv[0] == "describe":
+        if hasattr(backend, "explain") and (told := backend.explain(argv[1:])):
+            return told
         if len(argv) == 1:
             return {"actions": {name: entry[0] for name,entry in ACTIONS.items()},
                     "sections":list(SECTIONS),"examples":list(BUILTINS),
@@ -438,8 +442,11 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         try:
             result = direct_request(argv, backend=backend)
         except Exception as exc:
-            print(json.dumps(failure(exc),separators=(",", ":")))
+            print(json.dumps(failure(exc, backend),separators=(",", ":")))
             return 1
+        if "answers" in result and sys.stdout.isatty():
+            print(backend.spoken(result))
+            return 0
         print(json.dumps(result,separators=(",", ":")))
         return 0
     parser = Parser(prog=launcher + " " + ("shot" if script else "agent"))
@@ -561,5 +568,5 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         print(json.dumps(result, separators=(",", ":")))
         return 0
     except Exception as exc:
-        print(json.dumps(failure(exc)))
+        print(json.dumps(failure(exc, backend)))
         return 1
