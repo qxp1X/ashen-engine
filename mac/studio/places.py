@@ -3,7 +3,9 @@
     ./run.sh agent bring street.jpg
 
 The same command does every step, and each answer has the same fields as a figure's: `look`, `do`, `next`, `change`
-and `ready`. The engine reads the camera, the floor and the things by itself. An agent only points at what it got wrong."""
+and `ready`. The engine reads the camera, the floor and the things by itself. An agent only points at what it got wrong.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a place stops with words where it cannot be drawn."""
 import json
 from pathlib import Path
 import re
@@ -13,6 +15,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 from scipy.ndimage import binary_opening, gaussian_filter as blur
 
+from .paint import MAC
 from .place import rounded, DOES, FINE, MOVES, Lens, Place, Room, _ready, notice, ready, stamp
 from .schema import Problem
 
@@ -112,6 +115,7 @@ def edit(reading, change, size):
             if not set(v["does"]) <= set(DOES) | {"none"}: raise Problem(path+".does", "Choose from "+", ".join(DOES)+", or none")
             v["does"] = [d for d in v["does"] if d != "none"]
         if old is None and "outline" not in v: raise Problem(path, "Draw round it: {\""+key+"\": [[x, y], [x, y], [x, y]]}. Here now: "+(", ".join(reading["things"]) or "nothing"))
+        if v.get("mask") is not None and v["mask"] != (old or {}).get("mask"): raise Problem(path+".mask", "The engine makes its masks itself. Draw round it with outline")
         q = {**(old or {}), **v}; q = {k: x for k, x in q.items() if x is not None}
         if "outline" in v: q.pop("mask", None)
         if (new := q.pop("name", None)):
@@ -216,6 +220,11 @@ def views(name, place):
 
 
 # ---- the one command --------------------------------------------------------------------------------------
+def drawn():
+    """Only the Mac's renderer draws a place right. Any other would stand a grey panel there without a word."""
+    if not MAC: raise Problem("place", "A whole scene as a place needs a Mac. If one person, animal or thing in the picture matters, bring it in with kind person, animal or thing and it becomes a figure. To show the picture itself use shape picture")
+
+
 def names(): return sorted({p.parent.name for home in (HOME, SHIPPED) for p in home.glob("*/reading.json")})
 
 
@@ -229,7 +238,9 @@ def folder(name):
 
 def load(name):
     """A place by its name, ready for a scene."""
-    here = folder(name)
+    drawn()
+    from .figures import unlinked
+    unlinked(HOME/name); here = folder(name)
     if here.parent == SHIPPED: mine = HOME/name; mine.mkdir(parents=True, exist_ok=True); [shutil.copyfile(p, mine/p.name) for p in here.iterdir() if p.is_file()]; here = mine
     return ready(here)
 
@@ -241,8 +252,10 @@ def keep(here, reading):
 
 def advance(source, change=None, way="cli", ask=None, fresh=None, near=None):
     """One step further with a picture as a place. `fresh` is the picture when it was just passed."""
-    name = source; here = HOME/name
+    drawn(); name = source; here = HOME/name
     if any(p.is_symlink() for p in (HOME, HOME.parent, here)): raise Problem("place", "Use a local, unlinked takes/places directory")
+    from .figures import unlinked
+    unlinked(here)
     if fresh is not None:
         im = fresh.convert("RGB"); im.thumbnail((MOST, MOST), Image.LANCZOS); here.mkdir(parents=True, exist_ok=True); old = here/"picture.png"
         if not old.is_file() or np.asarray(Image.open(old).convert("RGB")).tobytes() != np.asarray(im).tobytes(): im.save(old); (here/"reading.json").unlink(missing_ok=True)

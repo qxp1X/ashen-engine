@@ -1,4 +1,7 @@
-"""The same small JSON Schema vocabulary drives tool discovery and validation."""
+"""The same small JSON Schema vocabulary drives tool discovery and validation.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a camera can name its subject.
+"""
 import difflib
 import math
 import re
@@ -96,6 +99,8 @@ SEED = number(0, 2147483647, "integer")
 CAMERA = {"eye": XYZ, "target": XYZ, "fov": number(3, 140),
           "roll": {**number(-3600,3600),"description":"Lean in degrees, to the right above zero. Animate it to bank into a turn. Default 0."},
           "focus": {**number(.001,10000),"description":"Lens focus distance in metres. Animate for a focus pull."},
+          "subject": {"type":"string","pattern":r"^[a-z][a-z0-9_-]{0,47}(\.[\w :.*-]{1,80})?$",
+                      "description":"What stays sharp, with the Linux OpenGL launcher: auto follows who speaks or acts, an object ID or a part such as hero.left_hand stays in focus, everything keeps all depths sharp. A focus distance or its keys win."},
           "breathing": {**number(-.15,.15),"description":"Fractional focal length change at one metre, default zero."}}
 LIGHT = {"direction": array(number(-1, 1)), "power": number(0, 32),
          "area_position":{**XYZ,"description":"Centre of the area light in world metres. Set area_radius above zero."},
@@ -223,7 +228,7 @@ SCENE = record({
     "tracks": mapping(array(array({}, 2, 2), 2, 128), 128, r"^([a-z][a-z0-9_.-]{1,80}|objects\.[a-z][a-z0-9_-]{0,47}\.shapes\..{1,80})$")
 }, "version", "duration", "camera", "materials", "objects")
 
-ANIMATED = {"camera": CAMERA, "light": LIGHT, "objects": TRANSFORM,
+ANIMATED = {"camera": {k: v for k, v in CAMERA.items() if k != "subject"}, "light": LIGHT, "objects": TRANSFORM,
             "materials": {k: v for k, v in MATERIAL.items() if k != "color"},
             "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show")}}
 
@@ -231,7 +236,7 @@ ANIMATED = {"camera": CAMERA, "light": LIGHT, "objects": TRANSFORM,
 def track_spec(name, data):
     parts = name.split(".")
     group = parts[0]
-    if group=="views" and len(parts)==3 and parts[1] in data.get("views",{}) and parts[2] in CAMERA:
+    if group=="views" and len(parts)==3 and parts[1] in data.get("views",{}) and parts[2] in ANIMATED["camera"]:
         return CAMERA[parts[2]]
     if (len(parts)==4 and group=="objects" and parts[2]=="person" and parts[3] in PERFORMANCE
             and data["objects"].get(parts[1],{}).get("shape")=="person"):

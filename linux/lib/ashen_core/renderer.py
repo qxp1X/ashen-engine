@@ -507,8 +507,9 @@ class Renderer:
             else:
                 offset = self._offsets[i]
             jitter = 2 * np.asarray(offset) / self._size
-            if self._aperture:
-                radius = .0005 * self._aperture * np.sqrt((i // 2 + .5) / ((total + 1) // 2))
+            opening = self._aperture and getattr(scene, "aperture_mm", self._aperture)  # a scene can choose its own
+            if opening:
+                radius = .0005 * opening * np.sqrt((i // 2 + .5) / ((total + 1) // 2))
                 angle = (i // 2) * 2.3999632297 + (i % 2) * np.pi
                 pupil = radius * np.array([np.cos(angle), np.sin(angle)])
                 distance = self._focus or getattr(scene, "focus_m", None) or np.linalg.norm(np.asarray(camera.target) - eye)
