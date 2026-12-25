@@ -29,6 +29,7 @@ KINDS = tuple(model_.READERS)                       # how the files end that Ash
 FORMAT = 1                                          # goes up when what is kept changes
 KNOBS = {"turn", "height", "materials", "pictures", "vertex_colors", "keep_origin", "without_pictures"}
 LOOKS = {*paint.ROLES, "color", "roughness", "metallic", "see_through", "glows", "normals"}
+FULL = "There is not enough free memory for {}. Close other programs, or make its pictures smaller where it was made and bring it again"
 _open = {}
 
 
@@ -61,9 +62,12 @@ def load(name):
             raise Problem("model", f"{name} was brought in by an earlier Ashen. Run ./run.sh agent bring on its file again")
         take_in(source, name=name)
         return load(name)
-    with np.load(here/"arrays.npz", allow_pickle=False) as z:
-        arrays = {k: z[k] for k in z.files}
-    made = model_.Model(saved["meta"], arrays, paint.restore(here, saved["paints"]), saved["place"])
+    try:
+        with np.load(here/"arrays.npz", allow_pickle=False) as z:
+            arrays = {k: z[k] for k in z.files}
+        made = model_.Model(saved["meta"], arrays, paint.restore(here, saved["paints"]), saved["place"])
+    except MemoryError:
+        raise Problem("model", FULL.format(name)) from None
     made.report = saved["report"]
     _open[name] = stamp, made
     return made
@@ -175,12 +179,12 @@ def take_in(path, change=None, height=None, name=None):
             plain, place, size = settled(meta, arrays, paints, own)
             HOME.mkdir(parents=True, exist_ok=True)
             fresh = Path(tempfile.mkdtemp(prefix=".new-", dir=HOME))
-            store = careful(lambda k, q, tile: paint.store(fresh, k, *paint.pack(q, tile)))
-            kept = [store(k, q, tile) for k, (q, tile) in enumerate(paints)]
-    except (Broken, ValueError) as e:
+            store = careful(paint.store)
+            kept = [store(fresh, k, q, tile) for k, (q, tile) in enumerate(paints)]
+    except (Broken, ValueError, MemoryError) as e:
         if fresh is not None:
             shutil.rmtree(fresh)                      # only what was begun here
-        raise Problem("set" if isinstance(e, Unfit) else "model", str(e)) from None
+        raise Problem("set" if isinstance(e, Unfit) else "model", FULL.format(path.name) if isinstance(e, MemoryError) else str(e)) from None
     for q, _ in paints:                           # pictures that would not open
         meta["notes"] += [n for n in dict.fromkeys(f"{q['name']}: {n}" for n in q["notes"]) if n not in meta["notes"]]
     np.savez(fresh/"arrays.npz", **arrays)
@@ -202,7 +206,7 @@ def settled(meta, arrays, paints, own):
     """A model without its pictures, and where it stands. Its numbers can be fine one by one and
     still throw it out of the world, in its own pose or in a clip."""
     with np.errstate(all="ignore"):
-        plain = model_.Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*len(paints))
+        plain = model_.Model(meta, arrays, [None]*len(paints))
         place, size = stand(plain, own)
         if size.max() == 0:
             raise Broken("There is no surface to see in this file: it has no size")
