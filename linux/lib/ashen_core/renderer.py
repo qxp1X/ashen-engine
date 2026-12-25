@@ -14,6 +14,8 @@ Film settings (subframes, shutter, lens, bloom, detail, exposure) work in linear
 light like the Metal renderer. lighting="reflections" and "gi" use screen-space
 passes in place of rays: ambient occlusion, reflections of what is on screen and,
 for "gi", one diffuse bounce.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: pictures without a graphics card.
 """
 from contextlib import ExitStack
 from functools import lru_cache
@@ -54,6 +56,7 @@ LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
 UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20,
              finishMap=21, normalMap=22, glowMap=23, paletteMap=24)
 GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT = 33071, 33648
+FACET = "flat in uint vTriangle;"  # only in programs with pictures
 PAINT_MAPS = ("paintMap", "finishMap", "normalMap", "glowMap")
 
 
@@ -97,7 +100,13 @@ def stage_source(parts, stage, defines=None):
     for name in SHARED.get(stage, ()):
         if not (name in ("trace", "looking") and stage == "surface.frag" and defines and defines["ASHEN_SCREEN"]):
             text += parts[name]
-    return text + parts[stage]
+    text += parts[stage]
+    if stage == "surface.frag" and defines and defines.get("ASHEN_PAINT") and FACET in text:
+        # Asked for the number OpenGL counts, llvmpipe of Mesa 26.0 reads the picture's places and colors as nothing.
+        # The vertex shader counts too, from the start of the buffer instead of the draw.
+        text = text.replace(FACET, FACET+" uniform uint firstTriangle;", 1)
+        text = re.sub(r"\bgl_PrimitiveID\b", "int(vTriangle - firstTriangle)", text)
+    return text
 
 
 def _tube_stride(subframes):
@@ -1264,6 +1273,7 @@ class Renderer:
                     if name == "surface" and self._batch_paint:
                         _set(self.programs["surface paint"], "usePalette", k in geometry.palette_keys)
                     bound = paint
+                _set(self.programs[name+" paint"], "firstTriangle", first//3)
                 self._vaos[name+" paint"].render(vertices=count, first=first)
             plain = keys < 0
             chosen = chosen & plain
