@@ -504,7 +504,7 @@ def read(data, path, own=None):
             used[key] = paint.gather(name, file.look(key, shelf), shelf, len(file.materials) <= 1, {**materials.get("*", {}), **materials.get("plain" if name is None else name, {})})
         return used[key]
 
-    parts, arrays, size, polygons, taken, again, total = [], {}, 0, 0, set(), {}, 0
+    parts, arrays, size, polygons, taken, again, total, shown = [], {}, 0, 0, set(), {}, 0, 0
     for id_, one in enumerate(file.drawn):
         where = [i for i in one.nodes if i not in unseen]
         form = shape = None                                # the one before goes before the next is unpacked
@@ -546,6 +546,9 @@ def read(data, path, own=None):
                     if len(parts)+copies > PARTS:       # before the first of them is made
                         raise Broken(f"This file shows more than {PARTS:,} parts. Join some of them where it was made")
                     budget.spend(COPY*(copies-1))
+                    shown += len(tri)*copies            # what a frame draws, not only what is kept
+                    if shown > TRIANGLES:
+                        raise Broken(f"This model has more than {TRIANGLES:,} triangles, the most that can be drawn here. Make it simpler where it was made")
                     ink = own.get("vertex_colors", q["exact"] or "base" not in q["pictures"])
                     kind = (keys[s], tile)
                     if kind not in slots:

@@ -189,6 +189,14 @@ class Costs(files.Bench):
             with self.subTest(nodes=nodes, most=most), nullcontext() if fits else self.assertRaisesRegex(Broken, f"more than {most} parts"):
                 self.assertEqual(len(self.read(scene(True, nodes=nodes), PARTS=most)[0]["parts"]), 6*nodes)
 
+    def test_the_most_triangles_hold_for_all_that_is_drawn(self):
+        """Every case draws 12 triangles, or 4 for each of its nodes. A file of a megabyte asked for 484 million, and the first picture of it took all memory."""
+        from studio.found import Broken
+        for copies in (True, False):
+            for nodes, most, fits in ((1, 12, True), (1, 11, False), (3, 36, True), (3, 35, False)):
+                with self.subTest(copies=copies, nodes=nodes, most=most), nullcontext() if fits else self.assertRaisesRegex(Broken, f"more than {most} triangles, the most that can be drawn"):
+                    self.assertEqual(len(self.read(scene(copies, nodes=nodes), TRIANGLES=most)[0]["parts"]), 6*nodes)
+
     def test_no_copy_is_made_before_all_are_counted(self):
         """Two hundred thousand take a hundred megabytes, and four million the whole machine."""
         import tracemalloc

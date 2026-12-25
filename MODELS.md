@@ -121,7 +121,7 @@ When an `.obj`, `.stl` or `.ply` file does not say which edges are smooth, faces
 - On Linux, `transmissionTexture` says which part of a glTF material is glass. On Mac all of it is, with a note.
 - On Linux, a normal map follows the tangents of a glTF file where they turn up and down over for a whole material. Where they differ in another way, `notes` says so.
 - Both sides of every surface show, whatever `doubleSided` says. When a closed shape is turned inside out, like the outline of a drawn figure, `notes` names it. Set its `see_through` to 1 to leave it out.
-- A damaged file, or one that asks for more than the computer should hold, ends with a message. On Linux a model can have up to 8 million triangles. While it is read it may take a twelfth of the memory, but at least 0.8 GB and at most 1.6 GB, and 10 minutes.
+- A damaged file, or one that asks for more than the computer should hold, ends with a message. On Linux a model can have up to 8 million triangles, with every copy of a part counted. While it is read it may take a twelfth of the memory, but at least 0.8 GB and at most 1.6 GB, and 10 minutes.
 - A `.ply` file with only points or a Gaussian splat has no surface to draw. Make a mesh from it first.
 
 - Skinning is linear. A file made for dual quaternions says so in `notes` and may look thinner at a twisted joint.

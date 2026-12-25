@@ -195,7 +195,7 @@ OpenGL draws base color, roughness, metallic, occlusion, normal and glow maps, a
 
 What a file may ask for is limited, so that a damaged or hostile one ends with a message:
 
-- 8 million triangles, 65,536 parts, 65,536 face shapes, 4,096 clips, 262,144 nodes, and 2,048 nodes below each other
+- 8 million triangles with every copy of a part counted, 65,536 parts, 65,536 face shapes, 4,096 clips, 262,144 nodes, and 2,048 nodes below each other
 - while it is read, a twelfth of the computer's memory, at least 0.8 GB and at most 1.6 GB, and 10 minutes
 - pictures of up to 67 million pixels. A larger JPEG opens at a half, a quarter or an eighth of its size. Any other kind is left out with a note
 - nothing outside the model's own folder, and folders such as `textures` next to it for `.fbx`. Name any other folder with `--set '{"pictures": "/path"}'`
