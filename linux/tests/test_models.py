@@ -1406,6 +1406,22 @@ class ImportedModels(unittest.TestCase):
             frame = renderer.render(*shot.frame(0)).astype(int)
         self.assertGreater(np.count_nonzero(frame[:,:,0]-frame[:,:,1] > 80), 100)
 
+    def test_bumps_one_pixel_wide_or_high(self):
+        from studio import models
+        steps = np.uint8([0, 255]*8)
+        flat = np.uint8([128, 128, 255])
+        for name, bumps in dict(dot=steps[None,:1], row=steps[None], column=steps[:,None],
+                                plain=flat[None,None], plain_row=np.tile(flat, (1,64,1))).items():
+            with self.subTest(name):
+                Image.fromarray(bumps).save(self.folder/f"{name}.png")
+                (self.folder/f"{name}.mtl").write_text(f"newmtl m\nmap_Bump {name}.png\n")
+                (self.folder/f"{name}.obj").write_text(f"mtllib {name}.mtl\nv -1 0 0\nv 1 0 0\nv 0 0 2\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl m\nf 1/1 2/2 3/3\n")
+                models.take_in(self.folder/f"{name}.obj")
+                normal = next(iter(models.load(name).meshes.values())).paint.pictures[2]
+                self.assertEqual(normal.shape[:2], bumps.shape[:2])
+                lean = normal[...,:2].astype(int).reshape(-1, 2)-128
+                self.assertEqual((np.abs(lean).max(0) > 5).tolist(), [name == "row", name == "column"])
+
     def test_remote_requests_use_saved_models(self):
         from studio import agent
         from studio.opengl import OpenGLStudio
