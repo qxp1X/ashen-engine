@@ -251,9 +251,11 @@ def gather(name, look, shelf, alone, own):
     A look has pictures, missing ones, color, opacity, rough, metal and glow. It may also say what those
     are multiplied by where a picture covers them (tint, times, bright), which layer of places the pictures
     use (sheet, scale), whether they can be seen through (clear, cutoff, least), how strong the bumps are,
-    which way green points in them, and that it is exact, so that nothing has to be guessed."""
+    which way green points in them, how much of it is glass (opaque where a picture does not say so, whatever
+    the color's own opacity), whether its tangents turn the bumps over, and that it is exact, so that nothing
+    has to be guessed."""
     look = {"sheet": "", "scale": (np.eye(2), np.zeros(2)), "tint": np.ones(3), "times": {}, "bumps": 1., "green": None,
-            "clear": None, "cutoff": .5, "least": 0, "exact": False, "notes": [], **look}
+            "clear": None, "cutoff": .5, "least": 0, "exact": False, "notes": [], "glass": 0., "opaque": False, "over": False, **look}
     pictures, sets, beside = dict(look["pictures"]), {} if look["exact"] else shelf.sets, {}
     # The rest of a set often lies beside the picture that is linked.
     if "base" in pictures:
@@ -278,6 +280,9 @@ def gather(name, look, shelf, alone, own):
                 if p is None:
                     raise Unfit(f"No picture at {path}")
                 pictures[use] = (p, told(p.stem)[2] if use == "packed" else p.name)
+    glass = 0. if {"opacity", "see_through"} & {*own} else look["glass"]
+    if not glass:
+        pictures.pop("glass", None)
     # What the user set, as a picture or a number, is not missed any more.
     numbers = {"base": "color", "rough": "roughness", "gloss": "roughness", "metal": "metallic", "opacity": "see_through", "glow": "glows"}
     here = {*pictures, *({"rough", "gloss"} if {"rough", "gloss", "packed"} & {*pictures} else ()), *({"metal", "ao"} if "packed" in pictures else ())}
@@ -294,17 +299,29 @@ def gather(name, look, shelf, alone, own):
     if "glows" in own:
         glow = np.full(3, float(own["glows"])) if "glow" in pictures or not glow.any() else glow/glow.max()*float(own["glows"])
     samplers = {use: settings for use, settings in look.get("samplers", {}).items() if linked(use)}
-    return dict(unlit=look.get("unlit", False), samplers=samplers, name="plain" if name is None else name, pictures=pictures, lost=lost, color=[float(v) for v in color], opacity=1-opacity, rough=float(np.clip(rough, .03, 1)), metal=float(np.clip(metal, 0, 1)),
+    return dict(unlit=look.get("unlit", False), samplers=samplers, glass=glass, opaque=look["opaque"], over=look["over"] and "normals" not in own and linked("normal"), name="plain" if name is None else name, pictures=pictures, lost=lost, color=[float(v) for v in color], opacity=1-opacity, rough=float(np.clip(rough, .03, 1)), metal=float(np.clip(metal, 0, 1)),
                 glow=[float(v) for v in glow], sheet=look["sheet"], scale=look["scale"], notes=list(look["notes"]), set={k: own[k] for k in ("roughness", "metallic") if k in own},
                 flip=own.get("normals", look["green"] if linked("normal") else None), bumps=look["bumps"] if linked("normal") else 1., heights=not (look["exact"] and linked("normal")),
                 times={c: v for c, v in look["times"].items() if not {"packed", *{"r": ("rough", "gloss"), "m": ("metal",), "a": ("ao",)}[c]} & {*own}}, exact=look["exact"],
                 **({"clear": None, "least": 0} if {"opacity", "see_through"} & {*own} or "base" in pictures and not linked("base") else {k: look[k] for k in ("clear", "least")}), cutoff=look["cutoff"])
 
 
-def pack(q, tile=None, *, raw_mask=False, raw_blend=False, done=lambda word, a: a):
+def pack(q, tile=None, *, raw_mask=False, raw_blend=False, exact=False, done=lambda word, a: a):
     """The four pictures the GPU reads: colour with opacity, finish (roughness, metal, shade), normals and glow.
-    `done` takes each as soon as it is made, so that a set of large ones need not be held all at once."""
+    `done` takes each as soon as it is made, so that a set of large ones need not be held all at once. `exact`
+    follows the file where it says which part is glass and which way its bumps lie."""
     notes, ways = q["notes"], {}
+    if exact and q.get("over"):
+        q = dict(q, flip="directx")
+    if exact and q.get("glass"):
+        if q["clear"] == "holes":
+            notes.append("cut out and glass at once. Here its holes are cut and the rest is solid")
+            q = dict(q, glass=0., pictures={k: v for k, v in q["pictures"].items() if k != "glass"})
+        elif q["opaque"] and q["clear"] == "soft":
+            q = dict(q, clear="glass")                   # what the picture of the colours says of opacity is not meant
+    elif "glass" in q["pictures"]:
+        notes.append("its glass picture is left out, so all of it is glass")
+        q = dict(q, pictures={k: v for k, v in q["pictures"].items() if k != "glass"})
     for use, (source, _) in q["pictures"].items():
         ways[use] = tiles(source).get(tile, source) if tile is not None and isinstance(source, Path) else source
 
@@ -343,6 +360,11 @@ def dots(source):
 
 def _base(q, load, raw_mask, raw_blend):
     """Colour with opacity, how solid all of it is, and how light passes through."""
+    solid, glass = q["opacity"], load("glass")
+    if glass is None:
+        solid *= 1-.85*q.get("glass", 0.)
+    else:                                                    # red says how much of the light goes through
+        glass = (255-.85*q["glass"]*np.arange(256)+.5).astype("u1")[glass[..., 0]]
     opacity, alpha = load("opacity"), None
     if opacity is not None:
         whole = opacity.shape[-1] == 4 and opacity[..., 3].min() < 250
@@ -357,12 +379,17 @@ def _base(q, load, raw_mask, raw_blend):
         many = counted(a)
         if q["clear"] in ("holes", "soft", "blend") or q["clear"] is None and (many[:13].sum()+many[243:].sum())/a.size > .85 and .01 < many[:13].sum()/a.size < .995:
             alpha = a
-    solid = q["opacity"]
     if q["clear"] == "holes" and not raw_mask:               # legacy half-opacity threshold
         x, c = np.arange(256)/255*solid, min(max(q["cutoff"], 1e-3), 1)
         cut = (np.where(x < c-1e-6, .499*x/c, .5+.5*(x-c)/max(1-c, 1e-3)).clip(0, 1)*255+.5).astype("u1")
         solid = 1. if alpha is not None or cut[255] > 127 else 0.
         alpha = cut[alpha] if alpha is not None else None
+    if glass is not None:
+        if alpha is None:
+            alpha = glass
+        else:
+            shape = max(alpha.shape, glass.shape)
+            alpha = ((sized(alpha[..., None], shape)[..., 0].astype("u2")*sized(glass[..., None], shape)[..., 0]+127)//255).astype("u1")
     if alpha is not None and not raw_mask and alpha.min() > (254 if raw_blend else 250):
         alpha = None
     veil = 1 if raw_mask else 0
@@ -370,7 +397,7 @@ def _base(q, load, raw_mask, raw_blend):
         if not raw_mask:
             many = counted(alpha)
             soft = many[14:242].sum()/max(1, many[14:].sum())
-            veil = {"holes": 1, "soft": 2, "blend": 2}.get(q["clear"], 2 if soft > .35 else 1)
+            veil = {"holes": 1, "soft": 2, "blend": 2}.get(q["clear"], 2 if soft > .35 or glass is not None else 1)
         shape = max(alpha.shape, base.shape[:2]) if base is not None else alpha.shape
         if base is None or base.shape != (*shape, 4) or alpha.shape != shape:
             if base is not None:
@@ -516,7 +543,7 @@ def store(here, k, pictures, numbers, *, shared=None, samplers=None):
     saved = dict(pictures=names, numbers=[round(float(v), 6) for v in numbers])
     if samplers:
         saved["samplers"] = [samplers.get(use, DEFAULT_SAMPLER) for use in
-                          ("base", "packed" if "packed" in samplers else "ao", "normal", "glow")]
+                          ("base" if "base" in samplers else "glass", "packed" if "packed" in samplers else "ao", "normal", "glow")]
     return saved
 
 

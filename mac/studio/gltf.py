@@ -3,7 +3,8 @@
 The file is data. Every place and size it states is checked against what is really
 there, and the files it names are only read from its own folder.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: files made to do harm end in words sooner.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: files made to do harm end in words sooner, glass can have
+a picture, and what a material asks for in vain is told.
 """
 import base64
 from functools import cached_property, lru_cache
@@ -14,7 +15,7 @@ from urllib.parse import unquote_to_bytes
 
 import numpy as np
 
-from .found import BATCH, DEEP, MANY, Broken, Drawn, Form, Found, beside, budget, careful, clip, held, upright
+from .found import BATCH, DEEP, MANY, Broken, Drawn, Form, Found, batches, beside, budget, careful, clip, held, upright
 
 KINDS = {5120: "i1", 5121: "u1", 5122: "<i2", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
 WIDE = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
@@ -30,8 +31,10 @@ CLOSED = {                                          # what a file may need that 
 OPEN = {"KHR_mesh_quantization", "KHR_texture_transform", "KHR_lights_punctual", "KHR_node_visibility", "KHR_animation_pointer", "KHR_xmp_json_ld",
         "MSFT_lod", "EXT_texture_webp", "EXT_texture_avif", "MSFT_texture_dds"}
 PLAIN = {"KHR_materials_clearcoat": "clear coat", "KHR_materials_sheen": "sheen", "KHR_materials_iridescence": "rainbow shine", "KHR_materials_anisotropy": "brushed shine",
-         "KHR_materials_variants": "other choices of color"}
-USES = {"base": "color", "packed": "roughness", "normal": "bump", "ao": "shading", "glow": "glow"}
+         "KHR_materials_variants": "other choices of color", "KHR_materials_specular": "strength of highlights", "KHR_materials_ior": "bending of light",
+         "KHR_materials_volume": "thickness of glass", "KHR_materials_diffuse_transmission": "light from behind", "KHR_materials_dispersion": "rainbow edges"}
+SHOWN = {"KHR_materials_unlit", "KHR_materials_emissive_strength", "KHR_materials_transmission", "KHR_materials_pbrSpecularGlossiness"}
+USES = {"glass": "glass", "base": "color", "packed": "roughness", "normal": "bump", "ao": "shading", "glow": "glow"}
 
 
 def whole(v, other=None):
@@ -90,6 +93,7 @@ class File:
         # Each lookup checks the index. Validate the entire read-only table
         # just once per file, even for clips with thousands of accessors.
         self.all = lru_cache(None)(self.all)
+        self.hollow = set()                          # materials of shapes that are turned inside out
         self.buffer = lru_cache(None)(self.buffer)
         self.rows = lru_cache(8)(self.rows)          # parts of a mesh often share their points
 
@@ -114,6 +118,16 @@ class File:
                 attributes = part.get("attributes", {})
                 if "COLOR_0" in attributes:
                     groups.setdefault(part.get("material"), []).append(attributes["COLOR_0"])
+        return groups
+
+    @cached_property
+    def tangent_sets(self):
+        """The parts that say themselves which way their bumps lie, by material."""
+        groups = {}
+        for mesh in self.all("meshes"):
+            for part in mesh.get("primitives", ()):
+                if {"TANGENT", "NORMAL", "POSITION"} <= {*part.get("attributes", ())} and part.get("mode", 4) in DRAWN:
+                    groups.setdefault(part.get("material"), []).append(part)
         return groups
 
     def link(self, uri, what):
@@ -214,6 +228,46 @@ def corners(file, part, count):
     return tri[(tri[:, 0] != tri[:, 1]) & (tri[:, 1] != tri[:, 2]) & (tri[:, 2] != tri[:, 0])]
 
 
+def hollow(P, tri):
+    """Whether a closed surface shows its faces to the inside."""
+    room, open_, area = 0., np.zeros(3), 0.
+    for some in batches(len(tri)):
+        a, b, c = (P[tri[some, k]].astype("f8")-P[0] for k in range(3))
+        up = np.cross(b-a, c-a)
+        room, open_, area = room+float(np.einsum("ij,ij->", a, up)), open_+up.sum(0), area+float(np.linalg.norm(up, axis=1).sum())
+    return room < -1e-3*area**1.5/6 and np.linalg.norm(open_) < 1e-3*area
+
+
+def leaning(file, key, sheet, turn):
+    """How the tangents of a file go with the way its pictures lie, by the share of the surface: 0 where they agree, or how
+    much has the bumps turned over up and down, and how much is otherwise."""
+    whole_ = over = other = 0.
+    for part in file.tangent_sets.get(key, ()):
+        has = part["attributes"]
+        if f"TEXCOORD_{sheet}" not in has:
+            continue
+        P, T = file.rows(has["POSITION"], 3), file.rows(has["TANGENT"], 4)
+        n = len(P)
+        N, uv, tri = file.rows(has["NORMAL"], 3, n), file.rows(has[f"TEXCOORD_{sheet}"], 2, n) @ turn.T, corners(file, part, n)
+        if len(T) != n:
+            raise Broken("The file is damaged: a list of numbers has the wrong size")
+        tri = tri[::len(tri)//200_000+1]                # enough to tell
+        a, b, c = (P[tri[:, k]].astype("f8") for k in range(3))
+        u, v = ((uv[tri[:, k]]-uv[tri[:, 0]]).astype("f8") for k in (1, 2))
+        flat = u[:, 0]*v[:, 1]-u[:, 1]*v[:, 0]
+        along = (b-a)*v[:, 1:]-(c-a)*u[:, 1:]            # to the right in the picture, for a place that is not mirrored
+        down = (c-a)*u[:, :1]-(b-a)*v[:, :1]
+        n_, t = N[tri].sum(1), T[tri, :3].sum(1)
+        size = np.linalg.norm(np.cross(b-a, c-a), axis=1)
+        right = np.einsum("ij,ij->i", along, t)*flat
+        up = np.einsum("ij,ij->i", np.cross(n_, t)*np.sign(T[tri[:, 0], 3:]), down)*-flat
+        good = np.isfinite(right) & np.isfinite(up) & (right != 0) & (up != 0)
+        whole_ += size[good].sum()
+        over += size[good & (right > 0) & (up < 0)].sum()
+        other += size[good & (right < 0)].sum()
+    return (over/whole_, other/whole_) if whole_ > 0 else (0., 0.)
+
+
 @careful
 def form(file, part, skin, channels):
     has = part["attributes"]
@@ -222,6 +276,8 @@ def form(file, part, skin, channels):
     if not np.isfinite(P).all():
         raise Broken("The file is damaged: a point is nowhere")
     tri = corners(file, part, n)
+    if part.get("material") is not None and not file.one("materials", part["material"]).get("doubleSided") and hollow(P, tri):
+        file.hollow.add(part["material"])
     sheets, colors, looks = {}, None, []
     for k in range(8):
         if f"TEXCOORD_{k}" in has:
@@ -460,22 +516,36 @@ def look(file, key, shelf):
         picture("glow", mat.get("emissiveTexture"))
     way = {"MASK": "holes", "BLEND": "blend"}.get(mat.get("alphaMode"), "no")
     opacity = float(np.clip(color[3], 0, 1)) if way != "no" else 1.
-    if not unlit and (glass := float(numbers(more.get("KHR_materials_transmission", {}).get("transmissionFactor"), 0, 0))):
-        way, opacity = "holes" if way == "holes" else "soft", opacity*(1-.85*min(max(glass, 0), 1))
+    clear, opaque = more.get("KHR_materials_transmission", {}), way == "no"
+    if glass := 0. if unlit else float(np.clip(numbers(clear.get("transmissionFactor"), 0, 0), 0, 1)):
+        way = "holes" if way == "holes" else "soft"
+        picture("glass", clear.get("transmissionTexture"))
+        if "glass" in samplers and samplers.get("base", samplers["glass"]) != samplers["glass"]:
+            notes.append("its glass picture uses the same filtering and edge wrapping as the color picture")
     # Shape.cut stores vertex colors as bytes. A BLEND material needs
     # coverage even if its only transparent vertex packs to 254.
     threshold = 254.5/255 if way == "blend" else .99
     faint = way != "no" and any(a.get("type") == "VEC4" and (file.rows(k, 4)[:, 3] < threshold).any() for a, k in zip(inked, worn))
     if plain := [word for name, word in PLAIN.items() if name in more]:
         notes.append("drawn without its "+", ".join(plain))
+    if odd := [str(name)[:60] for name in more if name not in PLAIN and name not in SHOWN]:
+        notes.append("Ashen does not know its "+", ".join(odd[:4])+(f" and {len(odd)-4} more" if len(odd) > 4 else "")+" and draws it without")
+    if key in file.hollow:
+        notes.append("a closed shape turned inside out and meant to show from one side only, as the outlines of drawn figures are. Here both sides show, so it can hide what is in it. If it does, set its `see_through` to 1")
     sheet, ox, oy, sx, sy, a = places.get("way", ("0", 0, 0, 1, 1, 0))
     c, s = np.cos(a), np.sin(a)                         # the file counts pictures down from their top and we count up
+    turn, over = np.array([[c*sx, s*sy], [-s*sx, c*sy]]), False
+    if "normal" in pictures:
+        over, other = leaning(file, key, sheet, turn)
+        if max(over, other) > .1 and over < .99:
+            notes.append("its bumps were made for other directions (TANGENT) than its pictures lie in. Where light falls on them from the wrong side, export the model without tangents")
+        over = over >= .99
     # Roughness, metal and occlusion share a single finish map.
     if "packed" in samplers and "ao" in samplers and samplers["packed"] != samplers["ao"]:
         notes.append("its shading picture uses the same filtering and edge wrapping as the metallic and roughness picture")
     return dict(unlit=unlit, samplers=samplers, pictures=pictures, missing=missing, color=color[:3], tint=color[:3], opacity=opacity, rough=rough, metal=metal, times=times, glow=glow, bright=glow if glow.any() else np.ones(3),
                 sheet=sheet, scale=(np.array([[c*sx, -s*sy], [s*sx, c*sy]]), np.array([ox+s*sy, 1-oy-c*sy])), clear=way, cutoff=float(numbers(mat.get("alphaCutoff"), .5, 0)),
-                least=0 if not faint else 1 if way == "holes" else 2, bumps=float(numbers((bump or {}).get("scale"), 1, 0)), green="opengl", exact=True, notes=notes)
+                least=0 if not faint else 1 if way == "holes" else 2, bumps=float(numbers((bump or {}).get("scale"), 1, 0)), green="opengl", exact=True, notes=notes, glass=glass, opaque=opaque, over=over)
 
 
 @careful
@@ -483,6 +553,8 @@ def read(data, path):
     file = File(data, path)
     nodes, meshes, scenes = file.all("nodes"), file.all("meshes"), file.all("scenes")
     n, notes = len(nodes), []
+    if vain := [str(name)[:60] for name in file.root.get("extensionsRequired", ()) if name not in OPEN and name not in SHOWN]:
+        notes.append("The file says it must not be shown without "+", ".join(vain[:4])+". Ashen leaves that out, so it can look different from what was meant")
     if not n or not meshes:
         raise Broken("There is nothing to see in this file: it has no shapes")
     if n > 4*MANY:
