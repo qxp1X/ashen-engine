@@ -173,6 +173,58 @@ class Places(Bench):
         self.assertGreater(np.abs(shut-still)[50:80, 125:180].max(), 40)
         self.assertLess(np.abs(shut-still)[110:].max(), 8)
 
+    def two(self):
+        """Two folders with a different picture of one name."""
+        files = []
+        for k, turn in enumerate((None, Image.Transpose.FLIP_LEFT_RIGHT)):
+            (self.folder/f"trip{k}").mkdir()
+            im = view()
+            (im.transpose(turn) if turn is not None else im).crop((0, 0, 310, 200)).save(self.folder/f"trip{k}/view.png")
+            files.append(str(self.folder/f"trip{k}/view.png"))
+        return files
+
+    def test_another_picture_of_the_same_name_gets_its_own_place(self):
+        """What was put right by hand in the first one stays, and each name leads to its own."""
+        from studio import places
+        one, two = self.two()
+        horizon = lambda name: json.loads((places.HOME/name/"reading.json").read_text())["horizon"]
+        a = self.run_("bring", picture=one, kind="place", set={"horizon": 101, "post": {"outline": POST}})
+        shown = (places.HOME/"view/picture.png").read_bytes()
+        b = self.run_("bring", picture=two, kind="place", set={"horizon": 95})
+        self.assertEqual((a["place"], b["place"], b["things"]), ("view", "view-2", {}))
+        self.assertTrue(b["next"].startswith("./run.sh agent bring view-2"), b["next"])
+        self.assertTrue(b["change"].startswith("./run.sh agent bring view-2 --set"), b["change"])
+        self.assertEqual((horizon("view"), horizon("view-2"), (places.HOME/"view/picture.png").read_bytes()), (101, 95, shown))
+        with patch.object(places, "views", lambda name, place: Image.new("RGB", (8, 8))):
+            for picture, place, change, wanted in ((one, "view", {}, 101), (two, "view-2", {}, 95), (two, "view-2", {"horizon": 97}, 97), ("view-2", "view-2", {"horizon": 98}, 98), ("view", "view", {"horizon": 102}, 102)):
+                with self.subTest(picture=picture, change=change):                 # the same picture again, and corrections by path and by name
+                    seen = self.run_("bring", picture=picture, set=change)
+                    self.assertEqual((seen["place"], seen["view"]["horizon"], horizon(place)), (place, wanted, wanted))
+        self.assertEqual(list(json.loads((places.HOME/"view/reading.json").read_text())["things"]), ["post"])
+        self.assertEqual(sorted(p.name for p in places.HOME.iterdir()), ["view", "view-2"])
+
+    def test_a_picture_is_found_again_past_a_gap_and_beside_what_is_no_place(self):
+        from studio import places
+        ims = [view().rotate(k) for k in range(4)]
+        self.assertEqual([places.put(im, "view") for im in ims], ["view", "view-2", "view-3", "view-4"])
+        (places.HOME/"view-2").rename(self.folder/"away")
+        (places.HOME/"view/picture.png").write_bytes(b"broken")
+        self.assertEqual([places.put(im, "view") for im in (ims[2], ims[3], ims[1])], ["view-3", "view-4", "view-2"])
+        self.assertEqual((places.HOME/"view/picture.png").read_bytes(), b"broken")
+        with Image.open(places.SHIPPED/"citadel/picture.png") as im:             # its own picture, and another one of its name
+            self.assertEqual((places.put(im.convert("RGB"), "citadel"), places.put(ims[0], "citadel")), ("citadel", "citadel-2"))
+        self.assertIn("cathedral", json.loads((places.HOME/"citadel/reading.json").read_text())["things"])
+
+    def test_pictures_of_one_name_that_come_at_once_do_not_share_a_place(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from time import sleep
+        from studio import places
+        own = places.own
+        def slow(*q): name = own(*q); sleep(.05); return name
+        with patch.object(places, "own", slow), ThreadPoolExecutor(4) as pool:
+            names = list(pool.map(lambda k: places.put(view().rotate(k), "view"), range(4)))
+        self.assertEqual(sorted(names), ["view", "view-2", "view-3", "view-4"])
+
     def test_light_runs_along_the_streaks_of_a_picture(self):
         """And nowhere else, and not where nothing lives. Only the program for these layers knows how."""
         from ashen_core import renderer
