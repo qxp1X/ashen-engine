@@ -13,6 +13,8 @@ from pathlib import Path
 import re
 import unicodedata
 
+from PIL import Image
+
 from .schema import Problem
 
 KINDS = (".png", ".jpg", ".jpeg", ".webp")
@@ -74,6 +76,21 @@ def looked_at(folder, usual):
     return [folder/n for n in names[:MOST]], out
 
 
+def whole(file):
+    """A PNG is the only kind with checksums, and decoding skips them: a wrong byte would show as a slightly wrong picture."""
+    from .figures import WHOLE, begun
+    if Path(file).suffix.lower() != ".png":
+        return
+    try:
+        with begun(file, ("PNG", "JPEG", "MPO", "WEBP")) as image:
+            if image.size[0]*image.size[1] <= WHOLE:
+                image.verify()
+    except Image.DecompressionBombError:  # one that is too large is refused by its size, before it is read
+        pass
+    except Exception:
+        raise Problem("film", f"{spoken(Path(file).name)} is damaged or not a picture. Put a good copy in its place, or take it out of the folder") from None
+
+
 def called(items):
     """The names of the shots as Film gives them, so that no two are the same."""
     names = []
@@ -113,6 +130,8 @@ def extend(film):
         """A picture takes about a gigabyte while it becomes a place."""
         from .native import budget
         files, n = list(files), max(1, budget()//(1200 << 20))
+        for file in files:
+            whole(file)
         for k in range(0, len(files), n):
             awake(files[k:k+n])
 

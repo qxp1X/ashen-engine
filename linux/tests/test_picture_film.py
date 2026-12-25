@@ -134,6 +134,23 @@ class Folder(Bench):
         with patch.object(self.own, "ENTRIES", 3), patch.object(Image, "open", side_effect=AssertionError("opened")):
             self.assertIn("more than 3 files", self.problem(self.film.pictures_in, self.photos))
 
+    def test_a_png_with_one_wrong_byte_is_named(self):
+        """It decodes without an error, into a slightly wrong picture. Only its checksum tells."""
+        file = self.save("2 it's.png", checks(RED))
+        data = file.read_bytes()
+        right = np.asarray(checks(RED))
+        def wrong(at):
+            file.write_bytes(data[:at]+bytes([data[at] ^ 0x55])+data[at+1:])
+            try:
+                with Image.open(file) as image:
+                    return not np.array_equal(np.asarray(image.convert("RGB")), right)
+            except (OSError, SyntaxError):
+                return False                                                    # most wrong bytes stop the decoder
+        self.assertTrue(any(wrong(at) for at in range(data.index(b"IDAT")+6, len(data)-16)))
+        self.assertIn("2 it's.png is damaged", self.problem(self.own.whole, file))
+        file.write_bytes(data)
+        self.own.whole(file)
+
     def test_a_folder_without_a_picture_to_use_stays_as_it_was(self):
         (self.photos/"a.heic").write_bytes(b"x")
         said = self.problem(self.run_)
@@ -254,11 +271,12 @@ class Whole(Bench):
         whole = self.save("2 it's.jpg", checks(RED)).read_bytes()
         self.save("1.png", checks(RED))
         head = b"\x89PNG\r\n\x1a\n"+struct.pack(">I4sIIBBBBB", 13, b"IHDR", 9000, 9000, 8, 2, 0, 0, 0)
-        for data, words in ((whole[:len(whole)//2], "2 it's.jpg is not a picture"), (head+struct.pack(">I", crc32(head[12:]))+b"\0\0\1\0IDAT", "Save it smaller")):
-            (self.photos/"2 it's.jpg").write_bytes(data)
+        for name, data, words in (("2 it's.jpg", whole[:len(whole)//2], "is not a picture"), ("3.png", head+struct.pack(">I", crc32(head[12:]))+b"\0\0\1\0IDAT", "3.png has 9,000 by 9,000 pixels, too many to open. Save it smaller")):
+            (self.photos/name).write_bytes(data)
             with self.subTest(words):
                 self.assertIn(words, self.problem(self.run_))
                 self.assertFalse((self.folder/"films/Our-trip/film.json").exists())
+            (self.photos/name).unlink()
 
 
 if __name__ == "__main__":
