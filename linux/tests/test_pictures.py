@@ -385,9 +385,9 @@ class Offered(Bench):
         guide = ours.guide(agent.GUIDE)
         self.assertLessEqual({"model", "picture", "sculpture", "movie"}, set(guide))
         self.assertFalse({"model", "picture", "sculpture", "movie"} & set(plain.guide(agent.GUIDE)))
-        self.assertIn("Shape text needs a Mac", guide["shapes"])
-        self.assertIn("Shape place draws", guide["shapes"])
-        self.assertNotIn("Shape text stands", guide["shapes"])
+        for words in ("Shape place draws", "Shape text stands", "shape picture shows"):
+            self.assertIn(words, guide["shapes"])
+        self.assertFalse([k for k, words in guide.items() if "needs a Mac" in str(words) or "need a Mac" in str(words)])
         self.assertIn("draw round each one", guide["picture"])
 
 

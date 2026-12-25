@@ -65,8 +65,6 @@ class OpenGLStudio(Export, HeadlessStudio):
                             "and one diffuse bounce, about the Mac's cinema look without ray tracing. SDR H.264, HEVC or ProRes.")
         guide["photos"] = ("For a film from a folder of pictures run ./run.sh agent film FOLDER and follow next. A picture is also a shot of any film: "
                            "scene photo.jpg, with camera move and look. describe filmed lists the fields.")
-        guide["shapes"] = (guide["shapes"].replace("Shape text stands solid letters in any font, shape picture shows", "Shape picture shows")
-                           .replace("Use agent describe object text and object picture.", "Use agent describe object picture.")+" Shape text needs a Mac.")
         guide["picture"] += " Nothing here finds people, things or eyes in a whole scene by itself, as a Mac does: draw round each one that stands in front."
         guide["titles"] = ("Words on the picture: titles in a film or s.title in a Python shot, in any font on this computer. Letters that stand in the scene: "
                            "shape text, or s.text in a Python shot. describe object text lists the fields. See LINUX.md.")
