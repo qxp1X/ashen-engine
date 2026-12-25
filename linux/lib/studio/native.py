@@ -238,6 +238,8 @@ def sane(thing, where="set"):
                     fits = False
                 if not fits:
                     raise ValueError(f"{where}.{key} takes a number up to {MOST[key]:,}")
+            if key in ("stiff", "fine") and isinstance(value, (int, float)) and value <= 0:
+                raise ValueError(f"{where}.{key} takes a number above 0")
             sane(value, f"{where}.{key}")
     elif isinstance(thing, (list, tuple)):
         for value in thing:
