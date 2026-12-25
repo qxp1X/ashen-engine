@@ -115,6 +115,7 @@ def edit(reading, change, size):
             if not set(v["does"]) <= set(DOES) | {"none"}: raise Problem(path+".does", "Choose from "+", ".join(DOES)+", or none")
             v["does"] = [d for d in v["does"] if d != "none"]
         if old is None and "outline" not in v: raise Problem(path, "Draw round it: {\""+key+"\": [[x, y], [x, y], [x, y]]}. Here now: "+(", ".join(reading["things"]) or "nothing"))
+        if v.get("mask") is not None and v["mask"] != (old or {}).get("mask"): raise Problem(path+".mask", "The engine makes its masks itself. Draw round it with outline")
         q = {**(old or {}), **v}; q = {k: x for k, x in q.items() if x is not None}
         if "outline" in v: q.pop("mask", None)
         if (new := q.pop("name", None)):
@@ -238,7 +239,8 @@ def folder(name):
 def load(name):
     """A place by its name, ready for a scene."""
     drawn()
-    here = folder(name)
+    from .figures import unlinked
+    unlinked(HOME/name); here = folder(name)
     if here.parent == SHIPPED: mine = HOME/name; mine.mkdir(parents=True, exist_ok=True); [shutil.copyfile(p, mine/p.name) for p in here.iterdir() if p.is_file()]; here = mine
     return ready(here)
 
@@ -252,6 +254,8 @@ def advance(source, change=None, way="cli", ask=None, fresh=None, near=None):
     """One step further with a picture as a place. `fresh` is the picture when it was just passed."""
     drawn(); name = source; here = HOME/name
     if any(p.is_symlink() for p in (HOME, HOME.parent, here)): raise Problem("place", "Use a local, unlinked takes/places directory")
+    from .figures import unlinked
+    unlinked(here)
     if fresh is not None:
         im = fresh.convert("RGB"); im.thumbnail((MOST, MOST), Image.LANCZOS); here.mkdir(parents=True, exist_ok=True); old = here/"picture.png"
         if not old.is_file() or np.asarray(Image.open(old).convert("RGB")).tobytes() != np.asarray(im).tobytes(): im.save(old); (here/"reading.json").unlink(missing_ok=True)

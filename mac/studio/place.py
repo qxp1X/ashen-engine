@@ -6,11 +6,14 @@ camera saw. So the reading of a picture is where that camera stood, where the fl
 
 Points are in pixels of the picture. From these the floor lies flat, the walls rise from its edge, each thing stands at
 its own distance with its own relief, and what it hid is painted in behind it. Seen from where the picture was taken
-it is the picture again, to the pixel. Life is a sum of slow waves the GPU adds up, so a place costs no more in motion."""
+it is the picture again, to the pixel. Life is a sum of slow waves the GPU adds up, so a place costs no more in motion.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a mask is one of the engine's own or none."""
 import ctypes as ct
 from functools import lru_cache
 from hashlib import sha1
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -132,7 +135,12 @@ def mask_of(q, rgb, here, name):
                 if (seen[m] > .5).mean() > .55: a = seen
             m = a
         else: m = blur(m.astype(float), .7)
-    else: m = np.asarray(Image.open(here/q["mask"]).convert("L"), float)/255
+    else:
+        file = here/str(q["mask"])                                         # a name the engine gave, in the folder of the place
+        if not re.fullmatch(r"mask-[a-z0-9_-]{1,60}\.png", str(q["mask"])) or file.is_symlink() or not file.is_file(): raise Problem("set."+name, "Its mask is not one the engine made. Draw round it with outline")
+        with Image.open(file, formats=("PNG",)) as im:
+            if im.size != (w, h): raise Problem("set."+name, "Its mask is not of this picture. Draw round it with outline")
+            m = np.asarray(im.convert("L"), float)/255
     for k, sign in (("add", 1), ("cut", -1)):
         for p in q.get(k, []): e = blur(polygon((w, h), p).astype(float), .7); m = np.maximum(m, e) if sign > 0 else np.minimum(m, 1-e)
     return m

@@ -267,8 +267,71 @@ class Figures(Bench):
         self.assertTrue(reply["isError"])
         self.assertIn("on the command line", reply["content"][0]["text"])
 
-    def test_links_among_what_is_kept_are_not_followed(self):
+    def test_the_folder_a_second_picture_gets_is_looked_at_too(self):
+        """Another picture of the same name goes to doll-2, and what lies there may be a link as well."""
         from studio import figures
+        self.keep()
+        mine = self.folder/"mine.png"
+        doll().rotate(5).save(mine)
+        there = figures.HOME/"doll-2"
+        there.mkdir()
+        (there/"picture.png").symlink_to(mine)
+        doll().transpose(Image.Transpose.FLIP_LEFT_RIGHT).save(self.folder/"doll.png")
+        before = mine.read_bytes()
+        self.refused("unlinked", picture=str(self.folder/"doll.png"), kind="person")
+        self.assertEqual((mine.read_bytes(), [p.name for p in there.iterdir()]), (before, ["picture.png"]))
+
+    def test_a_mask_is_one_the_engine_made(self):
+        """In what is sent and in a reading that was kept, and it is measured before it is opened."""
+        from studio import place, places
+        from studio.schema import Problem
+        rgb = np.asarray(doll(), float)/255
+        size = 400, 460
+        Image.new("L", size, 255).save(self.folder/"secret.png")
+        Image.new("L", (50, 50), 255).save(self.folder/"mask-small.png")
+        Image.new("L", size, 255).save(self.folder/"mask-one.png")
+        (self.folder/"mask-link.png").symlink_to(self.folder/"secret.png")
+        for name in ("secret.png", "../secret.png", str(self.folder/"secret.png"), "mask-../secret.png", "mask-link.png", "mask-none.png", "mask-small.png", 5):
+            with self.subTest(name), self.assertRaisesRegex(Problem, "Its mask is not"), patch.object(Image.Image, "load", side_effect=AssertionError("opened")):
+                place.mask_of({"mask": name}, rgb, self.folder, "one")
+        self.assertEqual(place.mask_of({"mask": "mask-one.png"}, rgb, self.folder, "one").min(), 1)
+        for change in ({"one": {"mask": "secret.png"}}, {"two": {"mask": "secret.png", "outline": [[0, 0], [9, 0], [9, 9]]}}):
+            with self.assertRaisesRegex(Problem, "makes its masks itself"):
+                places.edit({"things": {"one": {"mask": "mask-one.png"}}}, change, size)
+
+    def test_points_of_the_backdrop_have_one_limit_for_all_requests(self):
+        from studio import bring, figures
+        self.keep()
+        file = figures.HOME/"doll/reading.json"
+        reading = json.loads(file.read_text())
+        figures.write(file, {**reading, "background": [[5, 5]]*60})
+        self.refused("up to 100 points", picture="doll", set={"background": [[6, 6]]*60})
+        figures.write(file, {**reading, "background": [[5, 5]]*101})
+        self.refused("up to 100 points", picture="doll")
+        with self.assertRaisesRegex(ValueError, "up to 100 points"):
+            figures.load("doll")
+        # A hundred of them take the memory of one.
+        import tracemalloc
+        rgba, parts = np.asarray(doll().convert("RGBA"), float)/255, {n: {"points": [[*c, 20] for c in p]} for n, p in JOINTS.items()}
+        peaks = []
+        for points in ([[5, 5]], [[5, 5]]*100):
+            tracemalloc.start()
+            bring.cut_out(rgba, parts, beyond=points)
+            peaks.append(tracemalloc.get_traced_memory()[1])
+            tracemalloc.stop()
+        self.assertLess(peaks[1], peaks[0]*1.2)
+
+    def test_the_points_of_a_figure_have_one_limit_together(self):
+        """They are settled at once, in a table with three columns for each. Parts that are like another count too."""
+        from studio import figures
+        self.keep()
+        line = [[200, 100+k] for k in range(50)]
+        with patch.object(figures, "settle", side_effect=AssertionError("settled")):
+            self.refused("150 points for the whole", picture="doll", set={f"p{k}": line for k in range(3)})
+            self.refused("150 points for the whole", picture="doll", set={"p0": line, "p1": {"like": "p0"}, "p2": {"like": "p1"}})
+
+    def test_links_among_what_is_kept_are_not_followed(self):
+        from studio import figures, places
         self.keep()
         mine = self.folder/"mine.json"
         mine.write_text("{}")
@@ -277,10 +340,14 @@ class Figures(Bench):
             old = here.read_bytes() if here.exists() else None
             here.unlink(missing_ok=True)
             here.symlink_to(mine)
-            with self.subTest(name):
-                self.refused("unlinked", picture="doll")
+            with self.subTest(name), patch.object(places, "HOME", figures.HOME):
+                self.refused("unlinked", picture="doll", kind="person")
                 with self.assertRaisesRegex(ValueError, "unlinked"):
                     figures.load("doll")
+                with self.assertRaisesRegex(ValueError, "unlinked"), patch.object(places, "drawn", lambda: None):
+                    places.load("doll")
+                with self.assertRaisesRegex(ValueError, "unlinked"), patch.object(places, "drawn", lambda: None):
+                    places.advance("doll")
             here.unlink()
             if old is not None:
                 here.write_bytes(old)
