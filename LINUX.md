@@ -114,7 +114,7 @@ On the same PC, `--png-level 1` saved a 1080p frame in 0.12 s instead of 0.53 s,
 
 The take then holds the MP4, `settings.json` and `receipt.json`. Without PNGs it cannot be compared or encoded again, and `./run.sh compare` and `./run.sh encode` say so. The option works with every `--encoder`, but only with `--format mp4`, and not together with `--png-writers` or `--png-level`. At most five finished 1080p frames of 6.2 MB wait in memory. The receipt says `"pngs": false` and has the SHA-256 of the pixels of each frame (`rgb_sha256`).
 
-If FFmpeg fails, the disk is full or you press Ctrl-C, no part of the movie and no receipt stays, and the flight has to be drawn again. With PNGs, a failed movie can be encoded again from the pictures. An FFmpeg that makes no progress for five minutes is ended with an error.
+If FFmpeg fails, the disk is full or you press Ctrl-C, no part of the movie and no receipt stays, and the flight has to be drawn again. With PNGs, a failed movie can be encoded again from the pictures. An FFmpeg that for five minutes neither takes a frame nor uses the processor is ended with an error.
 
 On the same PC, limited to 1 logical CPU, `crossing --fps 60` (120 frames) took 40 s with `--no-pngs` and 66 s with `--png-level 1`. This is one run of each on 25 December 2026, with other work on the computer. Both gave the same MP4, byte for byte. With more than one thread libx264 makes a slightly different file each time, also from the same PNGs.
 
@@ -303,21 +303,25 @@ A sculpture from somebody else is checked before it is built. Numbers that are n
 ## Figures and places from pictures
 
 ```sh
-./run.sh agent bring PICTURE
-./run.sh agent bring fox
-./run.sh agent bring citadel
+./run.sh agent bring fox                         # the figure that ships with Ashen
+./run.sh agent bring citadel                     # the place that ships with Ashen
+./run.sh agent bring drawing.png --kind person
+./run.sh agent bring street.jpg --kind place
 ```
 
 One figure on a plain backdrop becomes a figure that walks and waves, and a whole scene becomes a place a camera flies through. [PICTURES.md](PICTURES.md) is the guide, and the steps and answers are the same. The joints of a figure are proposed here too. These things differ:
 
 - **Nothing here finds people, things or eyes in a whole scene by itself.** On a Mac Apple's Vision does that. Draw round each thing that stands in front, as the answer asks, and send the two corners of each eye that should blink.
-- **What was hidden** behind a thing is painted in by the Mac's own code, which is built here once with the same C++ compiler as [sculptures](#cloth-sculptures-and-hair). Without a compiler it is filled with soft colours, and the answer says so.
-- A picture for a place is kept with up to 2,000 pixels along its longer side, on a Mac with 3,000.
-- Without a graphics card the sheet of a figure is drawn smaller and coarser.
+- **What was hidden** behind a thing is painted in by the Mac's own code, which is built here once with the same C++ compiler as [sculptures](#cloth-sculptures-and-hair). Without a compiler it is filled with soft colours, and the answer says so. Such a place is painted again once there is one.
+- **Sizes:** a picture may have up to 67 million pixels. Larger JPEGs are opened smaller, others are refused with a message. A place keeps 2,000 pixels along the longer side, on a Mac 3,000. Making the fox or the largest place takes up to 3 GB of memory.
+- **Without a graphics card** the sheet of a figure is drawn smaller and coarser.
+- **Over MCP** `ashen_bring` opens only PNG, JPEG and WebP pictures. Scenes sent over MCP cannot name a picture by its path.
 
 ## Movies
 
 Movies are H.264 MP4 (High profile, BT.709), HEVC with `--codec hevc` or ProRes 422 with `--codec prores`, written by FFmpeg. H.264 gets about 26 Mbit/s at 1080p30 and 52 at 1080p60, by the Mac's formula, and HEVC 60 % of that. The limit here is 80 Mbit/s and on the Mac 150, so 4K and 1080p120 movies get fewer bits than there.
+
+Studio renders and films prepare the next frame while the graphics card draws and FFmpeg encodes. This is always on and changes no pixel. If the drawing or FFmpeg fails, or you press Ctrl-C, no part of the movie stays.
 
 MP4 is encoded on the CPU unless you choose otherwise. The codec decides the format, and this setting what encodes it:
 

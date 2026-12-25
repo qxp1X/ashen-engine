@@ -135,7 +135,7 @@ All points are `[x, y]` in pixels of the picture, read off the ruler. Send only 
 | Water | `{"water": [[[0, 270], [800, 275], [800, 450], [0, 450]]]}`. It gets waves. |
 | A closer look before pointing | `--near person_1`, or `--near '[378, 325, 130]'` for a spot and its width |
 
-`does` says how a thing lives: `breathe`, `look`, `blink`, `float`, `sway`, `flutter` and `glow`. People breathe and look around by themselves. For `blink` send the two corners of each eye, as in `{"person_1": {"does": ["breathe", "look", "blink"], "eyes": [[[415, 346], [428, 349]], [[446, 341], [468, 334]]]}}`. For `flutter` outline what is loose with `loose`, such as hair or a coat.
+`does` says how a thing lives: `breathe`, `look`, `blink`, `float`, `sway`, `flutter` and `glow`. People breathe and look around by themselves. On Linux nothing is found by itself: draw round people and things, and add `does`. For `blink` send the two corners of each eye, as in `{"person_1": {"does": ["breathe", "look", "blink"], "eyes": [[[415, 346], [428, 349]], [[446, 341], [468, 334]]]}}`. For `flutter` outline what is loose with `loose`, such as hair or a coat.
 
 `camera` chooses the move: `push`, `pull`, `drift`, `orbit`, `rise`, `into` or `still`, as in `{"camera": {"move": "orbit", "look": "person_1", "seconds": 8}}`. The view is as wide as the picture allows.
 

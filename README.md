@@ -4,7 +4,7 @@
 
 Ashen Engine renders short 3D films on your own computer, from JSON scenes or Python shots. On Linux it draws with OpenGL and needs no display.
 
-This fork is based on embwl0x's version at commit [`5e7c55b`](https://github.com/embwl0x/ashen-engine/tree/5e7c55b). **The picture on Linux is the work of embwl0x and nirzaf.** Their shader and renderer draw here, with the `standard`, `film` and `high` [qualities](LINUX.md#quality), and so do their [films from a list of shots](FILMS.md), titles, pictures on panels and HEVC. This fork adds to the renderer what 3D models from files, places from pictures, the skin and hair of sculptures and a lens that follows a subject need. Around it, it adds drawing on the Windows graphics card under WSL2, encoding movies on NVIDIA cards, films from a folder of pictures, help in plain words and fixes to the export. If you need none of [the additions](#what-this-fork-adds), use [embwl0x's version](https://github.com/embwl0x/ashen-engine).
+This fork is based on embwl0x's version at commit [`5e7c55b`](https://github.com/embwl0x/ashen-engine/tree/5e7c55b). **The picture on Linux is the work of embwl0x and nirzaf.** Their shader and renderer draw here, with the `standard`, `film` and `high` [qualities](LINUX.md#quality), and so do their [films from a list of shots](FILMS.md), titles, pictures on panels and HEVC. This fork adds to the renderer what 3D models from files, places from pictures, the skin and hair of sculptures and a lens that follows a subject need. Around it, it adds drawing on the Windows graphics card under WSL2, encoding movies on NVIDIA cards, sculpting, cloth, letters that stand in the scene, films from a folder of pictures, help in plain words and fixes to the export. If you need none of [the additions](#what-this-fork-adds), use [embwl0x's version](https://github.com/embwl0x/ashen-engine).
 
 [Set up Linux or WSL](LINUX.md) · [Who made what, and licences](LINUX-PORT.md) · [CUDA renderer](gpu/README.md) · [Mac build and downloads](https://github.com/embwl0x/ashen-engine)
 
@@ -71,6 +71,7 @@ This fork's choice of card and its NVIDIA encoding have been tried on one card, 
 | Safer export: an error instead of a shortened movie, no hang when FFmpeg prints many messages | Always on |
 | Saving the PNGs of Bridge on separate threads while the next frame is drawn. On the computer above with three logical processors, two such threads cut a 1080p frame from 0.68 to 0.33 seconds, without the movie | Always on. `--png-writers N` sets the number of threads, and `--png-level 1` makes [faster, larger files](LINUX.md#bridge) |
 | Bridge movies encoded while they are drawn, without saving PNGs | Off by default. Add `--no-pngs` to `preview`, `crossing` or `full`. [What you give up](LINUX.md#bridge) |
+| Studio movies that draw while they are encoded | Always on, with the same pixels. [How it works](LINUX.md#movies) |
 | [3D models from files](LINUX.md#3d-models-from-files): `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` and `.ply` with pictures, bones, clips and face shapes | `./run.sh agent bring robot.glb`, then follow `next` |
 | Films from a folder of pictures, and pictures as shots of any film | `./run.sh agent film FOLDER`. [How it works](LINUX.md#a-film-from-a-folder-of-pictures) |
 | Correcting one shot of a film by its name | `--set '{"shots": {"NAME": {"seconds": 6}}}'` |
@@ -109,7 +110,7 @@ Ray-traced light, the Mac's `cinema` and `master` presets and HDR need the Mac. 
 
 Camera roll, up to 128 subframes and formula-based shot lengths from the same release work on Linux.
 
-For a Mac, use [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). This fork leaves the Metal renderers as they are, but in the shared Python code in `mac/studio/` it edits 23 files and adds one. The [list](LINUX-PORT.md#files-changed) says what for. None of that has been tested on a Mac.
+For a Mac, use [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). This fork leaves the Metal renderers as they are, but in the shared Python code in `mac/studio/` it edits 24 files and adds one. The [list](LINUX-PORT.md#files-changed) says what for. None of that has been tested on a Mac.
 
 ## Help
 
