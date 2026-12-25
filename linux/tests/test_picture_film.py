@@ -316,6 +316,24 @@ class Folder(Pictures):
         self.assertEqual(self.names(shots), ["1.png"])
         self.assertIn("as you asked", report["left_out"]["2 it's.jpg"])
 
+    def test_a_png_with_one_wrong_byte_is_named(self):
+        """It decodes without an error, into a slightly wrong picture. Only its checksum tells."""
+        self.save("1.png", squares((320, 180)))
+        file = self.save("2.png", squares((320, 180)))
+        whole, right = file.read_bytes(), np.asarray(squares((320, 180)))
+
+        def wrong(at):
+            file.write_bytes(whole[:at]+bytes([whole[at] ^ 0x55])+whole[at+1:])
+            try:
+                with Image.open(file) as image:
+                    return not np.array_equal(np.asarray(image.convert("RGB")), right)
+            except (OSError, SyntaxError):
+                return False                                           # most wrong bytes stop the decoder
+        self.assertTrue(any(wrong(at) for at in range(whole.index(b"IDAT")+6, len(whole)-16)))
+        self.assertIn("2.png is damaged", self.problem(self.follow))
+        file.write_bytes(whole)
+        self.assertEqual(self.names(self.follow()[1]), ["1.png", "2.png"])
+
     def test_folders_without_pictures(self):
         self.assertIn("Put PNG, JPEG or WebP", self.problem(self.film))
         (self.photos/"a.heic").write_bytes(b"x")
