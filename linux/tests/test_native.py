@@ -1,6 +1,6 @@
 """Checks for cloth, clay and hair on Linux: the small headers, the build, what goes in and what comes out.
 
-Everything is built in a temporary folder, with each compiler of this computer. Without one these tests are skipped.
+Everything is built in a temporary folder, with each compiler of this computer. Without one the tests that build are skipped.
 
 Added 2026-12-25 by qxp1X, unofficial Linux work.
 """
@@ -14,6 +14,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from threading import RLock
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -54,6 +56,101 @@ def edges(raw):
     p, t = raw[0].astype(float), raw[3].reshape(-1, 3).astype("i8")
     e = np.sort(np.concatenate((t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]])), 1)
     return np.unique(e@[len(p), 1], return_counts=True)[1], abs(np.einsum("ij,ij->i", p[t[:, 0]], np.cross(p[t[:, 1]], p[t[:, 2]])).sum()/6)
+
+
+class Checks(unittest.TestCase):
+    """What is looked at before C++ gets it. A stand-in takes the calls, so nothing here needs a compiler, and a check that is missing hurts nobody."""
+
+    def setUp(self):
+        self.reached = []
+
+    def library(self):
+        """native.Library as it is, over a stand-in for the compiled file."""
+        library = native.Library.__new__(native.Library)
+        library._lock, library._threads = RLock(), 1
+        library._lib = SimpleNamespace(ashen_linux_threads=lambda n: None)
+        library._call = lambda name, *args: self.reached.append(name)
+        return library
+
+    def test_a_stroke_reads_only_numbers_that_are_there(self):
+        names = ["a", "b"]
+        def one(shape, count, start=0, **more):
+            row = np.zeros(1, clay.STROKE)
+            row["shape"], row["count"], row["start"], row["a"][:, :4], row["other"] = clay.SHAPES.index(shape), count, start, (1, 16, 1, 1), 1
+            for key, value in more.items():
+                row[key] = value
+            return row
+        for shape, count, width in (("limb", 1, 5), ("limb", 9, 5), ("loft", 2, 5), ("plate", 3, 2), ("web", 32, 4)):
+            size = count*width
+            row = one(shape, count)
+            if shape == "loft":
+                row["a"][:, :2] = 0, 1
+            for start, room in ((0, size), (7, size+7)):            # up to the last number, and not one further
+                row["start"] = start
+                with self.subTest(shape, count=count, start=start):
+                    native.tape(row, np.zeros(room, "f4"), names)
+                    with self.assertRaisesRegex(ValueError, "^a has a stroke that ends nowhere"):
+                        native.tape(row, np.zeros(room-1, "f4"), names)
+            row["start"] = -1
+            with self.subTest(shape, count=count, start=-1), self.assertRaisesRegex(ValueError, "ends nowhere"):
+                native.tape(row, np.zeros(size+9, "f4"), names)
+        much = np.zeros(400, "f4")
+        with self.assertRaisesRegex(ValueError, "^b has a stroke that ends nowhere"):  # the stroke that is wrong is named, not the first
+            native.tape(np.concatenate((one("limb", 2), one("limb", 2, 395, group=1))), much, names)
+        with self.assertRaisesRegex(ValueError, "ends nowhere"):
+            native.tape(one("limb", 2**31-1), much, names)
+        for row, why in ((one("limb", 0), "too few points"), (one("plate", -5), "too few points"), (one("web", 33), "web that is none"),
+                         (one("web", 32, a=[1, 17, 0, 0, 0, 0, 0, 0]), "web that is none"), (one("wrap", 0, other=2), "not there"), (one("wrap", 0, other=-1), "not there")):
+            with self.subTest(why), self.assertRaisesRegex(ValueError, why):
+                native.tape(row, much, names)
+
+    def test_no_call_for_clay_goes_round_the_check(self):
+        with patch.object(clay, "library", self.library):
+            clay._native.cache_clear()
+            self.addCleanup(clay._native.cache_clear)
+            c = clay.Clay({"a": {"strokes": [{"add": "limb", "path": [[0, 0, 0, 1], [0, 0, 5, 1]]}]}})
+            c.distance("a", np.zeros((1, 3)))
+            self.assertEqual(self.reached, ["clay_field"])
+            c.rows[0]["count"] += 1
+            for call in (lambda: c.distance("a", np.zeros((1, 3))), lambda: c.raw("a")):
+                with self.assertRaisesRegex(ValueError, "ends nowhere"):
+                    call()
+            self.assertEqual(self.reached, ["clay_field"])
+
+    def test_a_garment_is_held_by_its_own_points(self):
+        def wear(**change):
+            v = {**dict(xyz=np.zeros((4, 3), "f4"), link=np.array([[0, 1], [2, 3]], "u4"), rest=np.ones(2, "f4"), give=np.zeros(2, "f4"), hold=np.ones(4, "f4"),
+                        grid=np.ones(64, "f4"), dims=np.array([2, 2, 2], "i4"), corner=np.zeros(3, "f4"), gap=.1, steps=5), **change}
+            at = lambda name: ct.c_void_p(v[name].ctypes.data)
+            self.library().ashen_clay_wear(at("xyz"), ct.c_int64(4), at("link"), at("rest"), at("give"), ct.c_int64(2), at("hold"), at("grid"), at("dims"), at("corner"),
+                                           *(ct.c_float(k) for k in (.6, v["gap"], .3, 1)), v["steps"])
+        wear()
+        self.assertEqual(self.reached, ["clay_wear"])
+        nan = float("nan")
+        for change in (dict(link=np.array([[0, 1], [2, 4]], "u4")), dict(link=np.array([[0, 1], [2, 1000]], "u4")), dict(dims=np.array([1, 2, 2], "i4")),
+                       dict(xyz=np.full((4, 3), nan, "f4")), dict(hold=np.full(4, nan, "f4")), dict(grid=np.full(64, nan, "f4")), dict(corner=np.full(3, nan, "f4")),
+                       dict(rest=np.array([1, -1], "f4")), dict(rest=np.array([1, 1e9], "f4")), dict(give=np.array([0, -1], "f4")), dict(give=np.array([0, np.inf], "f4")),
+                       dict(gap=nan), dict(steps=0)):
+            with self.subTest(change), self.assertRaisesRegex(ValueError, "cannot be hung as cloth"):
+                wear(**change)
+        self.assertEqual(self.reached, ["clay_wear"])
+
+    def test_cloth_names_only_points_it_has(self):
+        with patch.object(cloth, "library", self.library):
+            cloth._native.cache_clear()
+            self.addCleanup(cloth._native.cache_clear)
+            points = np.eye(3)
+            for wrong in (dict(links=[[0, 3]]), dict(links=[[0, -1]]), dict(links=[[0, 1, 2]]), dict(faces=[[0, 1, 3]]), dict(faces=[[0, 1, 2**32-1]]), dict(faces=[[0, 1]]),
+                          dict(freedom=[1, 1])):
+                with self.subTest(wrong), self.assertRaisesRegex(ValueError, "three for a face"):
+                    cloth.Cloth(points, **{"links": np.array([[0, 1]]), **{k: np.array(v).astype("u4") for k, v in wrong.items()}}).step(0, .01)
+            whole = cloth.Cloth(points, [[0, 1]], faces=[[0, 1, 2]])
+            for wrong in (dict(pins=np.zeros((2, 3))), dict(bodies=np.zeros((1, 7))), dict(bodies=np.zeros(8)), dict(steps=0)):
+                with self.subTest(wrong), self.assertRaisesRegex(ValueError, "one pin for each point"):
+                    whole.step(0, .01, **wrong)
+            self.assertEqual(self.reached, [])
+            whole.step(0, .01)
+            self.assertEqual(self.reached, ["cloth"])
 
 
 @unittest.skipUnless(COMPILERS, "needs clang++ or g++ to build the library for cloth and clay")
