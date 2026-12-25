@@ -794,7 +794,7 @@ class Bring(Bench):
         from studio.schema import Problem
         png_ = self.folder/"fox.png"
         png_.write_bytes(png(flat(200, 100, 50)))
-        for what, words in ((str(png_), "Bring pictures in on a Mac"), (str(self.folder/"none.glb"), "No file at"), ("nobody", "Bring pictures in on a Mac"),
+        for what, words in ((str(png_), "too small to read"), (str(self.folder/"none.glb"), "No file at"), ("nobody", "No figure called nobody"),
                             (str(self.folder/"chair.blend"), "export it as .glb")):
             with self.subTest(what), self.assertRaises(Problem) as caught:
                 self.run_("bring", picture=what)
@@ -822,9 +822,9 @@ class Bring(Bench):
 
 
 class Sources(Bench):
-    """What is new is only in the programs of a model."""
+    """What is new is only in the programs of a model, and one number in those of a panel with a picture."""
 
-    WORDS = "vFacet", "paintFinish", "paintNormal", "paintGlow", "//// +"
+    WORDS = "paintFinish", "paintNormal", "paintGlow", "//// +"
 
     def texts(self, stage, **options):
         """Every program a picture of a stage asks OpenGL for."""
@@ -842,20 +842,28 @@ class Sources(Bench):
             self.draw(stage, size=(32, 32), **options)
         return {name: "".join(q.values()) for name, q in seen.items()}
 
-    def test_a_scene_without_a_model_is_drawn_by_the_programs_it_always_had(self):
-        """Taking the new sections and the lines that stand for them out of core.glsl changes no program but a model's."""
+    def test_a_scene_without_pictures_is_drawn_by_the_programs_it_always_had(self):
+        """Taking the new sections and the lines that stand for them out of core.glsl changes no program but those with pictures. The one of a panel gets its triangles counted and nothing else."""
         from ashen_core import renderer
         text = renderer.SOURCE.read_text()
-        cut = re.sub(r"(?ms)^//// (facet|facets|maps|look)\n.*?(?=^//// (?!\+))", "", text)
+        cut = re.sub(r"(?ms)^//// (facet|facets|face|kept|maps|look)\n.*?(?=^//// (?!\+))", "", text)
         cut = re.sub(r"(?m)^//// \+ \S+\n", "", cut)
         self.assertLess(len(cut), len(text)-1000)
-        for word in self.WORDS:
+        for word in (*self.WORDS, "vFacet"):
             self.assertNotIn(word, cut)
         now, before = (renderer.sections(t, ("film", "screen")) for t in (text, cut))
         for stage in {s for part in (renderer.PROGRAMS, renderer.EXTRA, renderer.FILM, renderer.SCREEN) for pair in part.values() for s in pair}:
             for k in range(32):
                 defines = {f"ASHEN_{word}": k >> i & 1 for i, word in enumerate(("LINEAR", "FILM", "SCREEN", "PAINT", "MANY"))}
-                self.assertEqual(renderer.stage_source(now, stage, defines), renderer.stage_source(before, stage, defines))
+                text = renderer.stage_source(now, stage, defines)
+                if defines["ASHEN_PAINT"] and stage.startswith("surface"):
+                    for name in renderer.PAINTED:
+                        text = text.replace(now[name], "", 1)
+                    text = text.replace("vFacet", "gl_PrimitiveID")
+                    old = re.sub(r"(?m)^//// \+ \S+\n", "", before["surface" + stage[7:]])
+                    self.assertTrue(text.endswith(old), stage)
+                else:
+                    self.assertEqual(text, renderer.stage_source(before, stage, defines))
 
     def test_only_a_model_brings_its_program(self):
         s = self.stage()
@@ -865,8 +873,9 @@ class Sources(Bench):
             texts = self.texts(s, **options)
             self.assertEqual({"surface paint", "caster paint"} & set(texts), {"surface paint", "caster paint"})
             self.assertNotIn("surface model", texts)
-            for text in texts.values():
+            for name, text in texts.items():
                 self.assertFalse([w for w in self.WORDS if w in text])
+                self.assertEqual("vFacet" in text, name == "surface paint", name)
         s.model(self.file(self.covered(pictures={"baseColorTexture": quarters()})))
         texts = self.texts(s)
         self.assertIn("paintFinish", texts["surface model"])

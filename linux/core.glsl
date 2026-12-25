@@ -703,6 +703,7 @@ in vec4 vInk;
 uniform sampler2D paintMap;
 uniform vec4 paintColor, paintMatter, paintLight;
 uniform int coverage_; // samples a pixel
+//// + face
 //// + maps
 #endif
 #if !ASHEN_SCREEN
@@ -821,6 +822,7 @@ void main() {
 #endif
     // A figure brought from a picture keeps the picture's own light.
     if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) { unlit = true; base = onScreen(vAlbedo); }
+//// + kept
     // ASHEN_MATERIAL
     if (clear > 0.0 && coreShuffle(fragIn.position.xy, view.shutter.z) < clear) discard;
     CoreEmitter emitter = coreEmitter(p);
@@ -1063,16 +1065,23 @@ void main() {
 }
 
 //// facet
-// Only a program for a model from a file holds this section and the three after it, where a line
-// with a plus and the name stands. Every other program is what it was without them.
+// Only a program for pictures holds this section and the five after it, where a line with a plus
+// and the name stands. The last two are only for a model from a file. Every other program is
+// what it was without them.
 // Added 2026-12-25 by qxp1X, unofficial Linux work. It says so here, as the first lines go into every program.
+uniform int firstVertex; // where in the buffer this draw starts
 flat out int vFacet;
 
 //// facets
-    vFacet = gl_VertexID / 3;
+    vFacet = (gl_VertexID - firstVertex) / 3;
+
+//// face
+flat in int vFacet; // which triangle. Asked for the number OpenGL counts, llvmpipe of Mesa 26.0 reads wrap and ink as nothing
+
+//// kept
+    if (unlit) base = onScreen(vAlbedo * look.rgb);
 
 //// maps
-flat in int vFacet; // which triangle. Asked for the number OpenGL counts, llvmpipe of Mesa 26.0 reads wrap and ink as nothing
 uniform sampler2D paintFinish; // roughness, metal, and how much light creases let in
 uniform sampler2D paintNormal;
 uniform sampler2D paintGlow;

@@ -3,7 +3,10 @@
     ./run.sh agent bring street.jpg
 
 The same command does every step, and each answer has the same fields as a figure's: `look`, `do`, `next`, `change`
-and `ready`. The engine reads the camera, the floor and the things by itself. An agent only points at what it got wrong."""
+and `ready`. The engine reads the camera, the floor and the things by itself. An agent only points at what it got wrong.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: every number of a reading is looked at before anything is made
+of it, and where nothing finds people and things by itself the answer says so."""
 import json
 from pathlib import Path
 import re
@@ -13,12 +16,13 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 from scipy.ndimage import binary_opening, gaussian_filter as blur
 
-from .place import rounded, DOES, FINE, MOVES, Lens, Place, Room, _ready, notice, ready, stamp
+from .paint import MAC
+from .place import rounded, DOES, FINE, MOVES, Lens, Place, Room, _ready, missing, notice, ready, stamp
 from .schema import Problem
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME, SHIPPED = ROOT/"takes/places", ROOT/"examples/places"
-MOST = 3000                                       # pixels along the longer side that are kept
+MOST = 3000 if MAC else 2000                      # pixels along the longer side that are kept
 VIEW = ("horizon", "fov", "eye", "floor", "ceiling", "far", "water", "camera")
 THING = ("outline", "mask", "exact", "add", "cut", "foot", "away", "on", "ahead", "round", "relief", "does", "by", "loose", "eyes", "head", "halo", "joints", "face", "name")
 INK = ("#ff5a5f", "#ffd166", "#4dd599", "#4cc9f0", "#c77dff", "#ff9f1c", "#a0e426", "#ff70a6", "#72ddf7", "#f4f1de")
@@ -75,6 +79,52 @@ def draft(rgb, here):
 
 
 # ---- what an agent may change ---------------------------------------------------------------------
+NUMBERS = dict(away=(.05, 5000), ahead=(-100, 100), round=(0, 4), by=(0, 20))
+
+
+def sane(reading, size):
+    """Look at a whole reading, sent or kept: a number too many or too large would ask for more memory than there is."""
+    from .figures import number
+    w, h = size; far = 4*max(w, h); ok = lambda p, least=2, most=2: isinstance(p, list) and least <= len(p) <= most and all(number(v, -far, far) for v in p)
+    def line(path, q, least, most=500):
+        if not isinstance(q, list) or not least <= len(q) <= most or not all(ok(p) for p in q): raise Problem(path, f"Give {least} to {most} points as [[x, y], ...] in pixels of the picture, which is {w} by {h}")
+    def lines(path, q, least):
+        if not isinstance(q, list) or len(q) > 40: raise Problem(path, "Give up to 40 outlines")
+        for p in q: line(path, p, least)
+    def value(path, v, low, high):
+        if not number(v, low, high): raise Problem(path, f"Use a number from {low:g} to {high:g}")
+    for k, low, high in (("horizon", -2*h, 3*h), ("fov", 5, 130), ("eye", .02, 2000), ("far", 1, 5000)):
+        if k in reading or k != "far": value("set."+k, reading.get(k), low, high)
+    line("set.floor", reading.get("floor"), 1, 100)
+    if "ceiling" in reading: line("set.ceiling", reading["ceiling"], 1, 100)
+    lines("set.water", reading.get("water", []), 3)
+    q = reading.get("camera", {})
+    if not isinstance(q, dict): raise Problem("set.camera", "Give a move")
+    value("set.camera.seconds", q.get("seconds", 6), .5, 120); value("set.camera.strength", q.get("strength", 1), 0, 5)
+    things = reading.get("things")
+    if not isinstance(things, dict) or len(things) > 24: raise Problem("set", "Use up to 24 things")
+    for n, q in things.items():
+        path = "set."+n
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", n) or not isinstance(q, dict) or set(q)-set(THING): raise Problem(path, "Name things with small letters, numbers and _, and give each its outline")
+        if "outline" in q: line(path+".outline", q["outline"], 3)
+        for k in ("add", "cut", "loose"): lines(f"{path}.{k}", q.get(k, []), 3)
+        lines(path+".eyes", q.get("eyes", []), 2)
+        for rim in q.get("eyes", []):
+            wide, tall = np.ptp(rim, axis=0)
+            if wide > .2*max(w, h) or tall > .1*max(w, h): raise Problem(path+".eyes", "An eye is a fifth of the picture wide and a tenth of it tall at most. Give the two corners of each one")
+        for k, (low, high) in {**NUMBERS, "halo": (0, .25*max(w, h))}.items():
+            if k in q: value(f"{path}.{k}", q[k], low, high)
+        if q.get("foot") is not None: ok(q["foot"]) or line(path+".foot", q["foot"], 1, 100)
+        if "head" in q and not (ok(q["head"], 3, 3) and q["head"][2] >= 1): raise Problem(path+".head", "Give [x, y, half its height] in pixels")
+        if not isinstance(q.get("relief", []), list) or len(q.get("relief", [])) > 40: raise Problem(path+".relief", "Give up to 40 lines")
+        for rod in q.get("relief", []):
+            if not isinstance(rod, list) or not 1 <= len(rod) <= 100 or not all(ok(p, 3, 4) and p[2] >= .5 for p in rod): raise Problem(path+".relief", "Give lines of [x, y, half its width] in pixels")
+        if not isinstance(q.get("joints", {}), dict) or len(q.get("joints", {})) > 60 or not all(ok(p, 2, 3) for p in q.get("joints", {}).values()): raise Problem(path+".joints", "Joints are points by name")
+        if "face" in q and not (ok(q["face"], 4, 4) and min(q["face"][2:]) >= 1): raise Problem(path+".face", "A face is [x, y, width, height]")
+        if not set([q["does"]] if isinstance(q.get("does"), str) else map(str, q.get("does", ()))) <= set(DOES): raise Problem(path+".does", "Choose from "+", ".join(DOES)+", or none")
+        if q.get("on") is not None and not isinstance(q["on"], str): raise Problem(path+".on", "Give the name of a thing, or floor")
+
+
 def points(q, path, least=1):
     if not isinstance(q, list) or len(q) < least or not all(isinstance(p, list) and len(p) >= 2 and all(isinstance(v, (int, float)) and np.isfinite(v) for v in p) for p in q): raise Problem(path, f"Give {'points' if least > 1 else 'a point or more'} as [[x, y], ...] in pixels of the picture")
     return q
@@ -112,6 +162,7 @@ def edit(reading, change, size):
             if not set(v["does"]) <= set(DOES) | {"none"}: raise Problem(path+".does", "Choose from "+", ".join(DOES)+", or none")
             v["does"] = [d for d in v["does"] if d != "none"]
         if old is None and "outline" not in v: raise Problem(path, "Draw round it: {\""+key+"\": [[x, y], [x, y], [x, y]]}. Here now: "+(", ".join(reading["things"]) or "nothing"))
+        if v.get("mask") is not None and v["mask"] != (old or {}).get("mask"): raise Problem(path+".mask", "The engine makes its masks itself. Draw round it with outline")
         q = {**(old or {}), **v}; q = {k: x for k, x in q.items() if x is not None}
         if "outline" in v: q.pop("mask", None)
         if (new := q.pop("name", None)):
@@ -229,9 +280,12 @@ def folder(name):
 
 def load(name):
     """A place by its name, ready for a scene."""
-    here = folder(name)
+    from .figures import unlinked
+    unlinked(HOME/name); here = folder(name)
     if here.parent == SHIPPED: mine = HOME/name; mine.mkdir(parents=True, exist_ok=True); [shutil.copyfile(p, mine/p.name) for p in here.iterdir() if p.is_file()]; here = mine
-    return ready(here)
+    with Image.open(here/"picture.png", formats=("PNG",)) as im: size = im.size
+    if max(size) > 3000: raise Problem("place", f"The picture of {name} is too large. Bring it in again")
+    sane(json.loads((here/"reading.json").read_text()), size); return ready(here)
 
 
 def keep(here, reading):
@@ -243,14 +297,17 @@ def advance(source, change=None, way="cli", ask=None, fresh=None, near=None):
     """One step further with a picture as a place. `fresh` is the picture when it was just passed."""
     name = source; here = HOME/name
     if any(p.is_symlink() for p in (HOME, HOME.parent, here)): raise Problem("place", "Use a local, unlinked takes/places directory")
+    from .figures import opened, unlinked
+    unlinked(here)
     if fresh is not None:
         im = fresh.convert("RGB"); im.thumbnail((MOST, MOST), Image.LANCZOS); here.mkdir(parents=True, exist_ok=True); old = here/"picture.png"
         if not old.is_file() or np.asarray(Image.open(old).convert("RGB")).tobytes() != np.asarray(im).tobytes(): im.save(old); (here/"reading.json").unlink(missing_ok=True)
     elif not (here/"reading.json").is_file(): shipped = folder(name); here.mkdir(parents=True, exist_ok=True); [shutil.copyfile(p, here/p.name) for p in shipped.iterdir() if p.is_file()]
-    rgb = np.asarray(Image.open(here/"picture.png").convert("RGB"), float)/255; h, w = rgb.shape[:2]; new = not (here/"reading.json").is_file(); say = lambda **q: ask("bring", picture=name, **q); sheet = here/"sheet.png"
+    rgb = np.asarray(opened(here/"picture.png", True).convert("RGB"), float)/255; h, w = rgb.shape[:2]; new = not (here/"reading.json").is_file(); say = lambda **q: ask("bring", picture=name, **q); sheet = here/"sheet.png"
     if min(h, w) < 64 or np.ptp(blur(rgb[::4, ::4], (2, 2, 0)), axis=(0, 1)).max() < .04: raise Problem("picture", "There is nothing to see in this picture. Use one at least 600 pixels wide")
-    reading = draft(rgb, here) if new else json.loads((here/"reading.json").read_text()); reading = edit(reading, change or {}, (w, h)); place = Place(reading, here); keep(here, reading); things = place.things; first = next(iter(things), None)
+    reading = draft(rgb, here) if new else json.loads((here/"reading.json").read_text()); reading = edit(reading, change or {}, (w, h)); sane(reading, (w, h)); place = Place(reading, here); keep(here, reading); things = place.things; first = next(iter(things), None)
     soft = f" It is only {w} by {h} pixels, so it will look soft up close. A larger picture makes it sharper." if max(h, w) < 1000 else ""
+    if missing(): soft += f" What was hidden is filled in with soft colors only. {missing()}"
     answer = dict(place=name, look=str(sheet), view={k: reading[k] for k in VIEW if k in reading}, things={n: dict(away=round(t.away, 2), **({} if t.cut else {"tall": round(t.tall, 2)}), foot=[round(v) for v in t.foot], does=t.q.get("does", [])) for n, t in things.items()})
     example = {"horizon": reading["horizon"], "floor": reading["floor"]}
     if near is not None and not new:
@@ -261,7 +318,7 @@ def advance(source, change=None, way="cli", ask=None, fresh=None, near=None):
         chart(place, spot=tuple(near[:3])).save(sheet); return dict(step="a closer look", do="The right part of the sheet is the close-up, with a ruler in pixels of the whole picture. Send what you read off with `change`, or run `next` to go on.", change=say(set=example), next=say(), ready=False, **answer)
     blind = [n for n, t in things.items() if t.head() is not None and not t.q.get("eyes")]
     if new:
-        chart(place).save(sheet); found = "It found "+", ".join(things)+"." if things else "It found nothing that stands in front."
+        chart(place).save(sheet); found = "It found "+", ".join(things)+"." if things else "It found nothing that stands in front." if MAC else "This computer does not look for people, things or eyes by itself, as a Mac does, so draw round each one that stands in front."
         return dict(step="1 of 3: check the view", do=f"Look at the sheet. Left is the picture with a ruler in pixels, right is how far away everything is. {found} Check four things and send what is wrong with `change`. 1. The blue line is eye level: lines that run away from you meet on it. 2. The green line is where the floor ends and the wall starts. Give it a point at each corner of the room. Outdoors put it where the ground ends. 3. Each thing that stands in front needs a colored edge. Add one that is missing by drawing round it, as in `add_thing`: five points or more round a shape, which the engine then fits by color, or just the four corners of anything flat such as a sign or a screen. null removes one, and \"name\" renames it. 4. The dot under each thing is where it touches the floor, its foot. For a house, a wall or a car send a line along its base instead, with a point at each corner.{f' It did not find the eyes of {blind[0]}. For a blink read the two corners of each eye off the close-up on the right and send them as in `blink`.' if blind else ''}{soft} When it is right, run `next`.",
                     change=say(set=example), add_thing=say(set={"chair": [[round(w*.6), round(h*.6)], [round(w*.75), round(h*.6)], [round(w*.78), round(h*.72)], [round(w*.75), round(h*.85)], [round(w*.6), round(h*.85)]]}), closer=say(near=[round(w/2), round(h/2), round(w/4)]), **({"blink": say(set={blind[0]: {"does": ["breathe", "look", "blink"], "eyes": [[[round(things[blind[0]].head()[0][0]+d*things[blind[0]].head()[1]), round(things[blind[0]].head()[0][1])] for d in e] for e in ((-.5, -.2), (.2, .5))]}})} if blind else {}), **({"rename": say(set={first: {"name": "anna" if first.startswith("person") else "lamp"}})} if first else {}), other_kind=f"Only one person, animal or thing matters and it should walk about? Run this again with {'--kind' if way == 'cli' else 'kind'} person, animal or thing", next=say(), ready=False, **answer)
     wrong = checks(place)

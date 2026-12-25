@@ -6,11 +6,14 @@ camera saw. So the reading of a picture is where that camera stood, where the fl
 
 Points are in pixels of the picture. From these the floor lies flat, the walls rise from its edge, each thing stands at
 its own distance with its own relief, and what it hid is painted in behind it. Seen from where the picture was taken
-it is the picture again, to the pixel. Life is a sum of slow waves the GPU adds up, so a place costs no more in motion."""
+it is the picture again, to the pixel. Life is a sum of slow waves the GPU adds up, so a place costs no more in motion.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a mask is one of the engine's own or none."""
 import ctypes as ct
 from functools import lru_cache
 from hashlib import sha1
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -31,14 +34,22 @@ smooth = lambda x, a, b: (lambda q: q*q*(3-2*q))(np.clip((x-a)/(b-a), 0, 1))
 
 
 # ---- the native helpers ------------------------------------------------------------------------
+try: from .painting import notice as nobody, touch                    # linux/lib/studio builds two of the helpers and has no eyes
+except ModuleNotFoundError: nobody, touch = None, ""
+
+
 def native():
     from .cloth import LIBRARY
     try: lib = ct.CDLL(str(LIBRARY)); lib.ashen_picture_fill; return lib
     except (OSError, AttributeError): raise Problem("place", "Pictures become places on a Mac. This computer cannot build one yet") from None
 
 
+def missing(): return touch().why if nobody else ""                   # what a softer painting is for want of
+
+
 def notice(rgb):
     """What this Mac sees by itself: a mask for each thing that stands out, and the joints and eyes of people."""
+    if nobody: return nobody(rgb)
     h, w = rgb.shape[:2]; a = np.dstack((np.round(rgb*255).astype("u1"), np.full((h, w), 255, "u1"))); masks = np.zeros((12, h, w), "f4"); words = ct.create_string_buffer(1 << 18)
     n = native().ashen_picture_notice(a.ctypes.data_as(ct.c_void_p), w, h, masks.ctypes.data_as(ct.c_void_p), 12, words, ct.c_size_t(len(words)))
     return masks[:max(0, n)], json.loads(words.value or b"{}")
@@ -53,7 +64,8 @@ def fill(rgb, hole, known, most=1300):
     ok = small[..., 3] > .5; a = np.zeros((*ok.shape, 4), "f4"); a[..., :3] = small[..., :3]/np.maximum(small[..., 3:], 1e-3); gap = (im(hole.astype("u1")*255, Image.BOX) > 0 if k < 1 else hole).copy(); ok = ok & ~gap
     if ok.sum() < 200: return rgb
     a, gap, ok = np.ascontiguousarray(a), np.ascontiguousarray(gap | (small[..., 3] <= .5) & gap, "u1"), np.ascontiguousarray(ok, "u1")
-    native().ashen_picture_fill(a.ctypes.data_as(ct.c_void_p), gap.ctypes.data_as(ct.c_void_p), ok.ctypes.data_as(ct.c_void_p), size[0], size[1])
+    if nobody: touch().fill(a, gap, ok)
+    else: native().ashen_picture_fill(a.ctypes.data_as(ct.c_void_p), gap.ctypes.data_as(ct.c_void_p), ok.ctypes.data_as(ct.c_void_p), size[0], size[1])
     big = np.stack([np.asarray(Image.fromarray(a[..., c]).resize((w, h), Image.BICUBIC)) for c in range(3)], 2) if k < 1 else a[..., :3]
     return np.where(hole[..., None], np.clip(big, 0, 1), rgb)
 
@@ -62,7 +74,7 @@ def finer(rgb, k, strength=1.):
     """More dots, with the edges pulled tight."""
     if k <= 1: return rgb
     size = (round(rgb.shape[1]*k), round(rgb.shape[0]*k)); big = np.stack([np.asarray(Image.fromarray(rgb[..., c].astype("f4")).resize(size, Image.BICUBIC)) for c in range(3)], 2)
-    tone = big.mean(2).astype("f4").copy(); was = tone.copy(); native().ashen_picture_sharpen(tone.ctypes.data_as(ct.c_void_p), size[0], size[1], int(4+3*k), ct.c_float(.4*k), ct.c_float(900.))
+    tone = big.mean(2).astype("f4").copy(); was = tone.copy(); touch().sharpen(tone, int(4+3*k), .4*k, 900.) if nobody else native().ashen_picture_sharpen(tone.ctypes.data_as(ct.c_void_p), size[0], size[1], int(4+3*k), ct.c_float(.4*k), ct.c_float(900.))
     crisp = tone-was; return np.clip(big+(strength*crisp+.25*(tone-blur(tone, 1.6*k)))[..., None], 0, 1)
 
 
@@ -132,7 +144,12 @@ def mask_of(q, rgb, here, name):
                 if (seen[m] > .5).mean() > .55: a = seen
             m = a
         else: m = blur(m.astype(float), .7)
-    else: m = np.asarray(Image.open(here/q["mask"]).convert("L"), float)/255
+    else:
+        file = here/str(q["mask"])                                         # a name the engine gave, in the folder of the place
+        if not re.fullmatch(r"mask-[a-z0-9_-]{1,60}\.png", str(q["mask"])) or file.is_symlink() or not file.is_file(): raise Problem("set."+name, "Its mask is not one the engine made. Draw round it with outline")
+        with Image.open(file, formats=("PNG",)) as im:
+            if im.size != (w, h): raise Problem("set."+name, "Its mask is not of this picture. Draw round it with outline")
+            m = np.asarray(im.convert("L"), float)/255
     for k, sign in (("add", 1), ("cut", -1)):
         for p in q.get(k, []): e = blur(polygon((w, h), p).astype(float), .7); m = np.maximum(m, e) if sign > 0 else np.minimum(m, 1-e)
     return m
@@ -257,6 +274,14 @@ class Thing:
 
 
 # ---- eyelids ----------------------------------------------------------------------------------------
+LID = 1_500_000                                   # dots of the skin round one eye. An ordinary one has 100,000
+
+
+def refined(wide, area, least):
+    """How many dots a lid gets for each of the picture's, which is `area` of them."""
+    return max(1., min(float(np.clip(220/max(wide, 1), least, 10)), float(np.sqrt(LID/max(area, 1)))))
+
+
 def skin_over(rgb, m):
     """The skin that would be there without the eye: as smooth as it can be between its edges."""
     from scipy.sparse import coo_matrix
@@ -357,7 +382,7 @@ class Place:
             arrays.update({f"{t.name}.p": lift(x, y).reshape(-1, 3), f"{t.name}.uv": np.stack(((x-x0)/(x1-x0), (y-y0)/(y1-y0)), 2).reshape(-1, 2), f"{t.name}.f": f.reshape(-1)}); meta["layers"].append(layer := dict(name=t.name, part=t.name, veil=True, box=[int(v) for v in (y0, y1, x0, x1)])); self.wave(t.name, t.waves(x.ravel(), y.ravel()), arrays, layer)
             if "blink" in t.q.get("does", []):
                 for n, rim in enumerate(t.q.get("eyes") or []):
-                    rim = np.asarray(rounded(rim), float); wide_ = np.ptp(rim[:, 0]); g = wide_*.55; ex0, ey0, ex1, ey1 = (int(v) for v in (max(x0, rim[:, 0].min()-g), max(y0, rim[:, 1].min()-g*1.1), min(x1, rim[:, 0].max()+g+1), min(y1, rim[:, 1].max()+g*1.1+1))); ke = float(np.clip(220/max(wide_, 1), kt, 10)); cell = finer(F[ey0-y0:ey1-y0, ex0-x0:ex1-x0], ke); name = f"{t.name}.eye{n}"; middle = np.mean([np.mean(rounded(e), 0)[0] for e in t.q["eyes"]]); outer = 1 if rim[:, 0].mean() > middle or len(t.q["eyes"]) == 1 else -1
+                    rim = np.asarray(rounded(rim), float); wide_ = np.ptp(rim[:, 0]); g = wide_*.55; ex0, ey0, ex1, ey1 = (int(v) for v in (max(x0, rim[:, 0].min()-g), max(y0, rim[:, 1].min()-g*1.1), min(x1, rim[:, 0].max()+g+1), min(y1, rim[:, 1].max()+g*1.1+1))); ke = refined(wide_, (ex1-ex0)*(ey1-ey0), kt); cell = finer(F[ey0-y0:ey1-y0, ex0-x0:ex1-x0], ke); name = f"{t.name}.eye{n}"; middle = np.mean([np.mean(rounded(e), 0)[0] for e in t.q["eyes"]]); outer = 1 if rim[:, 0].mean() > middle or len(t.q["eyes"]) == 1 else -1
                     for word, shut in (("half", .5), ("shut", 1.)): out, area = lid(cell, (rim-[ex0, ey0])*ke, shut, outer); see = blur(binary_dilation(area, iterations=max(1, round(.17*wide_*ke))).astype(float), .04*wide_*ke); rim_ = np.minimum.reduce(np.broadcast_arrays(*(np.minimum(i, n_-1-i)/(.05*n_) for i, n_ in ((np.arange(see.shape[0])[:, None], see.shape[0]), (np.arange(see.shape[1])[None], see.shape[1]))))); self.save(f"{name}.{word}", out, see*np.clip(rim_, 0, 1))
                     x, y, f = grid(ex0, ex1, ey0, ey1, max(1., wide_/16)); arrays.update({f"{name}.p": lift(x, y, .002*t.away).reshape(-1, 3), f"{name}.uv": np.stack(((x-ex0)/(ex1-ex0), (y-ey0)/(ey1-ey0)), 2).reshape(-1, 2), f"{name}.f": f.reshape(-1)}); meta["layers"].append(layer := dict(name=name, part=t.name, eye=True, veil=True)); self.wave(name, t.waves(x.ravel(), y.ravel()), arrays, layer)
             near = np.maximum(near, a)
@@ -460,7 +485,7 @@ def lids(t, blinks, name):
     return "open"
 
 
-def stamp(reading): return sha1(json.dumps(reading, sort_keys=True).encode()+Path(__file__).read_bytes()).hexdigest()
+def stamp(reading): return sha1(json.dumps(reading, sort_keys=True).encode()+Path(__file__).read_bytes()+(b"soft" if missing() else b"")).hexdigest()      # what was painted without a compiler is painted again with one
 
 
 @lru_cache(maxsize=6)

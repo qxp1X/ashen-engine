@@ -1,7 +1,7 @@
 """Local CLI and MCP tools share one operation table and error format.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: bring takes models where the backend draws them,
-and a backend may answer questions and add advice to an error."""
+Modified 2026-12-25 by qxp1X, unofficial Linux work: each backend is asked for what it can draw, and it may
+answer questions and add advice to an error."""
 import argparse
 import base64
 from hashlib import sha256
@@ -192,6 +192,12 @@ def merge(data, patch):
     return updated
 
 
+def offered(backend=None):
+    """The actions of a backend, each with what it does there. What it only refuses is not among them."""
+    needs = {"film": "films", "bring": "models", "sculpt": "sculpts"}
+    return {k: (getattr(backend, "says", {}).get(k, words), fields) for k, (words, fields) in ACTIONS.items() if not backend or k not in needs or getattr(backend, needs[k], False)}
+
+
 def inputs(action, script=False, local=False, *, backend=None):
     if action in ("guide", "schema", "capabilities"):
         return record({})
@@ -250,7 +256,7 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
             raise Problem("film","Pass a movie path or the take ID returned by render")
         return sound.create(TAKES,action,params,film=film)
     if action == "bring":
-        if backend and not backend.models: raise Problem("action", "Bring models in with the Linux OpenGL launcher or on a Mac, and pictures on a Mac. This backend does not draw them")
+        if backend and not backend.models: raise Problem("action", "Bring models and pictures in with the Linux OpenGL launcher or on a Mac. This backend does not draw them")
         what = params.get("model") or params.get("picture")
         if not what: raise Problem("picture", "Pass a picture, a model file such as robot.glb, or the name of one that is here")
         from . import models
@@ -259,7 +265,7 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
         if "model" in params or what.lower().endswith(models.KINDS) or what in models.names():
             if params.get("kind"): raise Problem("kind", "Only pictures need a kind")
             return models.advance(what, params.get("set"), params.get("height"), way)
-        if backend: raise Problem("picture", "Bring pictures in on a Mac. This backend draws models from files but does not turn pictures into figures yet")
+        if backend and not backend.pictures: raise Problem("picture", "Bring pictures in with the Linux OpenGL launcher or on a Mac. This backend draws models from files but no figures made of a picture")
         from .figures import advance
         return advance(params["picture"], params.get("set"), params.get("kind"), params.get("height"), way, params.get("near"))
     if action == "sculpt":
@@ -383,7 +389,7 @@ def serve(*, backend=None):
                     reply["error"] = {"code": -32600, "message": "Initialize the session first"}
                 elif method == "tools/list":
                     reply["result"] = {"tools": [{"name": "ashen_"+k, "description": v[0],
-                                                  "inputSchema": inputs(k, backend=backend)} for k,v in ACTIONS.items()]
+                                                  "inputSchema": inputs(k, backend=backend)} for k,v in offered(backend).items()]
                                                 + [{"name": "ashen_"+k, "description": v[0], "inputSchema": v[1]} for k,v in getattr(backend, "tools", {}).items()]}
                 elif method == "tools/call" and isinstance(params, dict):
                     reply["result"] = tool_result(params.get("name"), params.get("arguments", {}), backend=backend)
@@ -400,7 +406,7 @@ def direct_request(argv, *, backend=None):
         if hasattr(backend, "explain") and (told := backend.explain(argv[1:])):
             return told
         if len(argv) == 1:
-            return {"actions": {name: entry[0] for name,entry in ACTIONS.items()},
+            return {"actions": {name: entry[0] for name,entry in offered(backend).items()},
                     "sections":list(SECTIONS),"examples":list(BUILTINS),
                     "example": {"action":"preview", "scene":"start"}}
         if len(argv) not in (2,3) or (argv[1] not in ACTIONS and argv[1] not in SECTIONS):
@@ -416,7 +422,7 @@ def direct_request(argv, *, backend=None):
             return {"path":"objects.ID.person", "schema":fields,"animatable":list(PERFORMANCE)}
         if name in SECTIONS:
             return {"section":name,"schema":fields}
-        return {"description":ACTIONS[name][0],
+        return {"description":offered(backend).get(name, ACTIONS[name])[0],
                 "schema":record({"action":choice(name), **fields["properties"]},
                                 "action", *fields["required"])}
     if len(argv) != 1:
