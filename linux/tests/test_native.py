@@ -135,6 +135,18 @@ class Native(unittest.TestCase):
         self.assertIn("sudo apt install g++", said)
         self.assertIn("Everything else works without it", said)
 
+    def test_a_checkout_in_a_folder_with_a_comma_and_a_space_builds(self):
+        root = Path(self.folder.name)/"mine, too"
+        shutil.copytree(ROOT/"linux/native", root/"linux/native")
+        (root/"mac/metal").mkdir(parents=True)
+        for name in ("Cloth.cpp", "Clay.cpp"):
+            shutil.copy(ROOT/"mac/metal"/name, root/"mac/metal")
+        with patch.object(native, "ROOT", root):
+            for name in COMPILERS:
+                file = root/f"{name}.so"
+                self.assertIsNone(native.compile([name], file, [root/p.relative_to(ROOT) for p in native.MADE]))
+                self.assertEqual(ct.CDLL(str(file)).ashen_linux_stroke_size(), clay.STROKE.itemsize)
+
     def test_a_library_that_others_can_change_is_not_used(self):
         file = self.home/"open.so"
         file.write_bytes(b"")

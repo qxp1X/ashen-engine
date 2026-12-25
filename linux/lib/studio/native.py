@@ -113,7 +113,8 @@ def compile(command, target, made=MADE):
     number, new = tempfile.mkstemp(dir=target.parent, prefix="new-", suffix=".so")
     os.close(number)
     try:
-        run = subprocess.run([*command, *FLAGS, f"-I{ROOT/'linux/native'}", *map(str, made), f"-Wl,--version-script={ROOT/'linux/native/exports.map'}", "-o", new],
+        run = subprocess.run([*command, *FLAGS, f"-I{ROOT/'linux/native'}", *map(str, made),
+                              "-Xlinker", f"--version-script={ROOT/'linux/native/exports.map'}", "-o", new],  # -Wl would split a path at its commas
                              stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")
         if run.returncode:
             return run.stderr.strip()[-1500:] or f"it ended with {run.returncode}"

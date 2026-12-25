@@ -1,2 +1,3 @@
-/* Only the calls leave this library. What counts its memory stays inside, so no other library ever meets it. */
+/* Only the calls leave this library. What counts its memory stays inside, so no other library ever meets it.
+   Added 2026-12-25 by qxp1X, unofficial Linux work. */
 { global: ashen_*; local: *; };
