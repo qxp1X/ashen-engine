@@ -2,7 +2,7 @@
 
 [Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Characters](CHARACTERS.md)
 
-Give Ashen a drawing or photo. Everything runs on the Mac. Nothing is uploaded and no other model is used.
+Give Ashen a drawing or photo. Everything runs on your computer. Nothing is uploaded and no other model is used. On Linux you draw round the people and things of a whole scene yourself, and [little else differs](LINUX.md#figures-and-places-from-pictures).
 
 | The picture shows | It becomes | Try |
 | --- | --- | --- |

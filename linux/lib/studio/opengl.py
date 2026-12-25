@@ -66,5 +66,6 @@ class OpenGLStudio(Export, HeadlessStudio):
         guide["photos"] = ("For a film from a folder of pictures run ./run.sh agent film FOLDER and follow next. A picture is also a shot of any film: "
                            "scene photo.jpg, with camera move and look. describe filmed lists the fields.")
         guide["picture"] += " Nothing here finds people, things or eyes in a whole scene by itself, as a Mac does: draw round each one that stands in front."
-        guide["titles"] = "Words on the picture: titles in a film or s.title in a Python shot, in any font on this computer. Letters that stand in the scene: shape text or s.text. See FILMS.md."
+        guide["titles"] = ("Words on the picture: titles in a film or s.title in a Python shot, in any font on this computer. Letters that stand in the scene: "
+                           "shape text, or s.text in a Python shot. describe object text lists the fields. See LINUX.md.")
         return guide
