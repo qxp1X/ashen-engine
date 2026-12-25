@@ -10,7 +10,9 @@ its colours cover it, and every point of a line is a joint that can turn.
                "far_leg": {"on": "body", "like": "leg", "shift": [14, -6], "near": -30}}}
 
 Everything in a reading is in pixels of the picture, y down. `height` is in metres.
-figures.py drafts readings, measures the radii and guides an agent through the rest."""
+figures.py drafts readings, measures the radii and guides an agent through the rest.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a body has a largest size, so no reading can ask for all of the memory."""
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from hashlib import sha256
@@ -30,6 +32,7 @@ from .sculpt import Figure
 PICTURE = -8                                     # the surface in Core.metal that shows its colour as it is
 STORE = Path(__file__).resolve().parents[2]/".build/brought"
 FOV = 28.                                        # the lens a picture is taken to have
+ROOM = 2_000_000                                 # blocks of the grid a limb is found in. One as tall as its picture takes 350,000
 MERGE = .9, 1.7                                   # how far from its first joint a limb runs into its parent, in widths
 
 
@@ -78,7 +81,9 @@ def melt(a, b, k):
 
 def mesh(field, lo, hi, h):
     """Surface nets, looking only where the surface can be."""
-    B = 8; n = np.maximum(np.ceil((hi-lo)/h/B).astype(int), 1)
+    B = 8; n = np.maximum(np.ceil((hi-lo)/h/B), 1)
+    if not (np.isfinite(n).all() and n.prod() <= ROOM): raise ValueError("A part of this figure is far too large. Look at its points, its widths, near and flat")
+    n = n.astype(int)
     c = np.stack(np.meshgrid(*[np.arange(k) for k in n], indexing="ij"), -1).reshape(-1, 3)
     c = c[np.abs(field(lo+(c+.5)*B*h)) < B*h*1.05]
     g = np.stack(np.meshgrid(*[np.arange(B+1)]*3, indexing="ij"), -1).reshape(-1, 3)

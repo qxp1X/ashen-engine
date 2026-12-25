@@ -138,6 +138,14 @@ class Bench(unittest.TestCase):
 class Figures(Bench):
     """The whole way of `agent bring` for a figure, from a file to a sheet, a scene and a step."""
 
+    def keep(self):
+        """A figure as the first step leaves it. Drafting one takes half a minute on two cores."""
+        from studio import figures
+        here = figures.HOME/"doll"
+        here.mkdir(parents=True)
+        doll().save(here/"picture.png")
+        figures.write(here/"reading.json", {"kind": "person", "height": 1.7, "parts": {n: {"points": p} for n, p in JOINTS.items()}})
+
     def test_from_a_picture_to_a_figure_that_walks(self):
         from studio import quality
         file = self.folder/"My Doll.png"
@@ -199,17 +207,84 @@ class Figures(Bench):
             doll().resize((800, 920)).save(self.folder/"photo.jpg", quality=90)
             self.assertEqual(figures.opened(self.folder/"photo.jpg").size, (200, 230))
 
-    def test_names_and_points_stay_where_they_belong(self):
-        """A name never leads out of the folder of figures, and a point has to be near the picture."""
+    def test_a_name_never_leads_out_of_the_folder_of_figures(self):
         from studio import figures
         for name in ("../../etc/passwd", "/etc", "..", "a/../../b"):
             with self.subTest(name):
-                self.refused("No figure called", picture=name, kind="person")
-        doll().save(self.folder/"doll.png")
-        for bad, words in (([[200, 1e9], [200, 100]], "far outside the picture"), ([[200, 300, 1e8], [200, 100]], "far outside the picture"), ([["a", 1]], "Points are [x, y]")):
-            with self.assertRaisesRegex(ValueError, words.replace("[", r"\[").replace("]", r"\]")):
-                figures.tidy({"kind": "person", "parts": {"body": bad}}, (460, 400, 4))
+                self.refused("is not a picture" if Path(name).is_file() else "No figure called", picture=name, kind="person")
         self.assertFalse(list(self.folder.glob("figures/*")))
+
+    def test_every_number_of_a_part_is_looked_at(self):
+        """One wide limb would ask for a grid of terabytes. Each of these stops at once, and nothing of it is kept."""
+        from studio import figures
+        self.keep()
+        kept = (figures.HOME/"doll/reading.json").read_text()
+        ok = [[112, 224], [80, 230]]
+        for part, words in (
+                ([[200, 1e9], [200, 100]], "far outside"), ([[200, float("nan")], [200, 100]], "Points are"), ([[200, float("inf")]], "Points are"), ([["a", 1]], "Points are"), ([[1, 2, 3, 4, 5]], "Points are"),
+                ([[200, 300, 1e8], [200, 100]], "third number"), ([[200, 300, 0]], "third number"), ([[200, 300, -5]], "third number"), ([[200, 300, 9, 1e7]], "fourth number"), ([[1, 1]]*101, "up to 100 points"),
+                (dict(points=ok, near=1e12), "in front"), (dict(points=ok, near=float("nan")), "in front"), (dict(points=ok, near="x"), "in front"), (dict(points=ok, near=True), "in front"),
+                (dict(points=ok, flat=0), "sheet"), (dict(points=ok, flat=-1), "sheet"), (dict(points=ok, flat=1e6), "sheet"), (dict(points=ok, flat=float("inf")), "sheet"),
+                (dict(like="head", shift=[1e9, 0]), "Use [x, y]"), (dict(like="head", shift=[0]), "Use [x, y]"), (dict(like="head", shift=5), "Use [x, y]"),
+                (dict(points=ok, on=["body"]), "name of a part"), (dict(points=ok, on="wing"), "Choose"), (dict(points=5), "name of a part"), (dict(points=ok, behind="maybe"), "true or false"),
+                (dict(points=ok, back="/etc/passwd"), "colour"), (dict(points=ok, wing=1), "Use points, on"), ("words", "Give it points"), (7, "Give it points"), (dict(points=ok, on="odd"), "grow from each other"),
+                (dict(like="odd"), "like itself")):
+            with self.subTest(part=str(part)[:60]):
+                self.refused(words, picture="doll", set={"odd": part})
+        self.refused("up to 60 parts", picture="doll", set={f"p{k}": ok for k in range(70)})
+        self.refused("points of the picture", picture="doll", set={"background": [[1e9, 0]]})
+        self.assertEqual((figures.HOME/"doll/reading.json").read_text(), kept)
+
+    def test_a_grid_past_its_budget_is_refused_before_it_is_made(self):
+        from studio import bring
+        for hi in ((1e6, 1e6, 1e6), (float("nan"), 1, 1), (float("inf"), 1, 1), (8000, 8000, 8000)):
+            with self.subTest(hi=hi), patch.object(bring.np, "meshgrid", side_effect=AssertionError("made")), self.assertRaisesRegex(ValueError, "far too large"):
+                bring.mesh(lambda p: p[:, 0], np.zeros(3), np.array(hi, float), 1.)
+
+    def test_a_client_opens_pictures_and_nothing_else(self):
+        """Over MCP `bring` takes the path of a picture. No other file is opened, and no message holds a word of one."""
+        from studio import agent
+        from studio.opengl import OpenGLStudio
+        call = lambda **q: agent.tool_result("ashen_bring", q, backend=OpenGLStudio())
+        secret = "password=hunter2"
+        (self.folder/"notes.txt").write_text(secret)
+        (self.folder/"notes.png").write_text(secret)
+        (self.folder/"link.png").symlink_to(self.folder/"notes.txt")
+        Image.new("RGB", (400, 400), (90, 90, 90)).save(self.folder/"flat.tiff")
+        (self.folder/"folder.png").mkdir()
+        for name, words in (("notes.txt", "Pass the path of a PNG"), ("flat.tiff", "Pass the path of a PNG"), ("notes.png", "is not a picture"), ("link.png", "is not a picture"), ("folder.png", "No picture at")):
+            reply = call(picture=str(self.folder/name), kind="person")
+            with self.subTest(name):
+                self.assertTrue(reply["isError"])
+                self.assertIn(words, reply["content"][0]["text"])
+                self.assertNotIn("hunter2", json.dumps(reply))
+        doll().save(self.folder/"doll.png")
+        good = call(picture=str(self.folder/"doll.png"), kind="thing")
+        self.assertEqual((good["isError"], [c["type"] for c in good["content"]]), (False, ["text", "image"]))
+        scene = {"version": "1", "duration": 1, "camera": {"eye": [0, -4, 1], "target": [0, 0, 1]}, "materials": {"m": {"color": "#888888"}},
+                 "objects": {"p": {"shape": "picture", "picture": str(self.folder/"doll.png"), "material": "m"}}}
+        reply = agent.tool_result("ashen_preview", {"scene": scene}, backend=OpenGLStudio())
+        self.assertTrue(reply["isError"])
+        self.assertIn("on the command line", reply["content"][0]["text"])
+
+    def test_links_among_what_is_kept_are_not_followed(self):
+        from studio import figures
+        self.keep()
+        mine = self.folder/"mine.json"
+        mine.write_text("{}")
+        for name in ("reading.json", "sheet.png", "cut.png"):
+            here = figures.HOME/"doll"/name
+            old = here.read_bytes() if here.exists() else None
+            here.unlink(missing_ok=True)
+            here.symlink_to(mine)
+            with self.subTest(name):
+                self.refused("unlinked", picture="doll")
+                with self.assertRaisesRegex(ValueError, "unlinked"):
+                    figures.load("doll")
+            here.unlink()
+            if old is not None:
+                here.write_bytes(old)
+        self.assertEqual(mine.read_text(), "{}")
 
     def test_a_renderer_without_pictures_says_so(self):
         from studio.headless import HeadlessStudio
