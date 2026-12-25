@@ -1,4 +1,7 @@
-"""Linux Studio imports, poses and paints files with the shared model reader."""
+"""Linux Studio imports, poses and paints files with the shared model reader.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: skinned copies are refused where the file requires them.
+"""
 import json
 from pathlib import Path
 import tempfile
