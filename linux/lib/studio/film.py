@@ -6,6 +6,8 @@ ASHEN_ENCODER may change between two runs, and one film would be joined from pie
 While one shot blends into the next, one process has a renderer for each. OpenGL draws and cleans up in whatever context
 is current, which is the one made last. So each renderer of a blend gets its own back before it does anything.
 
+Pictures as shots, folders of pictures and corrections of one shot by its name come from picture_film.py.
+
 Added 2026-12-24 by qxp1X, unofficial Linux work. The module below takes the place of this one in studio.film.
 """
 from functools import cache
@@ -16,6 +18,7 @@ from pathlib import Path
 import sys
 
 import encode
+from . import picture_film
 from .schema import Problem
 
 _spec = importlib.util.spec_from_file_location(__name__, Path(__file__).resolve().parents[3] / "mac/studio/film.py")
@@ -141,3 +144,4 @@ def finish(film, *work):
 
 
 _film.Piece, _film._Drawn, _film.python, _film.finish, _film.plan_key = Piece, _Drawn, python, finish, plan_key
+picture_film.extend(_film)
