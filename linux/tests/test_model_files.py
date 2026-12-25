@@ -774,6 +774,45 @@ class Costs(Bench):
         self.assertLess(read, 768)
         self.assertLess(whole, 1024)                      # both are 256 MB in the end
 
+    def test_what_a_text_takes_is_known_before(self):
+        """Short words cost most: a face such as f 1 2 3 takes seventy bytes for each of its characters while it is worked out."""
+        import tracemalloc
+        from studio import plain
+        from studio.found import budget
+        lines = {b"f 1 2 3": 1.6, b"f 1 2 3 4 5 6 7 8 9": 1.6, b"f 1234567 1234568 1234569": 1.6, b"f 123456/123456/123456 123457/123457/123457 123458/123458/123458": 1.6, b"f -1/-1/-1 -1/-1/-1 -1/-1/-1": 1.6,
+                 b"v 0.123456 0.123456 0.123456": 2.2, b"v 1e1 1e1 1e1": 1.6, b"v 0 0 0 1 1 1": 9, b"vt 0 0": 9, b"g x": 9, b"a "*2000: 9, b"x"*4000: 9, b"": 9}
+        for line, most in lines.items():
+            data, asked = b"v 0 0 0\nv 0 0 0\nv 0 0 0\n"+(line+b"\n")*(300_000//(len(line)+1)), []
+            tracemalloc.start()
+            try:
+                with patch.object(type(budget), "need", lambda _, size, counted=False: asked.append(size)):
+                    plain.words(data, 0, len(data))
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            with self.subTest(line[:30]):
+                self.assertLess(peak, max(asked)/plain.HANDS)
+                self.assertLess(max(asked)/plain.HANDS, most*peak)   # nor much more, or large models would not open
+        self.assertLess(plain.HANDS*85*plain.PIECE, 3 << 26)         # a quarter of what the smallest computer gives
+
+    def test_a_long_text_is_the_same_in_pieces_and_stops_at_the_most_triangles(self):
+        from studio import model, plain
+        from studio.found import Broken
+        grid = 60
+        at = np.arange(grid*grid).reshape(grid, grid)
+        text = "".join(f"v {i%grid} {i//grid} {i%7}\nvt {i%grid/9} 0\n" for i in range(grid*grid))
+        text += "".join(f"g part{r//20}\n"+"".join(f"f {a+1}/{a+1} {a+2}/{a+2} -{grid*grid-a-grid}/-{grid*grid-a-grid}\n" for a in at[r, :-1]) for r in range(grid-1))
+        read = lambda: model.read(text.encode(), self.folder/"long.obj")
+        meta, arrays, _ = read()
+        self.assertEqual(sum(len(v) for k, v in arrays.items() if k.endswith(".c") and not k.startswith("clip")), 3*(grid-1)**2)
+        with patch.object(plain, "PIECE", 1000):
+            again = read()[1]
+            self.assertEqual(again.keys(), arrays.keys())
+            for k, same in arrays.items():
+                np.testing.assert_array_equal(again[k], same)
+            with patch.object(plain, "TRIANGLES", 1000), self.assertRaisesRegex(Broken, "more than 1,000 triangles"):
+                plain.obj(text.encode(), self.folder/"long.obj")
+
     def test_every_list_of_bones_counts(self):
         """Thirty lists can be one short list again and again. None is large, and together they are."""
         from studio import gltf

@@ -10,13 +10,13 @@ import re
 
 import numpy as np
 
-from .found import BATCH, MAC, Broken, Form, Found, alone, budget, careful, together
+from .found import BATCH, MAC, TRIANGLES, Broken, Form, Found, alone, budget, careful, together
 from .paint import straight
 
-PIECE = 1 << 24                                     # bytes of text that are read as one
+PIECE = 1 << 24 if MAC else 1 << 20                 # bytes of text that are read as one
 SMOOTH = 40.                                        # degrees between faces that still look round
 UPRIGHT, LYING = np.eye(4), np.array([[1., 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]])
-HANDS = 8 if MAC else 2                             # pieces that are read side by side, each eighteen times its size meanwhile
+HANDS = 8 if MAC else 2                             # pieces that are read side by side, each up to 85 times its size meanwhile
 MOST = 1000                                         # named groups that stay parts of their own
 
 
@@ -75,12 +75,15 @@ class Text:
     """A piece of a text as words, and the line each is on."""
 
     def __init__(self, data, at, end):
-        budget.need(18*(end-at))
+        budget.need(HANDS*3*(end-at))
         self.at, self.text = at, np.frombuffer(data, "u1", end-at, at)
         dark = np.empty(len(self.text)+2, bool)
         dark[0] = dark[-1] = False
         np.greater(self.text, 32, out=dark[1:-1])
-        turns = np.flatnonzero(dark[1:] != dark[:-1])
+        turns = dark[1:] != dark[:-1]
+        # It is the words that cost: what is worked out for each takes up to 160 bytes, and as many pieces at once as there are hands.
+        budget.need(HANDS*(4*(end-at)+80*int(np.count_nonzero(turns))+8*data.count(b"\n", at, end)))
+        turns = np.flatnonzero(turns)
         self.start, self.end = turns[::2], turns[1::2]
         lines = np.flatnonzero(self.text == 10)
         line = np.searchsorted(lines, self.start)
@@ -149,6 +152,7 @@ def words(data, at, end):
     for word in (b"usemtl", b"o", b"g", b"s", b"mtllib"):
         orders += [(int(np.searchsorted(f, k)), word.decode(), t.line(k)[len(word):].strip()) for k in t.starts(word)]
     maker = t.line(0) if at == 0 and len(t.first) else ""
+    budget.spend(sum(a.nbytes for a in (P, uv, N, sizes, corner, back) if a is not None)+120*len(orders))
     return P, uv, N, sizes, corner, back, sorted(orders, key=lambda q: q[0]), maker
 
 
@@ -156,7 +160,16 @@ def words(data, at, end):
 def obj(data, path):
     data = data.replace(b"\r", b"\n") if b"\n" not in data else data
     data = re.sub(rb"\\\r?\n", b" ", data) if b"\\\n" in data or b"\\\r\n" in data else data
-    read = together(lambda q: words(data, *q), pieces(data), HANDS)
+    faces = []
+
+    def some(q):
+        found = words(data, *q)
+        faces.append(int(found[3].sum())-2*len(found[3]))
+        if sum(faces) > TRIANGLES:                  # told before the rest is read
+            raise Broken(f"This model has more than {TRIANGLES:,} triangles, the most that can be drawn here. Make it simpler where it was made")
+        return found
+
+    read = together(some, pieces(data), HANDS)
     counts = np.array([[len(r[k]) for k in (0, 1, 2)] for r in read]).reshape(-1, 3)
     before = np.cumsum(counts, 0)-counts
     corner = []
