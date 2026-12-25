@@ -104,7 +104,7 @@ On one PC under WSL2 (Core i5-14400F, RTX 5060), limited to 3 logical CPUs, two 
 
 `--png-level N` compresses the PNGs less (1, faster and larger) or more (9, slower and smaller). The pixels are the same at every level. Without it the files are byte for byte those of the original renderer.
 
-On the same PC, `--png-level 1` saved a 1080p frame in 0.12 s instead of 0.53 s, and the files were 11 % larger. We timed ten frames of the flight on 1 logical CPU, saved to memory instead of a disk. A whole flight with this option has not been timed.
+On the same PC, `--png-level 1` saved a 1080p frame in 0.12 s instead of 0.53 s, and the files were 11 % larger. We timed ten frames of the flight on 1 logical CPU, saved to memory instead of a disk.
 
 `--no-pngs` sends the frames of `preview`, `crossing` and `full` straight to FFmpeg while the next one is drawn, and writes no PNGs. The encoder, its settings and the pixels it gets are the same as without the option:
 
@@ -116,7 +116,16 @@ The take then holds the MP4, `settings.json` and `receipt.json`. Without PNGs it
 
 If FFmpeg fails, the disk is full or you press Ctrl-C, no part of the movie and no receipt stays, and the flight has to be drawn again. With PNGs, a failed movie can be encoded again from the pictures. An FFmpeg that for five minutes neither takes a frame nor uses the processor is ended with an error.
 
-On the same PC, limited to 1 logical CPU, `crossing --fps 60` (120 frames) took 40 s with `--no-pngs` and 66 s with `--png-level 1`. This is one run of each on 25 December 2026, with other work on the computer. Both gave the same MP4, byte for byte. With more than one thread libx264 makes a slightly different file each time, also from the same PNGs.
+The whole command `full --fps 60` (480 frames, libx264) on the same PC, until the MP4 was ready:
+
+| Logical CPUs | Default | `--png-level 1` | `--no-pngs` |
+|---|---:|---:|---:|
+| 1 | 392.7 s | 219.4 s | 103.0 s |
+| 3 | 190.9 s | 122.3 s | 76.3 s |
+
+This is one run of each on 25 December 2026, with nothing else heavy on the computer. The pixels of all 480 frames were the same in all six. On 1 CPU the three MP4 files were the same byte for byte. The `elapsed_s` of a receipt ends before the movie is encoded if PNGs are written, and after it with `--no-pngs`, so do not compare those two numbers.
+
+With more than one thread libx264 makes a slightly different file each time, also from the same PNGs.
 
 ## Shots, agent scenes and Core
 
@@ -421,7 +430,13 @@ On one RTX 5060 through WSL2, limited to 3 logical CPUs of an Intel Core i5-1440
 
 For the Mac fork, [ashenengine.com/mac](https://ashenengine.com/mac/) gives 55.55 seconds for rendering and 15.56 for encoding, measured by embwl0x in one run on an M5 Max, with the Mac's own video encoder. Ours are the middle values of three runs, with libx264 on the processor. So our rendering took 2.9 times as long and our encoding 2.3 times. The Mac saves PNGs on up to four threads and has a renderer of its own, so the numbers do not compare the two computers.
 
-Shots and agent scenes have not been timed on a card since they gained lamp shadows and metal that mirrors the scene.
+Studio movies of 60 frames at 1080p and 30 fps in quality `film` on the same PC, on 25 December 2026 with nothing else heavy on the computer. Before is commit 7f34628, which did not yet prepare a frame while the last one was drawn and encoded. Each number is the median of three runs, for the movie without starting Python:
+
+| `render` of | 3 logical CPUs, `h264_nvenc`, before and after | 1 logical CPU, `libx264`, before and after |
+| --- | ---: | ---: |
+| `start` | 3.96 s, 3.33 s | 7.23 s, 6.95 s |
+| `person` | 14.47 s, 9.54 s | 17.62 s, 12.20 s |
+| `halo` | 12.17 s, 11.63 s | 16.95 s, 16.23 s |
 
 ## What differs from the Mac
 
