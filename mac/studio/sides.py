@@ -3,11 +3,14 @@
     ./run.sh agent bring FOLDER
 
 The names say which side each picture shows, such as `front.jpg`, `right-90.jpg` or `back_left_135.png`. Ashen works out
-the rest, says which side it has not seen and hands over the words to have that picture drawn."""
+the rest, says which side it has not seen and hands over the words to have that picture drawn.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: without a Mac's eyes it says so and what to do instead."""
 from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import shlex
 from types import SimpleNamespace
 
 import numpy as np
@@ -15,6 +18,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from . import around
 from .around import MOST, POOL, Around, Limb, side_of, turned
+from .place import nobody
 from .schema import Problem
 
 VERSION = 10                                     # a figure made by an older one is made again
@@ -89,12 +93,18 @@ def armless(pictures, names):
     return out if len(names)+len(out) <= MOST else []
 
 
+def seeing(front="front.jpg"):
+    """The faces, joints and outlines in the pictures are found by Apple's Vision, and nothing on another computer does it."""
+    if nobody: raise Problem("picture", f"Only a Mac makes one figure from pictures of several sides, so bring in a single one here, such as ./run.sh agent bring {shlex.quote(str(front))} --kind person")
+
+
 def key(here, reading):
     h = sha256(json.dumps([VERSION, reading["around"]], sort_keys=True).encode()); [h.update((here/"around"/n).read_bytes()) for n in sorted(reading["around"])]; return h.hexdigest()
 
 
 def load(here, reading, tell=lambda *a: None):
     """The figure of a folder, made once and kept."""
+    seeing()
     code, file = key(here, reading), here/"worn.npz"
     if file.is_file():
         with np.load(file) as z:
@@ -148,7 +158,9 @@ def beside(name, figure, here, moves):
 def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *a: None):
     """Take a folder of pictures, or the figure made of it, one step further."""
     from .figures import HOME, font
-    path = Path(source).expanduser(); fresh = path.is_dir(); name = (re.sub(r"[^a-z0-9_-]+", "-", path.resolve().name.lower()).strip("-_")[:40] or "figure") if fresh else source; here = HOME/name; file = here/"reading.json"; say = lambda **q: ask("bring", picture=name, **q)
+    path = Path(source).expanduser(); fresh = path.is_dir()
+    if nobody: files = pictures_in(path) if fresh else []; seeing(min(files, key=lambda p: abs(side_of(p.stem) or 0) if side_of(p.stem) is not None else 999) if files else "front.jpg")
+    name = (re.sub(r"[^a-z0-9_-]+", "-", path.resolve().name.lower()).strip("-_")[:40] or "figure") if fresh else source; here = HOME/name; file = here/"reading.json"; say = lambda **q: ask("bring", picture=name, **q)
     reading = json.loads(file.read_text()) if file.is_file() else None
     if fresh and (reading is None or "around" not in reading or reading.get("from") != str(path.resolve())):
         if reading is not None: name = f"{name[:33]}-around"; here = HOME/name; file = here/"reading.json"; reading = json.loads(file.read_text()) if file.is_file() else None

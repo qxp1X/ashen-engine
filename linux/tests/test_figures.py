@@ -148,9 +148,9 @@ class Figures(Bench):
 
     def test_a_name_never_leads_out_of_the_folder_of_figures(self):
         from studio import figures
-        for name in ("../../etc/passwd", "a/../../b"):
+        for name in ("../../etc/passwd", "/etc", "..", "a/../../b"):
             with self.subTest(name):
-                self.refused("is not a picture" if Path(name).is_file() else "No figure called", picture=name, kind="person")
+                self.refused("is not a picture" if Path(name).is_file() else "Only a Mac" if Path(name).is_dir() else "No figure called", picture=name, kind="person")
         self.assertFalse(list(self.folder.glob("figures/*")))
 
     def test_every_number_of_a_part_is_looked_at(self):
@@ -227,6 +227,23 @@ class Figures(Bench):
             with self.subTest(name), self.assertRaisesRegex(Problem, "is not a picture") as caught:
                 figures.opened(self.folder/name, True)
             self.assertNotIn("hunter2", str(caught.exception))
+
+    def test_several_sides_of_one_figure_need_a_mac(self):
+        """It is said in one sentence, before a picture is opened, with the line to run instead."""
+        from studio import figures
+        sides = self.folder/"my sides"
+        sides.mkdir()
+        for name in ("back-180", "right-90", "front-0", "left-90"):
+            doll().save(sides/f"{name}.png")
+        with patch.object(Image, "open", side_effect=AssertionError("opened")):
+            for more in ({}, {"kind": "person"}):
+                self.refused(f"Only a Mac makes one figure from pictures of several sides, so bring in a single one here, such as ./run.sh agent bring '{sides}/front-0.png' --kind person", picture=str(sides), **more)
+        here = figures.HOME/"worn"
+        here.mkdir(parents=True)
+        (here/"reading.json").write_text(json.dumps({"around": {"front-0.jpg": 0}, "height": 1.7}))
+        self.refused("Only a Mac makes one figure", picture="worn")
+        with self.assertRaisesRegex(ValueError, "Only a Mac makes one figure"):
+            figures.load("worn")
 
     def test_the_folder_a_second_picture_gets_is_looked_at_too(self):
         """Another picture of the same name goes to doll-2, and what lies there may be a link as well."""
