@@ -274,6 +274,14 @@ class Thing:
 
 
 # ---- eyelids ----------------------------------------------------------------------------------------
+LID = 1_500_000                                   # dots of the skin round one eye. An ordinary one has 100,000
+
+
+def refined(wide, area, least):
+    """How many dots a lid gets for each of the picture's, which is `area` of them."""
+    return max(1., min(float(np.clip(220/max(wide, 1), least, 10)), float(np.sqrt(LID/max(area, 1)))))
+
+
 def skin_over(rgb, m):
     """The skin that would be there without the eye: as smooth as it can be between its edges."""
     from scipy.sparse import coo_matrix
@@ -374,7 +382,7 @@ class Place:
             arrays.update({f"{t.name}.p": lift(x, y).reshape(-1, 3), f"{t.name}.uv": np.stack(((x-x0)/(x1-x0), (y-y0)/(y1-y0)), 2).reshape(-1, 2), f"{t.name}.f": f.reshape(-1)}); meta["layers"].append(layer := dict(name=t.name, part=t.name, veil=True, box=[int(v) for v in (y0, y1, x0, x1)])); self.wave(t.name, t.waves(x.ravel(), y.ravel()), arrays, layer)
             if "blink" in t.q.get("does", []):
                 for n, rim in enumerate(t.q.get("eyes") or []):
-                    rim = np.asarray(rounded(rim), float); wide_ = np.ptp(rim[:, 0]); g = wide_*.55; ex0, ey0, ex1, ey1 = (int(v) for v in (max(x0, rim[:, 0].min()-g), max(y0, rim[:, 1].min()-g*1.1), min(x1, rim[:, 0].max()+g+1), min(y1, rim[:, 1].max()+g*1.1+1))); ke = float(np.clip(220/max(wide_, 1), kt, 10)); cell = finer(F[ey0-y0:ey1-y0, ex0-x0:ex1-x0], ke); name = f"{t.name}.eye{n}"; middle = np.mean([np.mean(rounded(e), 0)[0] for e in t.q["eyes"]]); outer = 1 if rim[:, 0].mean() > middle or len(t.q["eyes"]) == 1 else -1
+                    rim = np.asarray(rounded(rim), float); wide_ = np.ptp(rim[:, 0]); g = wide_*.55; ex0, ey0, ex1, ey1 = (int(v) for v in (max(x0, rim[:, 0].min()-g), max(y0, rim[:, 1].min()-g*1.1), min(x1, rim[:, 0].max()+g+1), min(y1, rim[:, 1].max()+g*1.1+1))); ke = refined(wide_, (ex1-ex0)*(ey1-ey0), kt); cell = finer(F[ey0-y0:ey1-y0, ex0-x0:ex1-x0], ke); name = f"{t.name}.eye{n}"; middle = np.mean([np.mean(rounded(e), 0)[0] for e in t.q["eyes"]]); outer = 1 if rim[:, 0].mean() > middle or len(t.q["eyes"]) == 1 else -1
                     for word, shut in (("half", .5), ("shut", 1.)): out, area = lid(cell, (rim-[ex0, ey0])*ke, shut, outer); see = blur(binary_dilation(area, iterations=max(1, round(.17*wide_*ke))).astype(float), .04*wide_*ke); rim_ = np.minimum.reduce(np.broadcast_arrays(*(np.minimum(i, n_-1-i)/(.05*n_) for i, n_ in ((np.arange(see.shape[0])[:, None], see.shape[0]), (np.arange(see.shape[1])[None], see.shape[1]))))); self.save(f"{name}.{word}", out, see*np.clip(rim_, 0, 1))
                     x, y, f = grid(ex0, ex1, ey0, ey1, max(1., wide_/16)); arrays.update({f"{name}.p": lift(x, y, .002*t.away).reshape(-1, 3), f"{name}.uv": np.stack(((x-ex0)/(ex1-ex0), (y-ey0)/(ey1-ey0)), 2).reshape(-1, 2), f"{name}.f": f.reshape(-1)}); meta["layers"].append(layer := dict(name=name, part=t.name, eye=True, veil=True)); self.wave(name, t.waves(x.ravel(), y.ravel()), arrays, layer)
             near = np.maximum(near, a)

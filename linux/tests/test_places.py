@@ -17,12 +17,16 @@ ROOT = Path(__file__).resolve().parents[2]
 POST = [[130, 40], [190, 40], [190, 170], [130, 170]]
 
 
-def view():
-    """A yellow field under a striped blue sky, and a red post that stands in front."""
+def view(eyes=False):
+    """A yellow field under a striped blue sky, and a red post that stands in front, with eyes if it is asked."""
     y, x = np.mgrid[:200, :320]
     a = np.where((y < 110)[..., None], np.stack((60+0*y, 110+20*(y//12 % 2), 200+0*y), 2), np.stack((190+20*(x//16 % 2), 170+0*y, 60+0*y), 2)).astype("u1")
     im = Image.fromarray(a)
-    ImageDraw.Draw(im).rectangle([130, 40, 189, 169], (200, 30, 30))
+    d = ImageDraw.Draw(im)
+    d.rectangle([130, 40, 189, 169], (200, 30, 30))
+    for x in (138, 164) if eyes else ():
+        d.ellipse([x, 65, x+18, 75], (240, 240, 240))
+        d.ellipse([x+5, 66, x+13, 74], (20, 20, 20))
     return im
 
 
@@ -44,10 +48,10 @@ class Bench(unittest.TestCase):
         from studio.opengl import OpenGLStudio
         return agent.run(action, params, backend=OpenGLStudio(), way=way, local=way == "cli")
 
-    def bring(self, **change):
+    def bring(self, eyes=False, **change):
         """The view as a place, with the post drawn round and the end of the field shown."""
         from studio import places
-        view().save(self.folder/"view.png")
+        view(eyes).save(self.folder/"view.png")
         self.run_("bring", picture=str(self.folder/"view.png"), kind="place", set={"horizon": 100, "floor": [[0, 110], [320, 110]], "post": {"outline": POST}, **change})
         with patch.object(places, "views", lambda name, place: Image.new("RGB", (8, 8))):
             return self.run_("bring", picture="view")
@@ -155,7 +159,7 @@ class Places(Bench):
 
     def test_it_lives_and_holds_still(self):
         from studio import places
-        self.bring(post={"outline": POST, "does": ["sway", "glow"], "by": 4}, water=[[0, 150], [120, 150], [120, 199], [0, 199]])
+        self.bring(eyes=True, post={"outline": POST, "does": ["sway", "glow", "blink"], "by": 4, "eyes": [[[138, 70], [156, 70]], [[164, 70], [182, 70]]]}, water=[[0, 150], [120, 150], [120, 199], [0, 199]])
         scene = places.film("view", places.load("view"), {"move": "still"}, 4)
         a, b = self.look(scene, .2), self.look(scene, 1.7)
         self.assertGreater(np.abs(a-b)[40:150, 120:200].max(), 30)              # the post sways
@@ -163,7 +167,11 @@ class Places(Bench):
         made = places.load("view")
         glows = [bright for t in (.2, .5, .9) for name, _, bright, _ in made.at(t) if name == "post"]
         self.assertGreater(np.ptp(glows), .01)
-        np.testing.assert_array_equal(self.look(scene, .2, life=0), self.look(scene, 1.7, life=0))
+        still = self.look(scene, .2, life=0)
+        np.testing.assert_array_equal(still, self.look(scene, 1.7, life=0))
+        shut = self.look(scene, .1, life=0, blinks=[.02])                       # lids are drawn over the eyes and nowhere else
+        self.assertGreater(np.abs(shut-still)[50:80, 125:180].max(), 40)
+        self.assertLess(np.abs(shut-still)[110:].max(), 8)
 
     def test_every_number_of_a_reading_is_looked_at(self):
         """Sent or kept. Each of these stops before a picture is painted."""
@@ -178,7 +186,7 @@ class Places(Bench):
                ({"things": {f"t{k}": {"outline": POST} for k in range(25)}}, "24 things"), ({"things": {"../x": {"outline": POST}}}, "Name things")]
         for q in ({"outline": [[0, 0]]*501}, {"outline": [[1e30, 0], [1, 1], [2, 2]]}, {"outline": POST, "halo": 1e6}, {"outline": POST, "round": inf}, {"outline": POST, "by": 1e6}, {"outline": POST, "away": 0},
                   {"outline": POST, "ahead": nan}, {"outline": POST, "head": [1, 1, 0]}, {"outline": POST, "head": [1, 1, 1e9]}, {"outline": POST, "relief": [[[1, 1, 1e9]]]}, {"outline": POST, "relief": [[[1, 1, 5]]]*41},
-                  {"outline": POST, "face": [0, 0, 0, 0]}, {"outline": POST, "joints": {"neck_1_joint": [inf, 0]}}, {"outline": POST, "eyes": [[[0, 0], [200, 0]]]}, {"outline": POST, "loose": [[[0, 0]]]},
+                  {"outline": POST, "face": [0, 0, 0, 0]}, {"outline": POST, "joints": {"neck_1_joint": [inf, 0]}}, {"outline": POST, "eyes": [[[0, 0], [200, 0]]]}, {"outline": POST, "eyes": [[[0, 0], [20, 0], [10, 190]]]}, {"outline": POST, "loose": [[[0, 0]]]},
                   {"outline": POST, "foot": [[0, 0]]*101}, {"outline": POST, "does": ["explode"]}, {"outline": POST, "on": 5}, {"outline": POST, "wing": 1}, 7):
             bad.append(({"things": {"post": q}}, ""))
         for change, words in bad:
@@ -193,6 +201,17 @@ class Places(Bench):
             for load in (lambda: places.load("view"), lambda: self.run_("bring", picture="view")):
                 with self.assertRaisesRegex(Problem, "Use a number"):
                     load()
+
+    def test_the_dots_of_a_lid_have_a_limit(self):
+        """The skin round an eye is worked out as one table, so a large eye is refined less."""
+        from studio import place
+        self.assertEqual(place.refined(100, 210*90, 2.1), 2.2)
+        for wide, tall in ((400, 200), (2, 200), (400, 2)):                     # the largest that sane() lets through in 2,000 dots
+            area = int(wide*2.1+2)*int(tall+wide*1.21+2)
+            with self.subTest(wide=wide, tall=tall):
+                k = place.refined(wide, area, 2.1)
+                self.assertGreaterEqual(k, 1)
+                self.assertLessEqual(area*k*k, place.LID*1.001)
 
     def test_a_large_picture_is_brought_down_to_what_memory_holds(self):
         from studio import places

@@ -110,7 +110,8 @@ def sane(reading, size):
         for k in ("add", "cut", "loose"): lines(f"{path}.{k}", q.get(k, []), 3)
         lines(path+".eyes", q.get("eyes", []), 2)
         for rim in q.get("eyes", []):
-            if np.ptp([p[0] for p in rim]) > .2*max(w, h): raise Problem(path+".eyes", "An eye is a fifth of the picture wide at most. Give the two corners of each one")
+            wide, tall = np.ptp(rim, axis=0)
+            if wide > .2*max(w, h) or tall > .1*max(w, h): raise Problem(path+".eyes", "An eye is a fifth of the picture wide and a tenth of it tall at most. Give the two corners of each one")
         for k, (low, high) in {**NUMBERS, "halo": (0, .25*max(w, h))}.items():
             if k in q: value(f"{path}.{k}", q[k], low, high)
         if q.get("foot") is not None: ok(q["foot"]) or line(path+".foot", q["foot"], 1, 100)
