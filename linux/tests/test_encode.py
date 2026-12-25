@@ -95,6 +95,18 @@ class InterruptedMovies(Fresh):
         self.assertFalse((self.folder / "film.mp4").exists())
         self.assertFalse(list(self.folder.glob(".movie-*")))
 
+    def test_a_movie_that_appears_meanwhile_stays(self):
+        path = self.folder / "film.mp4"
+
+        def frames():
+            yield from moving()
+            path.write_bytes(b"somebody else's")
+
+        with self.assertRaises(FileExistsError):
+            encode.write(path, frames(), FPS, WIDTH, HEIGHT)
+        self.assertEqual(path.read_bytes(), b"somebody else's")
+        self.assertFalse(list(self.folder.glob(".movie-*")))
+
     def test_encoder_closing_early_cannot_publish_even_on_clean_exit(self):
         # Leave a nonempty output but close the input before accepting the frames.
         script = "import sys; open(sys.argv[1], 'wb').write(b'partial')"
@@ -384,6 +396,24 @@ class RealMovies(Fresh):
                     encode.write(path, moving(), FPS, WIDTH, HEIGHT)
                 self.assertFalse(path.exists())
                 self.assertFalse(list(self.folder.glob(".movie-*")))
+
+    def test_the_check_of_a_movie_leaves_standard_input_alone(self):
+        """An FFmpeg behind a script that reads it would wait for ever, or take what is meant for us."""
+        exe = self.folder / "ffmpeg"
+        exe.write_text('#!/bin/sh\ncase "$*" in *framecrc*) while read -r line; do :; done;; esac\n'
+                       f'exec "{encode.ffmpeg()}" "$@"\n')
+        exe.chmod(0o755)
+        path = self.folder / "film.mp4"
+        kept, (ours, writer) = os.dup(0), os.pipe()
+        try:
+            os.dup2(ours, 0)                          # open, and nobody writes
+            with patch.object(encode, "ffmpeg", return_value=str(exe)), patch.object(encode, "STILL", 3):
+                encode.write(path, moving(), FPS, WIDTH, HEIGHT)
+        finally:
+            os.dup2(kept, 0)
+            for end in (kept, ours, writer):
+                os.close(end)
+        self.assertEqual(media.info(path)["frames"], FRAMES)
 
     def test_clean_exit_with_unreadable_movie(self):
         script = "import sys; sys.stdin.buffer.read(); open(sys.argv[1], 'wb').write(b'partial')"

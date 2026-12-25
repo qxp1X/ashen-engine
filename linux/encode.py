@@ -326,7 +326,8 @@ def _verify(path, count, fps, width, height, codec, watch):
     step = dimensions = encoded = None
     mistimed = None
     # These encoders write one packet per frame in presentation order (no B-frames).
-    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as probe:
+    # It reads a file. What stands on our standard input belongs to somebody else, such as an MCP client.
+    with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as probe:
         try:
             watch.follow(probe)
             with _heard(probe) as said, watch:

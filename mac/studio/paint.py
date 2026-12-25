@@ -105,7 +105,9 @@ def pixels(source, notes, name):
     try:
         Image.init()                                        # Pillow stops at a kind it has no reader for, and MPO never has one
         with Image.open(BytesIO(source) if isinstance(source, bytes) else source, formats=[k for k in OPENS if k in Image.OPEN]) as im:
-            if im.size[0]*im.size[1] > WHOLE:               # its header says so. A JPEG can be opened at a half, a quarter or an eighth
+            # Its header says so. A JPEG can be opened at a half, a quarter or an eighth. One of 12000 by 12000 comes in at 6000 and
+            # not at MOST, as that needs all of it open: 144 million dots with four bytes each, besides what is worked out from them.
+            if im.size[0]*im.size[1] > WHOLE:
                 part = next((k for k in (2, 4) if im.size[0]*im.size[1] <= WHOLE*k*k), 8)
                 im.draft(None, (im.size[0]//part, im.size[1]//part))
             if im.size[0]*im.size[1] > WHOLE:
@@ -130,6 +132,9 @@ def pixels(source, notes, name):
             return rows(im, lambda some: np.asarray(some if some.mode == mode else some.convert(mode)), len(mode))
     except Broken:
         raise
+    except Image.DecompressionBombError:                        # Pillow's own limit, met before the size can be asked for
+        notes.append(f"{name} has more than {2*Image.MAX_IMAGE_PIXELS:,} pixels, too many to open. Save it smaller")
+        return None
     except Exception:
         notes.append(f"{name} could not be read and is left out")
         return None
@@ -170,6 +175,11 @@ def grey(a):
     return out
 
 
+def slopes(a, axis):
+    """How much it climbs from dot to dot. A single one has nothing beside it to climb to."""
+    return np.gradient(a, axis=axis) if a.shape[axis] > 1 else np.zeros_like(a)
+
+
 def upside(a):
     """Whether green points down in a normal map. Bumps are heights, and heights cannot curl:
     going right then up must climb as much as going up then right, and only one sign lets it."""
@@ -179,8 +189,8 @@ def upside(a):
     n = a[::step, ::step, :3].astype("f4")/127.5-1
     z = np.maximum(n[..., 2], .2)
     p, q = -n[..., 0]/z, -n[..., 1]/z
-    along = np.gradient(p, axis=0)*-1                 # rows go down and green goes up
-    across = np.gradient(q, axis=1)
+    along = slopes(p, 0)*-1                 # rows go down and green goes up
+    across = slopes(q, 1)
     near = (np.abs(along) < .5) & (np.abs(across) < .5)
     return float((along*across)[near].sum()) < 0
 
@@ -465,7 +475,7 @@ def _normal(q, load):
         for some in strips(*h.shape):
             y = max(some.start-1, 0)                    # a slope needs the rows beside it
             near = h[y:some.stop+1].astype("f4")/255
-            dx, dy = np.gradient(near, axis=1)*h.shape[1]*.01, -np.gradient(near, axis=0)*h.shape[0]*.01
+            dx, dy = slopes(near, 1)*h.shape[1]*.01, -slopes(near, 0)*h.shape[0]*.01
             out[some] = straightened(np.dstack((-dx, -dy, np.ones_like(near))))[some.start-y:some.stop-y]
         return out, False
     flip = q["flip"] == "directx" if q["flip"] else upside(normal)
