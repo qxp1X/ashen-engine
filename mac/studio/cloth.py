@@ -1,4 +1,8 @@
-"""Cloth and strands: particles, lengths, wind and bodies, stepped natively."""
+"""Cloth and strands: particles, lengths, wind and bodies, stepped natively.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: Linux builds Cloth.cpp itself, and links, pins and bodies
+have to fit the particles.
+"""
 import ctypes as ct
 from functools import cache
 from pathlib import Path
@@ -7,6 +11,11 @@ import numpy as np
 from scipy import sparse
 
 from .sculpt import Figure
+
+try:
+    from .native import library                      # linux/lib/studio builds the same C++ files
+except ModuleNotFoundError:
+    library = None
 
 LIBRARY = Path(__file__).resolve().parents[2] / ".build/ashen.dylib"
 PTR = ct.c_void_p
@@ -23,6 +32,8 @@ class _Step(ct.Structure):
 
 @cache
 def _native():
+    if library:
+        return library().ashen_cloth
     if not LIBRARY.exists():
         raise RuntimeError("Cloth needs the Mac renderer. Run ./run.sh setup on an Apple Silicon Mac")
     call = ct.CDLL(str(LIBRARY)).ashen_cloth
@@ -50,11 +61,17 @@ class Cloth:
         self.rest = np.linalg.norm(self.p[self.links[:, 0]]-self.p[self.links[:, 1]], axis=1).astype("f4")
         self.weight, self.lift, self.damping, self.grip, self.gust, self.floor = weight, lift, damping, grip, gust, floor
         self.pins, self.bodies = self.p.copy(), None
+        n = len(self.p)
+        if self.p.shape != (n, 3) or self.freedom.shape != (n,) or any(
+                a.ndim != 2 or a.shape[1] != k or a.max(initial=0) >= max(n, 1) for a, k in ((self.links, 2), (self.faces, 3))):
+            raise ValueError("Cloth takes N points, pairs of them as links, three for a face and one freedom each")
 
     def step(self, time, seconds, *, pins=None, bodies=None, wind=(0, 0, 0), steps=24):
         pins = self.pins if pins is None else np.ascontiguousarray(pins, "f4")
         bodies = np.zeros((0, 8), "f4") if bodies is None else np.ascontiguousarray(bodies, "f4")
-        before = bodies if self.bodies is None else self.bodies
+        if pins.shape != self.p.shape or bodies.ndim != 2 or bodies.shape[1] != 8 or steps < 1:
+            raise ValueError("Give cloth one pin for each point, bodies of eight numbers and at least one step")
+        before = bodies if self.bodies is None or len(self.bodies) != len(bodies) else self.bodies
         at = lambda a: a.ctypes.data
         s = _Step(len(self.p), len(self.links), len(self.faces), len(bodies), at(self.p), at(self.v),
                   at(self.freedom), at(self.pins), at(pins), at(self.links), at(self.rest), at(self.give),

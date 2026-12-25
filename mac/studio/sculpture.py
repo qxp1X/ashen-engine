@@ -6,7 +6,10 @@
 
 A part is made in one of four ways. Named strokes sculpt it (clay.py), `worn` hangs it as cloth on other
 parts, `grow` covers a part in hair or fur, and `eye` sets eyes. `from` starts a part from ready strokes,
-such as a person's body. Lengths are centimetres: x to the right of the front view, y away, z up."""
+such as a person's body. Lengths are centimetres: x to the right of the front view, y away, z up.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: sheets in the best light of the renderer at hand, and numbers that
+are none get a message."""
 import hashlib
 import json
 import re
@@ -23,7 +26,7 @@ from scipy.spatial import cKDTree
 
 from . import bones as bones_, clay as clay_, human, match as match_, rig, strands, whole as whole_
 from .bones import BIND, Bent, Binding, lumps, outer, smooth, told
-from .clay import KEPT, LOOKS, VERBS, VIEWS, Clay, coat, keep, normals, pieces
+from .clay import DETAIL, KEPT, LOOKS, READ, VERBS, VIEWS, Clay, coat, keep, normals, pieces, sane
 from .figures import font
 from .schema import Problem
 from .sculpt import Figure, indices
@@ -33,7 +36,7 @@ HOME, SHIPPED = ROOT/"takes/sculptures", ROOT/"examples/sculptures"
 NAME = r"[a-z0-9][a-z0-9_-]{0,39}"
 READY = {"body": human.body, "suit": human.suit, "shirt": human.shirt, "jeans": human.jeans, "shoes": human.shoes, "teeth": human.teeth}
 GROWN = ("hair", "brows", "lashes", "beard", "fur")
-CODE, FIT = (hashlib.sha1(b"".join(Path(q).read_bytes() for q in made)).hexdigest() for made in ((__file__, *(m.__file__ for m in (bones_, clay_, human, rig, strands)), ROOT/"mac/metal/Clay.cpp"), (match_.__file__,)))      # what is kept is made again when any of these says something else
+CODE, FIT = (hashlib.sha1(b"".join(Path(q).read_bytes() for q in made)).hexdigest() for made in ((__file__, *(m.__file__ for m in (bones_, clay_, human, rig, strands)), ROOT/"mac/metal/Clay.cpp", *READ), (match_.__file__,)))      # what is kept is made again when any of these says something else
 PROBE = np.stack(np.meshgrid(np.linspace(-40, 40, 9), np.linspace(-20, 20, 7), np.linspace(0, 190, 24), indexing="ij"), -1).reshape(-1, 3)      # where a change of shape is looked at to know it again
 PLAIN = {"look", "color", "from", "worn", "slack", "stiff", "gap", "grow", "on", "length", "part", "wave", "sweep", "volume", "count", "lie", "width", "spread", "curl", "bun", "locks", "loose", "drawn", "streaks",
          "eye", "lids", "size", "iris", "gaze", "pupil", "mirror", "roughness", "metalness", "grain", "finest", "coarse", "whole"}
@@ -187,6 +190,8 @@ def strokes(part): return {k: v for k, v in part.items() if isinstance(v, dict) 
 def expand(doc):
     """Every part in full, checked, with people always wearing at least the fitted suit."""
     m = dict(human.MEASURES)
+    try: sane(doc, "sculpture")
+    except ValueError as e: raise Problem("set", str(e)) from None
     for k, v in doc.get("measures", {}).items():
         if k not in m: raise Problem("measures", "Choose "+", ".join(m))
         m[k] = float(np.clip(v, 0, 1.6))
@@ -230,7 +235,7 @@ def lids(name, p):
         {"add": "ball", "at": [0, .06*r, .04*r], "size": [1.24*r, 1.2*r, 1.2*r], "soft": .7*r}, {"cut": "ball", **hole, "soft": .1*r}, {"paint": "#1a1210", "shape": "ball", "at": hole["at"], "size": [q+.13*r for q in hole["size"]], "width": .12*r, "strength": .92}]}
 
 
-def clay(parts, m, fine=1.):
+def clay(parts, m, fine=DETAIL):
     """The parts that have a shape of their own."""
     full = {}
     for n, p in parts.items():
@@ -567,8 +572,9 @@ SIDES = {"front": (0, 0), "right": (90, 0), "back": (180, 0), "left": (-90, 0), 
 
 
 def draw(shot, tile, at=0., lit=True):
+    from .quality import PRESETS
     from .render import render
-    take = render(shot, "preview", dict(at=at, size="hd", quality="cinema", lighting="gi", subframes=8) if lit else dict(at=at, size="hd", quality="film"), "0"*20); return Image.open(take["file"]).convert("RGB").resize((tile, tile), Image.LANCZOS)
+    take = render(shot, "preview", dict(at=at, size="hd", quality="cinema" if "cinema" in PRESETS else "high", lighting="gi", subframes=8) if lit else dict(at=at, size="hd", quality="film"), "0"*20); return Image.open(take["file"]).convert("RGB").resize((tile, tile), Image.LANCZOS)
 
 
 def moving(name, sculpture, do, tile=600):

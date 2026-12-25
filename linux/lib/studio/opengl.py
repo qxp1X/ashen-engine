@@ -1,7 +1,7 @@
 """Connect headless OpenGL and FFmpeg to the shared Studio shot loop. quality.py holds the settings.
 
 Modified 2026-12-24 by qxp1X, unofficial Linux work: export.py settles the movie encoder.
-Modified 2026-12-25 by qxp1X, unofficial Linux work: it draws models from files.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: it draws models from files, and sculptures are made here too.
 """
 from ashen_core.renderer import Renderer
 from encode import stream
@@ -12,7 +12,7 @@ from .quality import CODECS, OPTIONS, feature_report
 
 class OpenGLStudio(Export, HeadlessStudio):
     name = "ashen-opengl"
-    codecs, options, films, models = CODECS, OPTIONS, True, True
+    codecs, options, films, models, sculpts = CODECS, OPTIONS, True, True, True
     custom = "Use ./run.sh shot FILE.py for trusted Python geometry and GLSL hooks. See LINUX.md."
 
     def __init__(self):
