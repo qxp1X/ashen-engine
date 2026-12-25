@@ -6,6 +6,7 @@ linux/main.py puts the pinned FFmpeg on PATH.
 Modified 2026-12-25 by qxp1X, unofficial Linux work: clips that were trimmed without encoding them again, and
 join() names a full disk and leaves no FFmpeg behind after Ctrl-C.
 """
+from itertools import chain, pairwise
 from math import lcm
 from pathlib import Path
 import re
@@ -99,15 +100,33 @@ def frame_index(path):
     return look(path)[:2]
 
 
-def frames(path, width, height, *, at=None, fps=None, gray=False, index=None, crop=None):
-    """Yield pictures as uint8 arrays: every frame, one per `fps` step, or those on screen at the seconds in `at`."""
+def _requests(times, at, lookahead):
+    """Pair each frame number with whether the decoder must keep its pixels."""
+    if at is None:
+        for k in range(len(times)):
+            yield k, False
+        return
+    # A tenth of a millisecond forgives a time rounded just below its frame.
+    wanted = (max(int(np.searchsorted(times, float(t)+1e-4, "right"))-1, 0) for t in at)
+    if not lookahead:
+        # Interactive reels choose the next time only after receiving this frame.
+        for k in wanted:
+            yield k, True
+        return
+    for k, following in pairwise(chain(wanted, (None,))):
+        yield k, k == following
+
+
+def frames(path, width, height, *, at=None, fps=None, gray=False, index=None, crop=None, lookahead=False):
+    """Yield uint8 pictures in order, at `fps`, or at the requested times.
+    Set lookahead only for fixed timelines that can supply the next timestamp early.
+    """
     found,times = frame_index(path) if index is None else index
     if not found["width"]:
         raise RuntimeError("This file has no picture.")
     if at is None and fps is not None:
         at = np.arange(int(np.ceil(found["seconds"]*fps-1e-6)))/fps
-    # A tenth of a millisecond forgives a time rounded just below its frame.
-    wanted = range(len(times)) if at is None else (max(int(np.searchsorted(times, float(t)+1e-4, "right"))-1, 0) for t in at)
+        lookahead = True
     look_like = "out_range=pc,format=yuv444p,extractplanes=y" if gray else "out_range=pc,format=rgb24"
     # Crop after RGB conversion so an odd offset keeps the same chroma as
     # slicing the scaled frame in Python. Only pipe the pixels the film uses.
@@ -128,7 +147,7 @@ def frames(path, width, height, *, at=None, fps=None, gray=False, index=None, cr
             movie.communicate()
 
     try:
-        for k in wanted:
+        for k, keep in _requests(times, at, lookahead):
             if movie is None or not shown<=k<=shown+found["fps"]+1:
                 close()
                 # FFmpeg returns the first frame at or after the seek point.
@@ -145,14 +164,12 @@ def frames(path, width, height, *, at=None, fps=None, gray=False, index=None, cr
                 if movie.stdout.readinto(image) != image.nbytes:
                     raise RuntimeError("FFmpeg could not decode this movie to its end.")
                 shown += 1
-            if at is None:
-                # Sequential readers own the buffer. Never overwrite it.
+            if keep:
+                # Callers can edit a frame before requesting it again.
+                yield image.copy()
+            else:
                 yield image
                 image = None
-            else:
-                # A later request may repeat this frame, even after the caller
-                # edits its copy. Reuse the original buffer for skipped frames.
-                yield image.copy()
     finally:
         close()
 

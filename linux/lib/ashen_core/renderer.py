@@ -423,6 +423,21 @@ def capabilities():
         context.release()
 
 
+def _flip_rows(pixels):
+    """Reverse a contiguous RGB frame in place with at most 256 KiB or one row of scratch."""
+    half = len(pixels) // 2
+    rows = max(1, (256 * 1024) // pixels.strides[0])
+    scratch = np.empty_like(pixels[:min(rows, half)])
+    reverse = pixels[::-1]
+    for start in range(0, half, rows):
+        stop = min(start + rows, half)
+        top, bottom = pixels[start:stop], reverse[start:stop]
+        saved = scratch[:len(top)]
+        saved[:] = top
+        top[:] = bottom
+        bottom[:] = saved
+
+
 def _framebuffer_samples(ctx, target):
     """Read the driver's sample count. ModernGL reports the allocation request."""
     import ctypes
@@ -1759,13 +1774,12 @@ class Renderer:
         self.output.use()
         image.use(3)
         self.post_vao.render(vertices=3)
-        if self._builtin_finish:
-            pixels = np.empty((self.height, self.width, 3), np.uint8)
-            self.output.read_into(pixels, components=3, alignment=1)
-            return pixels
+        pixels = np.empty((self.height, self.width, 3), np.uint8)
+        self.output.read_into(pixels, components=3, alignment=1)
         # A custom post pass can depend on native gl_FragCoord or ndc.
-        raw = self.output.read(components=3, alignment=1)
-        return np.frombuffer(raw, np.uint8).reshape(self.height, self.width, 3)[::-1].copy()
+        if not self._builtin_finish:
+            _flip_rows(pixels)
+        return pixels
 
     def _screen_passes(self, steps, glass=0, background=False):
         ctx = self.ctx

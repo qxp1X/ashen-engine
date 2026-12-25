@@ -197,6 +197,31 @@ class RealMovies(Fresh):
                 finally:
                     shot.frames.close()
 
+    def test_film_hands_off_the_decode_buffer_after_the_last_repeat(self):
+        from studio.film import _Drawn
+        movie = encode.write(self.folder / "clip.mp4", moving(), FPS, WIDTH, HEIGHT)
+        shot = _Drawn({"kind": "movie", "file": movie, "from": 0},
+                      {"size": (WIDTH, HEIGHT), "fps": FPS*2}, [])
+        buffers = []
+        empty = np.empty
+
+        def allocate(*args, **kwargs):
+            array = empty(*args, **kwargs)
+            if array.shape == (HEIGHT, WIDTH, 3):
+                buffers.append(array)
+            return array
+
+        with patch.object(media.np, "empty", allocate):
+            first = shot(0)()
+            self.addCleanup(shot.frames.close)
+            original = first.copy()
+            first[:] = 0
+            second = shot(1)()
+            self.assertIs(second, buffers[-1])
+            np.testing.assert_array_equal(second, original)
+            shot(2)()[:] = 0
+            np.testing.assert_array_equal(second, original)
+
     def test_decode_keeps_frames_independent_and_rejects_short_reads(self):
         movie = encode.write(self.folder / "clip.mp4", moving(), FPS, WIDTH, HEIGHT)
         info, times = media.frame_index(movie)
@@ -237,6 +262,8 @@ class RealMovies(Fresh):
                 # Include times inside frames, backwards seeks and repeated reads.
                 selected = list(media.frames(movie, 64, 36, at=times[indices]+.002, gray=gray))
                 np.testing.assert_array_equal(selected, full[indices])
+                planned = media.frames(movie, 64, 36, at=iter(times[indices]+.002), gray=gray, lookahead=True)
+                np.testing.assert_array_equal(list(planned), full[indices])
 
         with patch.object(media, "look", wraps=media.look) as look:
             reel = Reel(movie)

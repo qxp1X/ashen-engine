@@ -1401,7 +1401,17 @@ class FilmTargets(unittest.TestCase):
                         np.testing.assert_array_equal(r.render(stage.scene, stage.view), reference)
                         self.assertEqual(read.call_count, 1)
 
+    def test_row_flip_preserves_partial_blocks_and_middle_row(self):
+        from ashen_core.renderer import _flip_rows
+        for height in (1, 2, 97, 98):
+            with self.subTest(height=height):
+                pixels = np.arange(height * 1921 * 3, dtype=np.uint8).reshape(height, 1921, 3)
+                expected = pixels[::-1].copy()
+                _flip_rows(pixels)
+                np.testing.assert_array_equal(pixels, expected)
+
     def test_custom_post_keeps_native_coordinates_and_disabled_bloom_input(self):
+        from unittest.mock import patch
         from ashen_core import Renderer
         from studio.direct import shader
         stage = lighting_stage()
@@ -1410,7 +1420,11 @@ class FilmTargets(unittest.TestCase):
                          textureLod(glowMap, uv, 0.0).r, 0.0);
         """})
         with Renderer(96, 54, 128, 1, source=source, bloom=0) as r:
-            pixels = r.render(stage.scene, stage.view)
+            with patch.object(r.output, "read_into", wraps=r.output.read_into) as read:
+                pixels = r.render(stage.scene, stage.view)
+                read.assert_called_once()
+                self.assertIs(read.call_args.args[0], pixels)
+            self.assertTrue(pixels.flags.c_contiguous and pixels.flags.writeable)
             self.assertGreater(pixels[0, :, 0].min(), 250)
             self.assertLess(pixels[-1, :, 0].max(), 5)
             self.assertGreater(pixels[:, :, 1].max(), 100)
@@ -2212,6 +2226,29 @@ void main() {
                 self.assertGreater(row[28], 100)
                 self.assertGreater(row[34] - row[28], 12)
                 self.assertGreater(row[80], 200)
+
+    def test_film_glass_exit_keeps_broad_backdrop_without_stretching_stripes(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+
+        with Renderer(160, 90, 128, 1, subframes=4, bloom=0) as r:
+            def upper_wall(stripe=False):
+                s = Stage(0, 1)
+                s.camera((0,0,0), (0,4,0), 75, near=.025, far=100)
+                s.light(ambient=0, power=0, fog=0, horizon=(0,)*3, zenith=(0,)*3)
+                s.add("box", "#0044ff" if stripe else "#ffffff", (0,4,-50), (100,.1,100), emission=1)
+                if stripe:
+                    # A red stripe just in front of the blue wall fills the top few rows.
+                    s.add("box", "#ff0000", (0,3.94,2.79), (30,.01,.27), emission=1)
+                s.add("box", "#ffffff", (0,0,-4), (8,2,8), transmission=1, roughness=.02)
+                image = r.render(s.scene, s.view, shadows=False)
+                return image[6:12,65:95].mean(axis=(0, 1))
+
+            # These rays leave the top of the picture before reaching the wall.
+            self.assertGreater(upper_wall()[0], 190)
+            stripe = upper_wall(stripe=True)
+            self.assertLess(stripe[0], 5)
+            self.assertGreater(stripe[2], 190)
 
     def test_glass_path_ends_at_opaque_surface(self):
         from ashen_core import Renderer
