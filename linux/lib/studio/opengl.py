@@ -1,19 +1,19 @@
 """Connect headless OpenGL and FFmpeg to the shared Studio shot loop. quality.py holds the settings.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: it draws sculptures.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: it draws sculptures, and export.py settles the movie encoder.
 """
 from ashen_core.renderer import Renderer
 from encode import stream
+from .export import Export
 from .headless import HeadlessStudio
-from .quality import CODECS, OPTIONS, feature_report, resolve
+from .quality import CODECS, OPTIONS, feature_report
 
 
-class OpenGLStudio(HeadlessStudio):
+class OpenGLStudio(Export, HeadlessStudio):
     name = "ashen-opengl"
     models = Renderer.supports_models
     codecs, options, films, sculpts = CODECS, OPTIONS, True, True
     custom = "Use ./run.sh shot FILE.py for trusted Python geometry and GLSL hooks. See LINUX.md."
-    resolve = staticmethod(resolve)
 
     def __init__(self):
         super().__init__(Renderer, stream)
