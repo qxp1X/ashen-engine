@@ -79,12 +79,39 @@ class Copies(files.Bench):
             np.testing.assert_allclose(there, look, atol=1)
         self.assertEqual((len(models.load("copies").parts), len(models.load("copies").meshes)), (18, 2))
 
+    @staticmethod
+    def morphs(g, mesh):
+        for part in g.root["meshes"][mesh]["primitives"]:
+            part["targets"] = [dict(POSITION=g.rows([(0, 0, 0), (0, 0, 0), (.8, .9, 0), (0, 0, 0)]))]
+        g.root["meshes"][mesh]["weights"] = [.7]
+
+    def test_a_face_shape_is_laid_once_for_all_copies_and_the_time_is_looked_at(self):
+        """A file of two kilobytes can ask for 65,536 copies of four million points. Laying them out took an hour without a look at the time."""
+        from studio import models
+        from studio.found import Broken, budget
+        self.stage(scene(True, change=self.morphs), name="copies.glb")
+        self.stage(scene(False, change=self.morphs), name="nodes.glb")
+        made = models.load("copies")
+        np.testing.assert_allclose(np.sort(made.points(.5), axis=0), np.sort(models.load("nodes").points(.5), axis=0), atol=1e-5)
+        parts, nodes = made.at(.5)
+        laid = []
+        class Counted(tuple):
+            def __iter__(self):
+                laid.append(1)
+                return super().__iter__()
+        for mesh in {id(m): m for _, m, _ in parts}.values():
+            mesh.amounts = Counted(mesh.amounts)
+        with patch.object(made, "at", lambda *_: (parts, nodes)):
+            made.points(.5)
+            self.assertEqual((len(parts), len(laid)), (6, 2))    # two surfaces, three copies
+            with budget:
+                budget.until = 0
+                with self.assertRaisesRegex(Broken, "takes too long"):
+                    made.points(.5)
+
     def test_copies_of_a_shape_that_changes(self):
         """A face shape bends every copy alike. That can be drawn, so all of them are there."""
-        def morphs(g, mesh):
-            for part in g.root["meshes"][mesh]["primitives"]:
-                part["targets"] = [dict(POSITION=g.rows([(0, 0, 0), (0, 0, 0), (.8, .9, 0), (0, 0, 0)]))]
-            g.root["meshes"][mesh]["weights"] = [.7]
+        morphs = self.morphs
         from studio import models
         looks = [self.draw(self.stage(scene(copies, copies, change=change), .5, name=name))
                  for copies, change, name in ((False, morphs, "nodes.glb"), (True, morphs, "copies.glb"), (True, None, "plain.glb"))]

@@ -860,19 +860,22 @@ class Model:
 
     def points(self, t=0., clip=None, most=60000):
         """Many points of the whole model in metres, where the GPU will draw them."""
-        out = []
+        out, laid = [], {}                          # the face shapes of a mesh are laid once for all its copies
         parts, _ = self.at(t, clip)
         for (_, mesh, M), q in zip(parts, self.parts):
+            budget.spend()
             rest = getattr(mesh, "rest", mesh)
             pick = slice(None, None, max(1, len(rest.positions)*len(parts)//most))
             p = rest.positions[pick]
             if isinstance(mesh, Moved):
                 if mesh.amounts:
-                    whole = rest.positions.copy()
-                    for first, count, w in mesh.amounts:
-                        row = mesh.shapes[first:first+count]
-                        whole[row["at"]] += w*row["p"]
-                    p = whole[pick]
+                    if id(mesh) not in laid:
+                        whole = rest.positions.copy()
+                        for first, count, w in mesh.amounts:
+                            row = mesh.shapes[first:first+count]
+                            whole[row["at"]] += w*row["p"]
+                        laid[id(mesh)] = whole[pick].copy()
+                    p = laid[id(mesh)]
                 if mesh.bones is not None:
                     p = bent(p, mesh.skin[pick], mesh.bones)
             out.append(p @ M[:3, :3].T+M[:3, 3])
