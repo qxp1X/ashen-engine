@@ -399,7 +399,10 @@ class Lines(unittest.TestCase):
                 if words[2] == "describe":
                     status, said = run(words[2:])
                     self.assertEqual(status, 0, said)
-                    self.assertNotIn("asked", json.loads(said))
+                    if " " in words[-1]:                                   # the chapter on asking shows a question
+                        self.assertTrue(json.loads(said)["answers"])
+                    else:
+                        self.assertNotIn("asked", json.loads(said))
                     continue
                 if words[2] in ("preview", "board", "render") and {"--patch"} & {*words} and "figure" not in line and "sculpture" not in line:
                     plans += 1                                             # the scene itself is checked too
