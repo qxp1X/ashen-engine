@@ -101,7 +101,7 @@ class Shelf:
 def pixels(source, notes, name):
     """A picture as rows of 8-bit L, RGB or RGBA, or None."""
     try:
-        Image.init()                                        # until then Pillow knows PNG and JPEG and stumbles over the rest
+        Image.init()                                        # Pillow stops at a kind it has no reader for, and MPO never has one
         with Image.open(BytesIO(source) if isinstance(source, bytes) else source, formats=[k for k in OPENS if k in Image.OPEN]) as im:
             if im.size[0]*im.size[1] > WHOLE:               # its header says so. A JPEG can be opened at a half, a quarter or an eighth
                 part = next((k for k in (2, 4) if im.size[0]*im.size[1] <= WHOLE*k*k), 8)
