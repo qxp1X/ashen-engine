@@ -127,6 +127,7 @@ class ImportedModels(unittest.TestCase):
         ext = "EXT_mesh_gpu_instancing"
         attrs = {"TRANSLATION": doc["animations"][0]["samplers"][0]["output"]}
         node["extensions"] = {ext: dict(attributes=attrs)}
+        doc["extensionsRequired"] = [ext]                # where it is not, one copy opens with a note: test_model_copies.py
         with self.assertRaisesRegex(gltf.Broken, "skinned"):
             gltf.read(json.dumps(doc).encode(), path)
         del node["skin"], doc["animations"]

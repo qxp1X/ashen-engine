@@ -1,0 +1,119 @@
+"""Copies that a glTF file asks for with EXT_mesh_gpu_instancing: drawn like as many nodes, in every way a file may ask,
+and what they may cost.
+
+Added 2026-12-25 by qxp1X, unofficial Linux work.
+"""
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+import test_model_files as files
+from test_model_files import Glb, bar, quarters, wall, written
+
+COPIES = "EXT_mesh_gpu_instancing"
+PLACES = [(-1.2, 0, 0), (.1, .4, .3), (1.3, .2, 0)]
+TURNS = [(0, 0, 0, 1), (0, 0, np.sin(.3), np.cos(.3)), (0, np.sin(.4), 0, np.cos(.4))]
+SIZES = [(.4, .4, .4), (.5, .3, 1), (-.4, .5, .4)]        # the last one is mirrored
+
+
+def scene(copies, needed=False, nodes=1, moved=True, change=None):
+    """Three walls on a node that slides and turns, as copies or as three nodes, so often as `nodes` says."""
+    g = Glb()
+    g.add("materials", name="Wall", pbrMetallicRoughness=dict(baseColorTexture=g.picture(quarters()), metallicFactor=0, roughnessFactor=1))
+    mesh = g.mesh(*wall(), 0)
+    g.root["meshes"][mesh]["primitives"].append(dict(g.root["meshes"][mesh]["primitives"][0], attributes=dict(g.root["meshes"][mesh]["primitives"][0]["attributes"], POSITION=g.rows(np.array(wall()[0])*(.2, .2, 1)+(0, 2.1, 0)))))
+    if change:
+        change(g, mesh)
+    has = dict(TRANSLATION=g.rows(PLACES), ROTATION=g.rows(TURNS), SCALE=g.rows(SIZES))
+    above = g.node(name="Above")
+    under = []
+    for k in range(nodes):
+        place = dict(name=f"Set{k}", translation=[0, .7*k, 0], scale=[1, 1-.3*k, 1])
+        if copies:
+            under.append(g.node(False, mesh=mesh, **place, extensions={COPIES: dict(attributes=has)}))
+        else:
+            each = [g.node(False, mesh=mesh, translation=list(map(float, t)), rotation=list(map(float, np.float32(q))), scale=list(map(float, np.float32(s)))) for t, q, s in zip(np.float32(PLACES), TURNS, SIZES)]
+            under.append(g.node(False, **place, children=each))
+    g.root["nodes"][above]["children"] = under
+    if copies:
+        g.root["extensionsUsed"] = [COPIES]
+        if needed:
+            g.root["extensionsRequired"] = [COPIES]
+    if moved:
+        g.add("animations", name="Slide", channels=[dict(sampler=k, target=dict(node=above, path=way)) for k, way in enumerate(("translation", "rotation"))],
+              samplers=[dict(input=g.rows([0., 1.]), output=g.rows(rows)) for rows in ([(0, 0, 0), (.6, .3, 0)], [(0, 0, 0, 1), (0, 0, np.sin(.4), np.cos(.4))])])
+    return g
+
+
+class Copies(files.Bench):
+    def rows_and_picture(self, glb, name, t):
+        from studio.flatten import flatten
+        stage = self.stage(glb, t, name=name)
+        return flatten(stage.scene, optics=True)[0], self.draw(stage)
+
+    def test_copies_are_drawn_like_nodes_in_every_way_a_file_may_ask(self):
+        """As .glb and as .gltf, required and optional, under a node that slides and turns."""
+        for t in (0, .5):
+            rows, look = self.rows_and_picture(scene(False), "nodes.glb", t)
+            self.assertGreater(np.ptp(look, axis=(0, 1)).min(), 60)
+            for needed in (False, True):
+                data = scene(True, needed).data()
+                for end, file in ((".glb", data), (".gltf", written(data))):
+                    with self.subTest(end, needed=needed, t=t):
+                        got, there = self.rows_and_picture(file, f"copies{int(needed)}{end}", t)
+                        np.testing.assert_allclose(np.sort(got, 0), np.sort(rows, 0), atol=2e-5)
+                        np.testing.assert_allclose(there, look, atol=1)
+        from studio import models
+        made = models.load("copies1")
+        self.assertEqual((len(made.parts), len(made.meshes), made.triangles, made.meta["notes"]), (6, 2, 12, []))
+
+    def test_one_list_that_many_nodes_use(self):
+        """Every node lays the same copies its own way."""
+        from studio import models
+        for t in (0, .5):
+            _, look = self.rows_and_picture(scene(False, nodes=3), "nodes.glb", t)
+            _, there = self.rows_and_picture(scene(True, nodes=3), "copies.glb", t)
+            np.testing.assert_allclose(there, look, atol=1)
+        self.assertEqual((len(models.load("copies").parts), len(models.load("copies").meshes)), (18, 2))
+
+    def test_copies_of_a_shape_that_changes(self):
+        """A face shape bends every copy alike. That can be drawn, so all of them are there."""
+        def morphs(g, mesh):
+            for part in g.root["meshes"][mesh]["primitives"]:
+                part["targets"] = [dict(POSITION=g.rows([(0, 0, 0), (0, 0, 0), (.8, .9, 0), (0, 0, 0)]))]
+            g.root["meshes"][mesh]["weights"] = [.7]
+        from studio import models
+        looks = [self.draw(self.stage(scene(copies, copies, change=change), .5, name=name))
+                 for copies, change, name in ((False, morphs, "nodes.glb"), (True, morphs, "copies.glb"), (True, None, "plain.glb"))]
+        np.testing.assert_allclose(looks[1], looks[0], atol=1)
+        self.assertGreater(np.abs(looks[1]-looks[2]).max(), 60)
+        made = models.load("copies")
+        self.assertEqual((len(made.parts), {p["bent"] for p in made.parts}, made.meta["notes"]), (6, {True}, []))
+
+    def bones(self, needed=False):
+        g = bar()
+        g.root["nodes"][0]["extensions"] = {COPIES: dict(attributes=dict(TRANSLATION=g.rows(PLACES)))}
+        g.root["extensionsUsed"] = [COPIES]
+        if needed:
+            g.root["extensionsRequired"] = [COPIES]
+        return g
+
+    def test_a_shape_that_bones_bend_opens_once_with_a_note(self):
+        """Its bones say where it stands. A file that can do without the copies opens, and is not read again every time."""
+        from studio import models
+        alone, copies = (self.draw(self.stage(g, .5, name=name)) for g, name in ((bar(), "alone.glb"), (self.bones(), "bar.glb")))
+        np.testing.assert_array_equal(copies, alone)
+        name, saved = models.take_in(self.folder/"bar.glb")
+        self.assertEqual((len(saved["meta"]["parts"]), len(saved["meta"]["notes"])), (1, 1))
+        self.assertRegex(saved["meta"]["notes"][0], "skinned mesh .* every copy as its own object. Only one of each is here$")
+        with patch.object(models.model_, "read", side_effect=AssertionError("read again")):
+            models.take_in(self.folder/"bar.glb")
+
+    def test_a_shape_that_bones_bend_is_refused_where_the_copies_are_required(self):
+        from studio import models
+        from studio.schema import Problem
+        data = self.bones(True).data()
+        for end, file in ((".glb", data), (".gltf", written(data))):
+            with self.subTest(end), self.assertRaisesRegex(Problem, "skinned mesh in this file bends with bones and is repeated .* with every copy as its own object$"):
+                models.take_in(self.file(file, "bar"+end))

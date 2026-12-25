@@ -3,6 +3,7 @@ about a material that cannot be drawn as the file asks. Every model here is made
 
 Added 2026-12-25 by qxp1X, unofficial Linux work.
 """
+import base64
 from io import BytesIO
 import json
 from pathlib import Path
@@ -80,6 +81,14 @@ class Glb:
 def pack(text, body):
     text += b" "*(-len(text) % 4)
     return struct.pack("<4sII", b"glTF", 2, 28+len(text)+len(body))+struct.pack("<I4s", len(text), b"JSON")+text+struct.pack("<I4s", len(body), b"BIN\0")+body
+
+
+def written(data):
+    """A .glb file as a .gltf one that carries its numbers as text."""
+    size = struct.unpack_from("<I", data, 12)[0]
+    root = json.loads(data[20:20+size])
+    root["buffers"][0]["uri"] = "data:application/octet-stream;base64,"+base64.b64encode(data[28+size:]).decode()
+    return json.dumps(root).encode()
 
 
 def wall(wide=2., tall=2.):
@@ -211,7 +220,6 @@ class Files(Bench):
         g = self.covered(pictures={"baseColorTexture": quarters()})
         g.data()
         plain, made = self.rows_of(g)
-        import base64
         inside = json.loads(json.dumps(g.root))
         inside["buffers"][0]["uri"] = "data:application/octet-stream;base64,"+base64.b64encode(bytes(g.bin)).decode()
         rows, there = self.rows_of(json.dumps(inside).encode(), "inside.gltf")
@@ -552,7 +560,6 @@ class Hostile(Bench):
             "lights_that_are_a_word": (changed(good, "extensions", to={"KHR_lights_punctual": "x"}), "drawn"),
         }
         wide = lambda n: b"\x89PNG\r\n\x1a\n"+self.chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0))+self.chunk(b"IDAT", zlib.compress(bytes(1000)))+self.chunk(b"IEND", b"")
-        import base64
         for n in (30000, 1 << 30):                       # a gigabyte or an exabyte from a hundred bytes
             cases[f"a_picture_{n}_wide"] = changed(good, "images", 0, to={"uri": "data:image/png;base64,"+base64.b64encode(wide(n)).decode()}), "drawn"
         # One million points that ten thousand shapes use, one after another.

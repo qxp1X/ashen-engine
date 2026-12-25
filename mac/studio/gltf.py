@@ -23,6 +23,7 @@ DRAWN = {4: "triangles", 5: "strip", 6: "fan"}
 MOST = 1 << 22, 1 << 28                             # rows of a list that states nothing but its length, and numbers in all such lists
 AGAIN = "Export it again where it was made, or in Blender, "
 INSTANCES = "EXT_mesh_gpu_instancing"
+BENDS = "bends with bones and is repeated with GPU instancing. "+AGAIN+"with every copy as its own object"
 CLOSED = {                                          # what a file may need that Ashen does not open, and what to do
     "KHR_draco_mesh_compression": "Its shapes are packed with Draco. "+AGAIN+"with Compression turned off",
     "EXT_meshopt_compression": "Its shapes are packed with meshopt. "+AGAIN+"without compression",
@@ -550,8 +551,6 @@ def look(file, key, shelf):
 
 def instances(file, node, notes):
     """Read mesh-local transforms. Children of the node are not instanced."""
-    if "skin" in node:
-        raise Broken("This file instances a skinned mesh. "+AGAIN+"with each copy as its own object")
     attributes = node["extensions"][INSTANCES]["attributes"]
     if not isinstance(attributes, dict) or not attributes:
         raise Broken("A set of mesh instances has no attributes")
@@ -641,16 +640,22 @@ def read(data, path):
             raise Broken("The file is damaged: a skin has too few numbers")
         skins[k] = joints, binds
     holders, skipped, copies = {}, {}, {}
-    total = 0
+    total, bends = 0, False
     for i, node in enumerate(nodes):
         if "mesh" in node and i in seen:
-            if INSTANCES in node.get("extensions", {}):
+            if INSTANCES in node.get("extensions", {}) and "skin" in node:
+                if INSTANCES in file.root.get("extensionsRequired", ()):
+                    raise Broken("A skinned mesh in this file "+BENDS)
+                bends = True                            # it stands where its bones are, so one is shown
+            elif INSTANCES in node.get("extensions", {}):
                 copies[i] = instances(file, node, notes)
                 # Reusing one accessor across nodes must not bypass the row budget.
                 total += copies[i][0]*len(file.one("meshes", node["mesh"])["primitives"])
                 if total > MOST[0]:
                     raise Broken("Too many mesh instances to draw. Split this model into smaller files")
             holders.setdefault((whole(node["mesh"]), node.get("skin"), tuple(channels.get(i, ()))), []).append(i)
+    if bends:                                           # begins otherwise than the note of older imports, which models.py reads again
+        notes.append("A skinned mesh in this file "+BENDS+". Only one of each is here")
     drawn = []
     for (k, skin, own), where in holders.items():
         mesh = file.one("meshes", k)
