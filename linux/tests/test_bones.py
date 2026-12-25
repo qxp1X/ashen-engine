@@ -117,6 +117,22 @@ class Bones(unittest.TestCase):
                                        np.tile((0, 0, shown), (len(rows), 1)), atol=1e-6)
             self.assertEqual(flatten(scene)[0][:, 11].min(), 0)
 
+    def test_shared_vertices_give_the_same_rows_as_their_corners(self):
+        from copy import copy
+        from studio.flatten import flatten
+        rest = tube()[0]
+        rest.surface[::3, 5] = -12
+        loose = copy(rest)
+        loose.positions, loose.normals, loose.surface, loose.corners = *(a[rest.corners] for a in (rest.positions, rest.normals, rest.surface)), None
+        place = dict(pos=(1.3, -.2, 7), rot=(10, 20, 30), scale=1.7)
+        for options in (dict(optics=True), dict(optics=True, local=True), dict()):
+            one, all_ = (flatten(scene(mesh, **place).scene, **options)[0] for mesh in (rest, loose))
+            self.assertEqual(one.tobytes(), all_.tobytes())
+        rest.corners = rest.corners.copy()
+        rest.corners[7] = len(rest.positions)
+        with self.assertRaises(IndexError):
+            flatten(scene(rest).scene)
+
     def test_an_eye_of_a_sculpture_has_a_pupil_and_a_white(self):
         from studio.direct import Stage
         from studio.flatten import flatten
@@ -203,8 +219,8 @@ class Bones(unittest.TestCase):
                     self.assertNotIn(parts[name].strip(), text)
                 if not defines["ASHEN_PAINT"]:  # those with pictures count their triangles in another way
                     said.update(text.encode())
-        # The programs of embw_l0x's commit bfce0f0. This number changes only together with the pictures that everything is compared with.
-        self.assertEqual(said.hexdigest()[:32], "a93da0cf5cb767875b0dabde4fa8502c")
+        # The programs of embw_l0x's commit aa6501ec. This number changes only together with the pictures that everything is compared with.
+        self.assertEqual(said.hexdigest()[:32], "7dd5d42a6ada87f33e56e7de0e09ba9b")
         lines = np.stack((np.zeros((9, 5)), np.linspace(-8, 8, 9)[:, None]+np.zeros(5), np.tile(np.linspace(-9, 9, 5), (9, 1))), 2)
         for hair in (False, True):
             s = Stage(0, 1)

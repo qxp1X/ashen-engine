@@ -6,7 +6,7 @@ albedo, finish, reflection, emission and tag. A swarm becomes one copy after
 another.
 
 Modified 2026-12-25 by qxp1X, unofficial Linux work: sculptures arrive bent by their bones, with their eyes, cloth
-and hair in the kinds that OpenGL shades.
+and hair in the kinds that OpenGL shades. A vertex that several triangles share is worked out once as a whole row.
 """
 from copy import copy
 
@@ -161,7 +161,15 @@ def flatten(scene, shadows=True, local=False, optics=False):
             continue
         end = start + size
         chunk = vertices[start:end]
-        if hasattr(item, "records"):
+        shared = order is not None and not hasattr(item, "records") and len(order) > len(mesh.positions)
+        if shared:
+            _normalize(vertices[pending:start, 3:6])
+            pending = end
+            corners_, chunk, pick = chunk, np.empty((len(mesh.positions), width), "f4"), slice(None)
+            _single(chunk, item, pick, optics)
+            with np.errstate(invalid="ignore"):  # a vertex without a triangle may have no normal
+                _normalize(chunk[:, 3:6])
+        elif hasattr(item, "records"):
             # Normalize consecutive single objects together. A swarm already
             # normalizes its directions while they are contiguous in cache.
             _normalize(vertices[pending:start, 3:6])
@@ -178,6 +186,10 @@ def flatten(scene, shadows=True, local=False, optics=False):
             chunk[:, 11] = 2+np.asarray(mesh.smoke, "f4")[pick]
         if local:
             chunk.reshape(count, -1, width)[..., -3:] = mesh.positions[pick]
+        if shared:
+            if np.max(order) >= len(chunk) or np.min(order) < 0:
+                raise IndexError("A triangle names a vertex that its mesh does not have")
+            np.take(chunk, order, axis=0, out=corners_, mode="clip")  # nothing to clip. The other modes copy twice
         start = end
     _normalize(vertices[pending:, 3:6])
     casters = None

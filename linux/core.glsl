@@ -1467,7 +1467,8 @@ void flesh(inout vec3 base, inout vec3 n, vec3 v, vec3 p, vec3 rest, vec3 finish
 //// lives
     if (finish.z < -8.5 && finish.z > -9.6) {
         // Light enters at one place and leaves at another, red the furthest.
-        const vec3 soft = vec3(.36, .20, .14);
+        // Under a wide light close by, whose shadows are coarse, less of it goes round, or it draws lines behind the edge of a shadow.
+        vec3 soft = vec3(.36, .20, .14) * (spread > 0.0 ? .3 : 1.0);
         vec3 shine = vec3(0.0), scattered = saturate((nl + soft) / (1.0 + soft)) / (1.0 + soft);
         float ns = saturate(dot(skin_.shining, light)), nv = max(dot(n, v), .02);
         nh = saturate(dot(skin_.shining, h));
