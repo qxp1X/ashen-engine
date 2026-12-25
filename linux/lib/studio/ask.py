@@ -690,9 +690,11 @@ def answer(entry, backend, words, value=None):
     elif needs := next((what for name, what in YOURS.items() if name in out.get("example", "")), None):
         out["needs"] = needs
     if entry.read:
-        out["read"] = entry.read
+        out["read"] = "PICTURES.md" if entry.key == "bring" and value else entry.read
     if away:
         out["on_linux"] = away
+    elif entry.key == "bring" and value == "place":
+        out["on_linux"] = "Nothing here finds people and things in a picture by itself, as a Mac does. Draw round each one that stands in front."
     return out
 
 

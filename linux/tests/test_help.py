@@ -290,7 +290,8 @@ class Knowledge(unittest.TestCase):
             for kind in (Less, More):
                 one = next(a for a in ask.ask(question, backend=kind())["answers"] if a["name"] == "agent "+key)
                 self.assertEqual("try" in one, kind is More, question)
-                self.assertEqual("on_linux" in one, kind is Less, question)
+                self.assertEqual("does not draw" in one.get("on_linux", ""), kind is Less, question)
+                self.assertEqual("Draw round" in one.get("on_linux", ""), kind is More and key == "bring", question)
         self.assertIn("try", ask.ask("load a blender model", backend=Less())["answers"][0])
 
     def test_what_needs_a_mac_says_so_and_what_comes_closest(self):
