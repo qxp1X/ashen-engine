@@ -1071,12 +1071,14 @@ class Renderer:
                         # carry the flat row index without disturbing UVs.
                         vertices[start:end, 14] = palette[id(paint)][0]
                 start = end
-            # Adjacent opaque parts can share a draw even with different transforms
-            # and tints. Alpha coverage uses gl_PrimitiveID, so keep its boundaries.
+            # MASK compares a cutoff and translucent coverage uses the global
+            # triangle index. Only legacy cutouts seed coverage with gl_PrimitiveID,
+            # which starts over on every draw. Keep custom draws separate too.
             keys = np.full(len(paints), -1, dtype=int)
             for k, paint in enumerate(paints):
                 if paint is not None:
-                    merge = self._batch_paint and not paint.veil and k > 0 and paint is paints[k-1]
+                    merge = (self._batch_paint and k > 0 and paint is paints[k-1]
+                             and (paint.veil != 1 or paint.cutoff >= 0))
                     keys[k] = keys[k-1] if merge else k
                     if id(paint) in palette:
                         keys[k] = palette[id(paint)][1]

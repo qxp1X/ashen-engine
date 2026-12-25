@@ -104,3 +104,32 @@ class SwarmPacking(unittest.TestCase):
         stage.add("box", scale=(.2,.25,.3))
         rows, _ = flatten(stage.scene, optics=True)
         np.testing.assert_allclose(np.linalg.norm(rows[:, 3:6], axis=1), 1, atol=1e-6)
+
+    def test_repeated_painted_parts_keep_transform_precision_and_order(self):
+        from ashen_core.scene import Instance
+        from studio import flatten
+        from studio.scene import Surface
+        from studio.swarm import Swarm, turns
+        rng = np.random.default_rng(42)
+        material = Surface("#54a6af", emission=.2, tag=17)
+        mesh = SimpleNamespace(positions=rng.normal(size=(4,3)).astype("f4"),
+                               normals=rng.normal(size=(4,3)).astype("f4"),
+                               corners=np.array([0,1,2,2,3,0]), paint=object())
+        items = []
+        for i in range(15):
+            turn = turns([1,2,3], i*.31) @ np.diag([.2, -1.2, 3])
+            pos = rng.normal(size=3) + [128.000001,0,0]
+            if i == 6:
+                items.append(Swarm(mesh, [[0,1,2],[3,4,5]]))
+            if i == 11:
+                turn = turn.astype("f4")
+            items.append(Instance(mesh, material if i != 9 else Surface("#ff4400"), pos, turn, i not in (3,4)))
+        scene = SimpleNamespace(objects=items)
+        with patch.object(flatten, "BATCH", 13):
+            with patch.object(mesh, "paint", None):
+                expected = flatten.flatten(scene, local=True, optics=True)
+            with patch.object(flatten, "_copies", wraps=flatten._copies) as copies:
+                actual = flatten.flatten(scene, local=True, optics=True)
+                self.assertGreater(copies.call_count, 1)
+            for left, right in zip(actual, expected):
+                np.testing.assert_array_equal(left, right)
