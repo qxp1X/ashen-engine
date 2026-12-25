@@ -1,6 +1,7 @@
 """Checks for bodies that bend by their bones, drawn by renderers whose GPU does not bend them.
 
 Added 2026-12-24 by qxp1X, unofficial Linux work.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: the skin, cloth, eyes and hair of sculptures.
 """
 import unittest
 from unittest.mock import Mock, patch
@@ -107,11 +108,12 @@ class Bones(unittest.TestCase):
         np.testing.assert_array_equal(casters, rows[:, :3])
         np.testing.assert_allclose(rows[:, 6:12], np.tile(np.array([.8, .3, .1, .57, 0, 0], "f4"), (len(rows), 1)))
 
-        # OpenGL knows the kinds of a character (-5) and of a picture (-8), but not those of a sculpture. Warp knows none.
-        for kind, kept in ((-5, True), (-8, True), (-9, False)):
+        # OpenGL knows the kinds of a character (-5) and of a picture (-8), and shades those of a sculpture (from -9 on) as
+        # the same thing of a character. Warp knows none.
+        for kind, shown in ((-5, -5), (-8, -8), (-9, -1), (-9.3, -2), (-12, -5)):
             rest.surface[:, 5] = kind
             np.testing.assert_allclose(flatten(scene, optics=True)[0][:, 9:12],
-                                       np.tile((0, 0, kind) if kept else (.57, 0, 0), (len(rows), 1)), atol=1e-6)
+                                       np.tile((0, 0, shown), (len(rows), 1)), atol=1e-6)
             self.assertEqual(flatten(scene)[0][:, 11].min(), 0)
 
     def test_an_eye_of_a_sculpture_has_a_pupil_and_a_white(self):
@@ -124,14 +126,38 @@ class Bones(unittest.TestCase):
         stage = Stage(0, 1)
         stage.add(Figure(points, points+1, surface, np.arange(4, dtype="u4")[[0, 1, 2, 3, 2, 1]]))
         kept = surface.copy()
-        for optics in (False, True):  # Warp, then OpenGL
-            rows = flatten(stage.scene, optics=optics)[0]
-            self.assertLess(rows[0, 6:9].max(), .01)
-            np.testing.assert_allclose(rows[1, 6:9], (.1, .3, .5), atol=1e-6)
-            self.assertGreater(rows[2, 6:9].min(), .4)
-            np.testing.assert_allclose(rows[:3, 9:12], np.tile((.57, 0, 0), (3, 1)), atol=1e-6)
-            np.testing.assert_allclose(rows[3, 9:12], (0, 0, -5) if optics else (.57, 0, 0), atol=1e-6)
+        rows = flatten(stage.scene)[0]  # Warp has them in the colours of the points
+        self.assertLess(rows[0, 6:9].max(), .01)
+        np.testing.assert_allclose(rows[1, 6:9], (.1, .3, .5), atol=1e-6)
+        self.assertGreater(rows[2, 6:9].min(), .4)
+        np.testing.assert_allclose(rows[:4, 9:12], np.tile((.57, 0, 0), (4, 1)), atol=1e-6)
+        rows = flatten(stage.scene, optics=True)[0]  # OpenGL draws them itself, from the place on the iris
+        np.testing.assert_allclose(rows[:4, 6:9], surface[:4, :3], atol=1e-6)
+        np.testing.assert_allclose(rows[:4, 9:12], [(0, 0, -4), (.6, 0, -4), (1.5, 0, -4), (0, 0, -5)], atol=1e-6)
         np.testing.assert_array_equal(surface, kept)  # the next frame starts from the same sculpture
+
+    def test_a_hair_turns_to_the_eye_and_is_no_row_of_dots(self):
+        """Hairs far thinner than a pixel, seen on their edge."""
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        from studio.flatten import flatten
+        from studio.strands import ribbons
+        n = 40
+        high = np.linspace(-9, 9, 9)
+        lines = np.stack((np.zeros((n, 9)), np.linspace(-8, 8, n)[:, None]+.1*high, np.tile(high, (n, 1))), 2)
+        hair = ribbons(lines, .02, np.tile((.8, .1, .05), (n, 1)))
+        s = Stage(0, 1)
+        s.camera((1, 0, 0), (0, 0, 0), 12)
+        s.light((1, -.3, .2), 2, ambient=.3, fog=0)
+        s.add(hair, scale=2)
+        rows = flatten(s.scene, optics=True)[0]
+        np.testing.assert_allclose(abs(rows[:, 10]).max(), .0002, rtol=.02)  # half its width in metres, twice as large
+        np.testing.assert_allclose(abs(rows[:, 4:6]@(.1, 1))/1.01**.5, 1, atol=1e-5)  # the way it runs
+        with Renderer(160, 160, samples=4) as r:
+            seen = np.asarray(r.render(s.scene, s.view, shadows=False))[..., :3].astype(int)
+        red = seen[..., 0]-seen[..., 2] > 20  # against a blue sky
+        crossed = (np.diff(red.astype(int), axis=1) > 0).sum(1)
+        self.assertGreater(np.median(crossed), 15)  # a row of the picture meets most of the hairs in view
 
 
 if __name__ == "__main__":

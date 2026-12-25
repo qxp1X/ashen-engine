@@ -7,7 +7,8 @@ another.
 
 Modified 2026-12-24 by qxp1X, unofficial Linux work: bodies with bones arrive bent, and
 sculptures in plain materials.
-Modified 2026-12-25 by qxp1X, unofficial Linux work: models from files arrive bent too.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: models from files arrive bent too, and
+OpenGL shades the skin, cloth, eyes and hair of a sculpture.
 """
 from copy import copy
 
@@ -81,15 +82,39 @@ def _swarm(chunk, item, pick, optics):
         copies[..., 15] = r[:, None, 27]
 
 
-def _bent(item):
+def _known(surface):
+    """A sculpture's kinds as those of a character, which core.glsl shades: skin, lip, eye and cloth. Hair stays -11."""
+    out = np.array(surface, "f4")
+    kind = out[:, 5]
+    for low, high, new in ((-9.15, -8.5, -1), (-9.5, -9.15, -2), (-10.5, -9.5, EYE), (-12.5, -11.9, -5), (-11.9, -10.5, -11)):
+        out[(kind >= low) & (kind < high), 5] = new
+    return out
+
+
+def _strands(chunk, item, pick):
+    """Hairs in the scene: two corners across each, along it as the normal, and half its width with a sign.
+
+    The vertex shader finds the middle from that and turns the hair to the eye. mesh has the two corners in turn.
+    """
+    mesh, turn = item.mesh, item.transform.T.astype("f4")
+    p = mesh.positions @ turn+item.position.astype("f4")
+    middle, half = np.repeat((p[::2]+p[1::2])/2, 2, 0), np.repeat(np.linalg.norm(p[::2]-p[1::2], axis=1)/2, 2)
+    along = _unit(mesh.normals @ turn)
+    side = _unit(np.cross(along, np.where(np.abs(along[:, 2:]) < .95, (0, 0, 1), (0, 1, 0)).astype("f4")))
+    half[1::2] *= -1
+    chunk[:, :3], chunk[:, 3:6], chunk[:, 10] = (middle+side*half[:, None])[pick], along[pick], half[pick]
+
+
+def _bent(item, optics=False):
     """The Mac's GPU bends a body by its bones and shades a sculpture. Here points and colours have to be ready."""
     mesh = item.mesh.whole() if hasattr(item.mesh, "whole") else item.mesh
     if hasattr(mesh, "surface"):
         own = mesh.surface[:, 5] < -8.5  # core.glsl knows the kinds above. A sculpture's own are below
         if own.any():
             mesh = copy(mesh)
-            mesh.surface = np.array(mesh.surface, "f4")
-            mesh.surface[np.round(mesh.surface[:, 5]) == -10, 5] = EYE
+            mesh.surface = _known(mesh.surface) if optics else np.array(mesh.surface, "f4")
+            own &= not optics
+            mesh.surface[own & (np.round(mesh.surface[:, 5]) == -10), 5] = EYE
             mesh.surface[own] = _figure(mesh.surface[own])
     if mesh is not item.mesh:
         item = copy(item)
@@ -119,7 +144,7 @@ def flatten(scene, shadows=True, local=False, optics=False):
     items = [item for item in scene.objects if optics or not hasattr(item.mesh, "smoke")]
     if not optics and any(getattr(getattr(item.mesh, "rest", item.mesh), "paint", None) for item in items):
         raise RuntimeError("Pictures and models from files need the Metal or the OpenGL renderer")
-    items = [_bent(item) for item in items]
+    items = [_bent(item, optics) for item in items]
     if not items:
         return np.empty((0, width), "f4"), None
     corners = [getattr(item.mesh, "corners", None) for item in items]
@@ -140,6 +165,8 @@ def flatten(scene, shadows=True, local=False, optics=False):
         if hasattr(mesh, "surface"):
             surface = np.asarray(mesh.surface, "f4") if optics else _figure(mesh.surface)
             chunk[:, 6:12] = np.tile(surface[pick], (count, 1))
+            if optics and count == 1 and len(surface) and surface[0, 5] == -11:
+                _strands(chunk, item, pick)
         if hasattr(mesh, "smoke"):
             chunk[:, 11] = 2+np.asarray(mesh.smoke, "f4")[pick]
         if local:
