@@ -5,7 +5,9 @@ them, and what each one shows lies on that solid. Seen from where a picture was 
 and in between two it goes from the one to the other.
 
 A folder of pictures is all it takes. Whole pictures show the figure from top to toe, close ones the top of it.
-Ashen works out where each was taken from, lays them on each other and says which side it has not seen."""
+Ashen works out where each was taken from, lays them on each other and says which side it has not seen.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: 16 bits of grey in a picture are read as they look."""
 from concurrent.futures import ThreadPoolExecutor
 import ctypes as ct
 import re
@@ -13,7 +15,7 @@ from types import SimpleNamespace
 import warnings
 
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image
 from scipy.ndimage import binary_closing, binary_erosion, binary_opening, distance_transform_edt, binary_fill_holes, binary_propagation, gaussian_filter, grey_dilation, grey_erosion, binary_dilation, label, map_coordinates, maximum_filter
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components, dijkstra
@@ -22,6 +24,7 @@ from scipy.spatial.transform import Rotation
 
 from . import eyes, visage
 from .bones import Bent, Binding, Limb, Skeleton, outer, told
+from .figures import upright
 from .match import View, seat, shared
 from .place import native, notice
 from .schema import Problem
@@ -68,7 +71,7 @@ class Picture:
     """One of them: its dots, its outline and the side it was taken from."""
 
     def __init__(self, file, side):
-        im = ImageOps.exif_transpose(Image.open(file)).convert("RGB"); im.thumbnail((2048, 2048), Image.LANCZOS)
+        im = upright(Image.open(file)).convert("RGB"); im.thumbnail((2048, 2048), Image.LANCZOS)
         self.image, self.side = im, float(side); self.lost = None; self.bare = bool(re.search(r"bare|no.?arms", str(getattr(file, "stem", file)).lower())); self.rgb = np.asarray(im, "f4")/255; masks, self.found = notice(self.rgb.astype(float)); self.tall, self.wide = self.rgb.shape[:2]
         self.mask = masks[max(range(len(masks)), key=lambda i: masks[i].sum())] if len(masks) else np.zeros(self.rgb.shape[:2], "f4"); own = self.mask > .5; self.empty = own.mean() < .01
         if self.empty: return
