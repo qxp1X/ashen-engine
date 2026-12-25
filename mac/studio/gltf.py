@@ -22,13 +22,13 @@ WIDE = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT
 DRAWN = {4: "triangles", 5: "strip", 6: "fan"}
 MOST = 1 << 22, 1 << 28                             # rows of a list that states nothing but its length, and numbers in all such lists
 AGAIN = "Export it again where it was made, or in Blender, "
-COPIES = "It repeats shapes with GPU instancing. "+AGAIN+"with every copy as its own object"
+INSTANCES = "EXT_mesh_gpu_instancing"
 CLOSED = {                                          # what a file may need that Ashen does not open, and what to do
     "KHR_draco_mesh_compression": "Its shapes are packed with Draco. "+AGAIN+"with Compression turned off",
     "EXT_meshopt_compression": "Its shapes are packed with meshopt. "+AGAIN+"without compression",
     "KHR_meshopt_compression": "Its shapes are packed with meshopt. "+AGAIN+"without compression",
-    "KHR_texture_basisu": "Its pictures are KTX2. "+AGAIN+"with PNG or JPEG pictures", "EXT_mesh_gpu_instancing": COPIES}
-OPEN = {"KHR_mesh_quantization", "KHR_texture_transform", "KHR_lights_punctual", "KHR_node_visibility", "KHR_animation_pointer", "KHR_xmp_json_ld",
+    "KHR_texture_basisu": "Its pictures are KTX2. "+AGAIN+"with PNG or JPEG pictures"}
+OPEN = {INSTANCES, "KHR_mesh_quantization", "KHR_texture_transform", "KHR_lights_punctual", "KHR_node_visibility", "KHR_animation_pointer", "KHR_xmp_json_ld",
         "MSFT_lod", "EXT_texture_webp", "EXT_texture_avif", "MSFT_texture_dds"}
 PLAIN = {"KHR_materials_clearcoat": "clear coat", "KHR_materials_sheen": "sheen", "KHR_materials_iridescence": "rainbow shine", "KHR_materials_anisotropy": "brushed shine",
          "KHR_materials_variants": "other choices of color", "KHR_materials_specular": "strength of highlights", "KHR_materials_ior": "bending of light",
@@ -548,6 +548,38 @@ def look(file, key, shelf):
                 least=0 if not faint else 1 if way == "holes" else 2, bumps=float(numbers((bump or {}).get("scale"), 1, 0)), green="opengl", exact=True, notes=notes, glass=glass, opaque=opaque, over=over)
 
 
+def instances(file, node, notes):
+    """Read mesh-local transforms. Children of the node are not instanced."""
+    if "skin" in node:
+        raise Broken("This file instances a skinned mesh. "+AGAIN+"with each copy as its own object")
+    attributes = node["extensions"][INSTANCES]["attributes"]
+    if not isinstance(attributes, dict) or not attributes:
+        raise Broken("A set of mesh instances has no attributes")
+    count, rows = None, {}
+    for name, index in attributes.items():
+        accessor = file.one("accessors", index)
+        size = whole(accessor["count"])
+        if not size or size > MOST[0] or count is not None and count != size:
+            raise Broken("Mesh instance attributes need the same positive number of rows within the model limit")
+        count = size
+        if name.startswith("_"):
+            notes.append(f"Custom mesh instance attribute {name[:60]} is left out")
+            continue
+        rotation = name == "ROTATION"
+        kind = accessor["componentType"]
+        valid = kind == 5126 and not accessor.get("normalized")
+        if rotation and kind in (5120, 5122) and accessor.get("normalized") is True:
+            valid = True
+        if (name not in ("TRANSLATION", "ROTATION", "SCALE") or not valid or
+                accessor["type"] != ("VEC4" if rotation else "VEC3")):
+            raise Broken(f"Mesh instance attribute {name[:60]} has an unsupported format")
+        values = file.rows(index, 4 if rotation else 3)
+        if not np.isfinite(values).all() or rotation and not values.any(axis=1).all():
+            raise Broken(f"Mesh instance attribute {name} has an invalid transform")
+        rows[name] = values
+    return count, rows
+
+
 @careful
 def read(data, path):
     file = File(data, path)
@@ -608,9 +640,16 @@ def read(data, path):
         if len(binds) != len(joints) or not np.isfinite(binds).all():
             raise Broken("The file is damaged: a skin has too few numbers")
         skins[k] = joints, binds
-    holders, skipped = {}, {}
+    holders, skipped, copies = {}, {}, {}
+    total = 0
     for i, node in enumerate(nodes):
         if "mesh" in node and i in seen:
+            if INSTANCES in node.get("extensions", {}):
+                copies[i] = instances(file, node, notes)
+                # Reusing one accessor across nodes must not bypass the row budget.
+                total += copies[i][0]*len(file.one("meshes", node["mesh"])["primitives"])
+                if total > MOST[0]:
+                    raise Broken("Too many mesh instances to draw. Split this model into smaller files")
             holders.setdefault((whole(node["mesh"]), node.get("skin"), tuple(channels.get(i, ()))), []).append(i)
     drawn = []
     for (k, skin, own), where in holders.items():
@@ -623,8 +662,6 @@ def read(data, path):
             if "KHR_draco_mesh_compression" in p.get("extensions", {}) and "bufferView" not in file.one("accessors", p["attributes"]["POSITION"]):
                 raise Broken(CLOSED["KHR_draco_mesh_compression"])
             drawn.append(Drawn(str(mesh.get("name") or ""), where, lambda p=p, skin=skin, own=own: form(file, p, skins.get(skin), own), lambda _, m=p.get("material"): [m], split=len(shapes) > 1))
-    if any("EXT_mesh_gpu_instancing" in node.get("extensions", {}) for node in nodes):
-        notes.append(COPIES+". Only one of each is here")
     dim = {i for i, node in enumerate(nodes) if node.get("extensions", {}).get("KHR_node_visibility", {}).get("visible", True) is False}
     under = list(dim)
     while under:                                        # what hangs from something hidden is hidden too
@@ -636,6 +673,6 @@ def read(data, path):
     return Found(2, file.form, str(file.root["asset"].get("generator") or "")[:200], axes, [called(i, node) for i, node in enumerate(nodes)], T, np.tile(np.eye(4), (n, 1, 1)),
                  np.concatenate((np.concatenate((T["T"], T["R"], T["S"]), 1).reshape(-1), np.array(amounts, float), np.ones(n), fourth)), drawn,
                  {k: str(m.get("name") or f"material {k+1}")[:200] for k, m in enumerate(file.all("materials"))}, lambda key, shelf: look(file, key, shelf),
-                 shapes=names, clips=clips, dim=dim, levels=levels, skipped=skipped, notes=notes+list(dict.fromkeys(more)),
+                 instances=copies, shapes=names, clips=clips, dim=dim, levels=levels, skipped=skipped, notes=notes+list(dict.fromkeys(more)),
                  cameras=[called(i, node) for i, node in enumerate(nodes) if "camera" in node and i in seen],
                  lights=[called(i, node) for i, node in enumerate(nodes) if "KHR_lights_punctual" in node.get("extensions", {}) and i in seen])
