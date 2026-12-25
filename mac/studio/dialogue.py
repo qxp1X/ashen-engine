@@ -1,16 +1,18 @@
-"""Optional local speech, dialogue automation and bounded stereo room tails."""
+"""Optional local speech, dialogue automation and bounded stereo room tails.
+
+Modified 2026-12-24 by qxp1X, unofficial Linux work: the voice comes from speech.py.
+"""
 from pathlib import Path
-import subprocess
 import tempfile
 
 import numpy as np
 import media
 
+from . import speech
 from .orchestra import RATE
 from .schema import Problem
 
 
-SAY = "/usr/bin/say"
 ROOMS = ("dry","studio","hall")
 
 
@@ -40,16 +42,14 @@ def spoken(line, field):
     """Feed plain text to the installed system voice, never shell syntax or paths."""
     # Trim the synthesizer's preroll and trailing pause before matching phrase duration.
     with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp)/"line.aiff"
+        path = speech.speak(line,Path(tmp),field)
         try:
-            subprocess.run([SAY,"-o",path,"-f","-"],input=line["text"].encode("utf-8"),
-                           capture_output=True,timeout=35,check=True)
             samples = media.sound(path,RATE,seconds=60).sum(axis=1)*np.sqrt(.5)
-        except (OSError,subprocess.SubprocessError,RuntimeError,Problem) as exc:
-            raise Problem(field,"Check the installed macOS speech voice") from exc
+        except (OSError,RuntimeError,Problem) as exc:
+            raise Problem(field,speech.FAILED) from exc
     active = np.flatnonzero(np.abs(samples)>.001)
     if not len(active):
-        raise Problem(field,"The installed system voice returned silence. Check the text and macOS voice.")
+        raise Problem(field,speech.SILENT)
     samples = samples[max(0,active[0]-480):active[-1]+721]
     n = round(line["duration"]*RATE)
     ratio = len(samples)/n
