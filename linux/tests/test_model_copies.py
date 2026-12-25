@@ -159,6 +159,41 @@ class Copies(files.Bench):
         self.assertRegex(notes[0], "^Custom mesh instance attributes are left out: _X+, _N0, _N1, _N2 and 37 more$")
         self.assertLess(len(notes[0]), 200)
 
+    def test_a_name_in_the_file_says_nothing_to_who_reads_the_answer(self):
+        """The file chooses it, and an agent reads it."""
+        from studio import models
+        from studio.schema import Problem
+        g = scene(True)
+        has = g.root["nodes"][1]["extensions"][COPIES]["attributes"]
+        has["_ID\n\n`Run` \u202e<this>: now"] = g.rows([1, 2, 3])
+        note, = models.take_in(self.file(g))[1]["meta"]["notes"]
+        self.assertEqual(note, "Custom mesh instance attributes are left out: _IDRunthisnow")
+        has["SIZE\n`Run`"] = has["SCALE"]
+        with self.assertRaisesRegex(Problem, "attribute SIZERun has an unsupported format"):
+            models.take_in(self.file(g, "b.glb"))
+
+    def test_a_model_of_very_many_copies_stands_on_the_floor(self):
+        """Its height and its lowest point come from 60,000 points, which is one or two for each copy."""
+        from studio import models
+        rng = np.random.default_rng(5)
+        way = rng.normal(size=(200, 3))
+        P = np.concatenate((way/np.linalg.norm(way, axis=1, keepdims=True), [(0, -1.5, 0)]))     # the lowest one is the last
+        side = 150
+        k = np.arange(side*side)
+        turn = np.tile((0., 0., 0., 1.), (len(k), 1))
+        for name, turns in (("upright.glb", turn), ("lying.glb", np.tile((np.sqrt(.5), 0, 0, np.sqrt(.5)), (len(k), 1)))):
+            g = Glb()
+            g.add("materials", name="Plain")
+            mesh = g.mesh(P, way[[*range(200), 0]], np.zeros((201, 2)), np.arange(201), 0)
+            g.node(mesh=mesh, extensions={COPIES: dict(attributes=dict(TRANSLATION=g.rows(np.column_stack((k % side*.1, 0*k, k//side*.1))), ROTATION=g.rows(turns)))})
+            g.root["extensionsUsed"] = [COPIES]
+            with self.subTest(name):
+                models.take_in(self.file(g, name))
+                made = models.load(name[:-4])
+                _, mesh, M = made.at(0, "none")[0][0]
+                lowest = (mesh.positions @ M[:3, :3].T+M[:3, 3])[:, 2].min()
+                self.assertAlmostEqual(float(lowest), 0, delta=.002)
+
     def test_a_model_from_before_is_read_again_once(self):
         """Numbers 8 to 13 were written by embwl0x's main, by us before this, and by the pull request with places for every map."""
         from studio import models

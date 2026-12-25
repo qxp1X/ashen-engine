@@ -20,6 +20,7 @@ ORDERS = ("XYZ", "XZY", "YZX", "YXZ", "ZXY", "ZYX")
 QUATERNION = len(ORDERS)
 HIDDEN = ("ucx_", "ubx_", "usp_", "ucp_")            # shapes games use to test for collisions
 WIDE, MANY = 1e-6, 64
+WAYS = np.array([w for w in np.ndindex(3, 3, 3) if w != (1, 1, 1)], "f4")-1
 COPY = 1000                                         # bytes of one more copy of a part: what is known of it, its name and its matrix
 
 
@@ -425,6 +426,11 @@ def bent(p, skin, bones):
     w = skin[:, ways:].astype("f4")/65535
     M = np.einsum("nk,nkij->nij", w, bones[skin[:, :ways]])
     return (np.einsum("nij,nj->ni", M[:, :, :3], p)+M[:, :, 3]).astype("f4").reshape(n, 3)
+
+
+def ends(p):
+    """The points of a mesh that lie farthest along its axes and between them. Where few are looked at, it still stands on the floor with these."""
+    return np.unique([(p @ way).argmax() for way in WAYS])
 
 
 def outer(p, bone, count, ways=26):
@@ -863,12 +869,17 @@ class Model:
 
     def points(self, t=0., clip=None, most=60000):
         """Many points of the whole model in metres, where the GPU will draw them."""
-        out, laid = [], {}                          # the face shapes of a mesh are laid once for all its copies
+        out, laid, picked = [], {}, {}              # the face shapes of a mesh are laid once for all its copies
         parts, _ = self.at(t, clip)
         for (_, mesh, M), q in zip(parts, self.parts):
             budget.spend()
             rest = getattr(mesh, "rest", mesh)
-            pick = slice(None, None, max(1, len(rest.positions)*len(parts)//most))
+            step = max(1, len(rest.positions)*len(parts)//most)
+            pick = slice(None, None, step)
+            if step > 1 and "instance" in q:        # a file of many copies leaves one or two points of each
+                if id(rest) not in picked:
+                    picked[id(rest)] = np.union1d(np.arange(len(rest.positions))[pick], ends(rest.positions))
+                pick = picked[id(rest)]
             p = rest.positions[pick]
             if isinstance(mesh, Moved):
                 if mesh.amounts:
