@@ -15,7 +15,8 @@ light like the Metal renderer. lighting="reflections" and "gi" use screen-space
 passes in place of rays: ambient occlusion, reflections of what is on screen and,
 for "gi", one diffuse bounce.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: models from files with all their pictures.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: models from files with all their pictures, and
+pictures on panels without a graphics card too.
 """
 from contextlib import ExitStack
 from hashlib import sha256
@@ -53,6 +54,7 @@ ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
 UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20)
 MAPS = dict(paintFinish=21, paintNormal=22, paintGlow=23)  # only in the programs of a model with such pictures
+PAINTED = "facet", "facets", "face", "kept"  # sections that every program with a picture holds, not only a model's
 SRGB, PLAIN = 0x8C43, 0x8058  # what the numbers of a picture stand for: colours as they look, or shares
 
 
@@ -93,9 +95,10 @@ def stage_source(parts, stage, defines=None, model=False):
     for name in SHARED.get(stage, ()):
         if not (name in ("trace", "looking") and stage == "surface.frag" and defines and defines["ASHEN_SCREEN"]):
             text += parts[name]
-    # A model's program holds more sections. In every other one the lines that stand for them are not there.
-    text = re.sub(r"(?m)^//// \+ (\S+)\n", lambda m: parts[m[1]] if model else "", text + parts[stage])
-    return text.replace("gl_PrimitiveID", "vFacet") if model and stage == "surface.frag" else text
+    # A program with pictures holds more sections. In every other one the lines that stand for them are not there.
+    painted = bool(defines and defines.get("ASHEN_PAINT"))
+    text = re.sub(r"(?m)^//// \+ (\S+)\n", lambda m: parts[m[1]] if model or painted and m[1] in PAINTED else "", text + parts[stage])
+    return text.replace("gl_PrimitiveID", "vFacet") if (model or painted) and stage == "surface.frag" else text
 
 
 def _explain(error, text, stage):
@@ -636,6 +639,8 @@ class Renderer:
                 for unit_, texture in zip(MAPS.values(), maps):
                     texture.use(unit_)
             for first, count in _runs(chosen & (geometry.paint == k), geometry.starts, geometry.sizes):
+                if kind == " paint":
+                    _set(program, "firstVertex", first)
                 self._vaos[name+kind].render(vertices=count, first=first)
         plain = geometry.paint < 0
         if through and not plain.all():

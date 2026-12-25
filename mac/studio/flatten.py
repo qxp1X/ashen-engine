@@ -7,12 +7,14 @@ another.
 
 Modified 2026-12-24 by qxp1X, unofficial Linux work: bodies with bones arrive bent, and
 sculptures in plain materials.
-Modified 2026-12-25 by qxp1X, unofficial Linux work: models from files arrive bent too.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: models from files arrive bent too, and what
+keeps the light of its own picture says so in its finish.
 """
 from copy import copy
 
 import numpy as np
 
+PICTURE = 8  # what a mesh says is `alive` when it is a layer of a picture, which keeps its own light. See place.py
 EYE = -4  # studio.sculpt surface kinds are negative. An eye runs down to -4.45.
 LIMIT = 8_000_000  # triangles, about 1.5 GB of rows
 BLOCK = 4096  # corners at a time, so that every step finds the last one's numbers in the processor's cache
@@ -92,6 +94,8 @@ def _bent(item):
             mesh.surface[np.round(mesh.surface[:, 5]) == -10, 5] = EYE
             mesh.surface[own] = _figure(mesh.surface[own])
     if mesh is not item.mesh:
+        if hasattr(item.mesh, "alive"):
+            mesh.alive = item.mesh.alive
         item = copy(item)
         item.mesh = mesh
     return item
@@ -140,6 +144,8 @@ def flatten(scene, shadows=True, local=False, optics=False):
         if hasattr(mesh, "surface"):
             surface = np.asarray(mesh.surface, "f4") if optics else _figure(mesh.surface)
             chunk[:, 6:12] = np.tile(surface[pick], (count, 1))
+        if getattr(mesh, "alive", 0) == PICTURE:
+            chunk[:, 11] = -PICTURE
         if hasattr(mesh, "smoke"):
             chunk[:, 11] = 2+np.asarray(mesh.smoke, "f4")[pick]
         if local:
