@@ -1,5 +1,7 @@
 # Bring in your own 3D models
 
+Modified 2026-12-25 by qxp1X, unofficial Linux work: limits, kinds of pictures, glass and tangents on Linux.
+
 [Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Pictures to figures](PICTURES.md) · [Sculpting](SCULPTING.md)
 
 Give Ashen a `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply` file from Blender, Maya, 3ds Max, Cinema 4D, a scan, a 3D printing site or a store. It reads the meshes, pictures, bones, clips and face shapes itself. Nothing else needs to be installed and nothing is uploaded. If you can choose, take `.glb`: one file holds everything.

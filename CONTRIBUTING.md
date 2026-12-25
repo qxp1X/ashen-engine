@@ -1,5 +1,7 @@
 # Contributing
 
+Modified 2026-12-25 by qxp1X, unofficial Linux work: this paragraph. The guide below is embw_l0x's, and "this fork" in it means [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). For the Linux and WSL2 additions use [the issues of qxp1X/ashen-engine](https://github.com/qxp1X/ashen-engine/issues).
+
 This fork keeps the original Ashen Core and Ashen Bridge release trees unchanged and adds the Mac (`mac/`), Linux (`linux/`) and CUDA (`gpu/`) renderers around them. The steps below follow the [original project's contribution guide](https://github.com/nkieswetter/ashen-engine/blob/main/CONTRIBUTING.md), adapted to this layout.
 
 ## Propose a change

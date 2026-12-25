@@ -2,6 +2,10 @@
 
 > Native Metal film rendering on an Apple Silicon Mac. Reuse a local install or get the Mac engine ZIP. Use the full embwl0x/ashen-engine main branch for Bridge artwork or development. A local terminal is needed for setup and Python shots. A configured MCP client can direct JSON scenes.
 
+## Linux and WSL2
+
+- [Linux guide](https://raw.githubusercontent.com/qxp1X/ashen-engine/main/LINUX.md) — Modified 2026-12-25 by qxp1X, unofficial Linux work: this section. This copy is the unofficial fork qxp1X/ashen-engine. Clone it, run ./run.sh setup, then ./run.sh agent preview start --quality film. The links below lead to embw_l0x's version for the Mac.
+
 ## Start here
 
 - [Agent instructions](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/AGENTS.md) — For setup alone, verify one Metal still and ask for the idea. Otherwise continue with the brief.
@@ -19,7 +23,7 @@
 - [Pictures](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/PICTURES.md) — Turn a drawing or photo into a solid figure that moves. Run ./run.sh agent bring PICTURE, look at the sheet, then run the next it answers with until ready is true. For one person from several sides pass a folder named by side, such as front-0.jpg and right-90.jpg.
 - [Models](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/MODELS.md) — Bring in a .glb, .gltf, .fbx, .obj, .stl or .ply file with its pictures, bones, clips and face shapes, up to millions of polygons. Run ./run.sh agent bring FILE.glb, look at the sheet, then use shape model in JSON or s.model in Python.
 - [Sculpting](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/SCULPTING.md) — Make a lifelike person, an animal or any object from plain strokes. Run ./run.sh agent sculpt NAME, look at the sheet, send changes with --set until it looks right. Add --move walk to see it move.
-- [Letters and pictures](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/STUDIO.md#letters-and-pictures) — Solid titles in any font on the Mac, and pictures as prints, logos or screens that play a movie. Use s.text and s.picture in Python or shapes text and picture in JSON. Run ./run.sh agent describe object text.
+- [Letters and pictures](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/STUDIO.md#letters-and-pictures) — Solid titles in any font on the computer, and pictures as prints, logos or screens that play a movie. Use s.text and s.picture in Python or shapes text and picture in JSON. Run ./run.sh agent describe object text.
 - [Mac reference](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/MAC.md) — Bridge, troubleshooting and timings.
 
 ## Examples

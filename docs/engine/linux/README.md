@@ -17,8 +17,8 @@ Give `AGENTS.md` to an agent, or try the scenes yourself:
 ./run.sh shot examples/observatory.py render --quality film --size full
 ```
 
-`film` gives the same look as the Mac's Film quality. `high` adds reflections, see-through glass and bounced light from what is on screen. `LINUX.md` has [the qualities and their times](LINUX.md#quality) and [what differs from the Mac](LINUX.md#what-differs-from-the-mac). `STUDIO.md` covers scenes, Python shots and MCP. Models, sculpting and pictures need a Mac.
+`film` gives the same look as the Mac's Film quality. `high` adds reflections, see-through glass and bounced light from what is on screen. `LINUX.md` has [the qualities and their times](LINUX.md#quality) and [what differs from the Mac](LINUX.md#what-differs-from-the-mac). `STUDIO.md` covers scenes, Python shots and MCP. `LINUX-PORT.md` says who made what and what this fork adds.
 
-This package has everything but the original Bridge flight, whose terrain and textures are in the [full repository](https://github.com/embwl0x/ashen-engine).
+This package has everything but the original Bridge flight, whose terrain and textures are in the [full repository](https://github.com/qxp1X/ashen-engine).
 
-`LICENSE` and `NOTICE` cover this version. Based on Ashen Engine by Nick, copyright 2026. Linux and CUDA rendering by [nirzaf](https://github.com/nirzaf). See the LICENSE.txt, NOTICE and NOTICES.md files under Ashen Core and Ashen Bridge for credits and terms.
+This package comes from [qxp1X/ashen-engine](https://github.com/qxp1X/ashen-engine), an unofficial fork of [embw_l0x's version](https://github.com/embwl0x/ashen-engine), which neither embw_l0x nor nirzaf endorses. `LICENSE` and `NOTICE` cover this version. Based on Ashen Engine by Nick, copyright 2026. Linux and CUDA rendering by [nirzaf](https://github.com/nirzaf). See the LICENSE.txt, NOTICE and NOTICES.md files under Ashen Core and Ashen Bridge for credits and terms.
