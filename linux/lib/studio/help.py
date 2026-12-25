@@ -48,6 +48,7 @@ contact sheet|overview|storyboard > board film
 join shot|join|combine shot|several shot|many shot|stitch|merge shot|put together|sequence shot|trailer > film FILMS.md filmed.shots
 fade|transition|dissolve|crossfade > shot.fade filmed.fade_out film
 blur|blurry|bokeh|unsharp|field depth|out focus|shallow focus|soft background > --aperture camera.focus --focus STUDIO.md#film-and-focus
+speaker focus|speaker sharp|speak focus|speak sharp|person focus|person sharp|face focus|face sharp|follow speaker|follow focus > --subject camera.subject LINUX.md#focus-that-follows-who-speaks --focus
 sharp|crisp|unblur|everything focus|deep focus|no blur > --aperture=0 --focus STUDIO.md#film-and-focus
 music|soundtrack|song|melody|tune > --soundtrack score SOUND.md --music
 score > score --soundtrack SOUND.md
@@ -58,13 +59,16 @@ lips|lip sync|mouth > person.speech person.mouth dialogue
 czech|language|foreign > ASHEN_SPEECH LINUX.md#spoken-lines dialogue
 title|caption|subtitle|credits|word|text|heading|write|lettering|lower third > s.title filmed.titles FILMS.md#titles shot.titles
 title picture|word picture|text picture|write picture > s.title filmed.titles FILMS.md#titles shot.titles
-picture movie|logo movie|watermark > s.picture object.picture s.title
+movie picture|movie folder|folder picture|zoom picture|animate picture|slideshow|slide|album|slideshow picture|picture album > run:agent-film-FOLDER LINUX.md#a-film-from-a-folder-of-pictures film
+change shot|edit shot|correct shot|replace shot|remove shot|delete shot|shorten shot|shot name > filmed.shots film LINUX.md#a-film-from-a-folder-of-pictures
+logo movie|watermark > s.picture object.picture s.title
+letter stand|letter scene|solid letter|3d letter|3d text|text scene > s.text object.text s.title STUDIO.md#letters-and-pictures
 letter > s.title object.text filmed.titles
 title glow|letter glow|text glow|word glow > material.emission s.title --bloom
 font|typeface > LINUX.md#films-and-titles s.title
 photo|picture|image|logo|poster|jpg|jpeg|png|screenshot scene > object.picture s.picture PICTURES.md
-picture place|picture 3d|picture world|fly picture > bring=photo.png object.place s.place PICTURES.md#a-whole-picture-as-a-place
-picture figure|drawing alive|drawing walk|picture life|picture alive|picture walk > bring=photo.png PICTURES.md object.figure s.bring
+picture place|picture 3d|picture world|fly picture > bring=place object.place s.place PICTURES.md#a-whole-picture-as-a-place
+picture figure|drawing figure|convert drawing|convert drawing person|drawing alive|drawing walk|drawing person walk|picture person figure|picture life|picture alive|picture walk|picture person walk > bring=figure PICTURES.md object.figure s.bring
 model|3d model|blender|glb|gltf|fbx|obj|stl|ply|usd|import > bring MODELS.md s.model object.model
 sculpt|dragon|creature|monster|animal|statue|clay > sculpt SCULPTING.md object.sculpture
 person|people|man|woman|human|character|actor|somebody|someone|girl|boy > s.person person.motion CHARACTERS.md object.person
@@ -126,8 +130,9 @@ flicker|flickering > run:flicker
 connect|mcp|assistant|claude|codex|cursor|chatgpt > STUDIO.md#connecting-an-mcp-client
 drop|fall|falling|bounce|physics|gravity|collide > object.drop DYNAMICS.md --impacts
 crowd|thousand|copies|swarm|duplicate|forest > s.swarm STUDIO.md#swarms-and-cloth
-cloth|flag|banner|fabric|curtain|flag wave|banner wave > STUDIO.md#swarms-and-cloth
+cloth|flag|banner|fabric|curtain|flag wave|banner wave|flag cloth > STUDIO.md#swarms-and-cloth example:standard
 terrain|mountain|hill|landscape|ground|city > object.shape s.add example:windwalk
+without png|no png|bridge png|bridge without png|bridge without picture|without saving picture > run:full-no-pngs LINUX.md#bridge run:full
 bridge|flight|arch > run:full run:photo LINUX.md#bridge
 shader|glsl|metal code|hook > STUDIO.md#custom-metal
 python|script|program|code > run:shot STUDIO.md#python-shots
@@ -183,6 +188,8 @@ ABOUT = {
     "option.effects": "How loud the generated effects are.", "option.parts": "Notes for strings, brass or a choir.",
     "option.codec": "The format of the movie. hevc makes smaller files than h264, prores is for editing.",
     "option.size": "The size of the picture: draft, hd, full, 4k, or exact pixels such as 1080x1350."}
+# What `bring` is given for a picture, by what the picture is to become.
+PICTURE = {"place": ("photo.png --kind place", "photo.png, a picture of your own"), "figure": ("drawing.png --kind person", "drawing.png, a picture of one figure")}
 # Changes to the scene `start` that show a field at work. Anything else is led to its description instead.
 CHANGES = {
     "camera.focus": '{"camera":{"focus":3}}', "camera.eye": '{"camera":{"eye":[3,-6,2]}}', "camera.target": '{"camera":{"target":[0,0,1]}}',
@@ -205,7 +212,7 @@ CHANGES = {
     "person.smile": '{"objects":{"hero":{"shape":"person","material":"ink","person":{"smile":0.7}}}}'}
 # A value to show for an option of the command line, and the action to show it with.
 VALUES = {"aperture": "40", "focus": "3", "subframes": "16", "shutter": "180", "bloom": "0.2", "detail": "0.2", "exposure": "1", "fps": "60",
-          "size": "full", "quality": "high", "lighting": "gi", "gi_samples": "8", "samples": "4", "geometry": "original", "at": "1.5",
+          "size": "full", "quality": "high", "lighting": "gi", "gi_samples": "8", "samples": "4", "geometry": "original", "at": "1.5", "subject": "auto",
           "codec": "hevc", "soundtrack": "cinematic", "music": "0.5", "effects": "0.5", "sound_seed": "2", "cues": "1.5:reveal", "fill": "0.6"}
 FLAGS = {"cues": "cue", "clips": "clip", "reuse": "no-reuse"}
 WITH = {"focus": " --aperture 40", "gi_samples": " --lighting gi", "music": " --soundtrack cinematic", "effects": " --soundtrack cinematic"}
@@ -224,7 +231,7 @@ SETTINGS = {"ASHEN_RENDERER": "./run.sh doctor", "ASHEN_ENCODER": "./run.sh agen
 GUIDES = {"person": "CHARACTERS.md", "filmed": "FILMS.md", "shot": "FILMS.md", "sound": "SOUND.md", "film": "FILMS.md", "bring": "MODELS.md",
           "sculpt": "SCULPTING.md", "watch": "FILMS.md", "score": "SOUND.md"}
 
-ABOUT_ONE = {"MODELS.md": "bring", "PICTURES.md": "bring", "SCULPTING.md": "sculpt"}  # guides to a single action
+ABOUT_ONE = {"MODELS.md": ("bring", "model"), "PICTURES.md": ("bring", "picture"), "SCULPTING.md": ("sculpt", "action")}  # guides to a single action
 
 # One statement for every call on `s` that draws as it stands, or needs the file named in YOURS.
 CALLS = {
@@ -286,7 +293,7 @@ def stem(word):
                 word = word[:-1]
             break
     word = word[:-1] if len(word) > 3 and word.endswith("e") and word != "wave" else word
-    return SAME.get(word, word)
+    return stem(SAME[word]) if word in SAME else word
 
 
 def tokens(text):
@@ -312,7 +319,8 @@ def apart(a, b, most):
 
 
 def plain(text):
-    """Markdown as one would say it."""
+    """Markdown as one would say it, on this computer."""
+    text = re.sub(r"\bon (?:this|the) Mac(?=[.,]| by )", "on this computer", text)
     text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
     return re.sub(r"\s+", " ", text.replace("`", "").replace("**", "")).strip()
 
@@ -411,8 +419,10 @@ def says_mac(*names):
 
 
 @cache
-def turned_away(action, backend):
-    """The message with which the agent refuses an action here, found by asking its own conditions. None if it goes ahead."""
+def turned_away(action, backend, part="action"):
+    """The message with which the agent refuses an action here, or only one input of it such as the picture of `bring`.
+
+    It is found by asking the agent's own conditions. None if it goes ahead."""
     from . import agent
     try:
         tree = ast.parse(inspect.getsource(agent.run))
@@ -421,9 +431,9 @@ def turned_away(action, backend):
                 continue
             for sub in node.body:
                 raised = sub.body[0] if isinstance(sub, ast.If) and isinstance(sub.body[0], ast.Raise) else None
-                words = [a.value for a in getattr(getattr(raised, "exc", None), "args", ()) if isinstance(a, ast.Constant) and "Mac" in str(a.value)]
-                if words and eval(compile(ast.Expression(sub.test), "agent.run", "eval"), vars(agent), dict(backend=backend, params={}, action=action)):
-                    return words[0]
+                words = [str(a.value) for a in getattr(getattr(raised, "exc", None), "args", ()) if isinstance(a, ast.Constant)]
+                if len(words) == 2 and words[0] in ("action", part) and "Mac" in words[1] and eval(compile(ast.Expression(sub.test), "agent.run", "eval"), vars(agent), dict(backend=backend, params={}, action=action)):
+                    return words[1]
     except (OSError, SyntaxError, NameError, AttributeError, KeyError, TypeError):
         pass                                                             # no claim without proof
 
@@ -436,23 +446,30 @@ def example_on_a_mac(name):
     return says_mac(name, *used)
 
 
-def needs_mac(entry, backend):
-    """Why an answer does not work on this computer, or None."""
+def made_by(text, backend):
+    """The action whose result a text asks for, and why that action does not work here."""
+    made = re.search(r"run\.sh agent (bring|sculpt)\b( PICTURE)?", text)
+    return made and made[1], made and turned_away(made[1], backend, "picture" if made[2] else "model")
+
+
+def needs_mac(entry, backend, value=None):
+    """Why an answer does not work on this computer, or None. `value` says what a picture is to become."""
+    if entry.key == "bring" and value in PICTURE:
+        return turned_away("bring", backend, "picture") or (says_mac("s.place", "place", "citadel") if value == "place" else None)
     if entry.kind == "command" and not entry.key.startswith("run:"):
         return turned_away(entry.key, backend)
     if entry.kind == "example":
         return example_on_a_mac(entry.name)
     if entry.kind == "python":
-        made = re.search(r"run\.sh agent (bring|sculpt)\b", entry.body)
-        away = made and turned_away(made[1], backend)
-        return says_mac(entry.name) or (f"It takes what ./run.sh agent {made[1]} has made. {away}" if away else None)
-    if entry.kind == "field" and (made := re.search(r"run\.sh agent (bring|sculpt)\b", entry.about)):
-        return turned_away(made[1], backend)
+        action, away = made_by(entry.body, backend)
+        return says_mac(entry.name, *re.findall(r'"([\w.-]+)"', entry.line or "")) or (f"It takes what ./run.sh agent {action} has made. {away}" if away else None)
+    if entry.kind == "field" and entry.key.startswith("object."):
+        shape = entry.key.partition(".")[2]
+        return made_by(entry.body, backend)[1] or says_mac(shape, f"s.{shape}", *re.findall(r'"([\w.-]+)"', CALLS.get(shape, "")))
     if entry.kind == "guide":
-        about = next((action for file, action in ABOUT_ONE.items() if entry.name.startswith(file)), None)
-        return turned_away(about, backend) if about else None
-    if entry.key == "object.text":
-        return says_mac("text")
+        about = next((what for file, what in ABOUT_ONE.items() if entry.name.startswith(file)), None)
+        named = [w for one, _ in only_on_a_mac() for w in re.findall(r"`((?:s|studio)\.\w+)`", one) if stem(w.rpartition(".")[2]) in tokens(entry.name.partition(",")[2])]
+        return turned_away(about[0], backend, about[1]) if about else says_mac(*named) if named else None
     if entry.line and (used := re.search(r"run\.sh agent (\w+)", entry.line)):
         return turned_away(used[1], backend)
 
@@ -476,8 +493,11 @@ def works(line, backend):
         parts = parts[1:]
     if not parts or parts[0] != "./run.sh" or any(c in line for c in "…|;&<>$") or re.search(r"\b[A-Z]{3,}\b", re.sub(r"ASHEN_\w+", "", line)):
         return False
-    if len(parts) > 2 and parts[1] == "agent" and (parts[2] not in (*agent.ACTIONS, "describe") or turned_away(parts[2], backend)):
+    if len(parts) > 2 and parts[1] == "agent" and (parts[2] not in (*agent.ACTIONS, "describe") or 
+                                                     turned_away(parts[2], backend, "picture" if re.search(r"\.(png|jpe?g|webp)\b", line) else "model")):
         return False
+    if parts[1:3] == ["agent", "film"] and not any((ROOT/folder/parts[3]/"film.json").is_file() for folder in ("examples", "takes/films")):
+        return False                                                       # a film that only its author has
     for option in ("quality", "codec"):
         chosen = re.search(rf"--{option}[ =](\S+)", line)
         if chosen and parts[1] in ("agent", "shot") and chosen[1] not in (backend.codecs if option == "codec" else backend.options["quality"]["enum"]):
@@ -488,7 +508,7 @@ def works(line, backend):
 
 def option_line(name, spec, actions, value=None, known=()):
     """A line of the command line that sets one input of an action."""
-    flag, scene = FLAGS.get(name, name).replace("_", "-"), {"footsteps": "arrival", "impacts": "keyfall"}.get(name, "start")
+    flag, scene = FLAGS.get(name, name).replace("_", "-"), {"footsteps": "arrival", "impacts": "keyfall", "subject": "examples/two-voices.json"}.get(name, "start")
     if flag not in known:
         return None
     action = next((a for a in (("render", "sound", "score") if name not in VALUES or name in ("codec", "fps", "soundtrack", "cues", "music", "effects", "sound_seed") else
@@ -579,7 +599,8 @@ def entries(backend):
             key = f"{section}.{name}"
             about = sentences(sub.get("description") or ABOUT.get(key) or f"A setting of {'the ' if section in ('scene', 'camera', 'light') else 'a '}{section}.")
             change = CHANGES.get(key)
-            add(key, "field", key, about, f"./run.sh agent preview start --patch '{change}'".replace("SHAPE", "cylinder") if change else f"./run.sh agent describe {section} {name}",
+            shots = "./run.sh agent film lightkeeper --set '{\"shots\":{\"dawn\":{\"seconds\":5}}}'" if key == "filmed.shots" else None
+            add(key, "field", key, about, shots or f"./run.sh agent preview start --patch '{change}'".replace("SHAPE", "cylinder") if change or shots else f"./run.sh agent describe {section} {name}",
                 f"./run.sh agent describe {section} {name}", takes(sub), terms=name.replace("_", " "),
                 body=(sub.get("description") or "")+" "+(takes(sub) if "enum" in sub else ""), needs=YOURS.get(key))
     for name, function in calls().items():
@@ -594,10 +615,16 @@ def entries(backend):
     help_text = launcher.read_text().partition("<<'HELP'")[2].partition("\nHELP\n")[0] if launcher.is_file() else ""
     for line, about in re.findall(r"^  (\./run\.sh [^\n]*?\S)(?:  +| (?=[A-Z][a-z]+ [a-z]))(\S[^\n]*)$", help_text, re.M):
         name = line.split()[1]
-        if name != "agent" and not name.startswith("-"):
-            asks = re.search(r"\b[A-Z]{3,}\b", line)
-            add(f"run:{name}", "command", f"run.sh {name}", about+("" if about.endswith(".") else "."), line, "LINUX.md",
-                needs="takes you have drawn, in place of the capitals" if asks else None, terms="bridge" if name in ("photo", "full", "preview") else "")
+        blanks = [w for w in re.findall(r"\b[A-Z]{3,}\b", re.sub(r"ASHEN_\w+", "", line))]
+        needs = "takes you have drawn, in place of "+" and ".join(blanks) if {*blanks} & {"OLD", "NEW", "NAME"} else f"{' and '.join(f'your own {w.lower()} in place of {w}' for w in blanks)}"
+        shown = name
+        if name == "agent":                                                # only what no action says by itself: which kind of thing to give it
+            shown = " ".join(line.split()[1:4]) if blanks and len(line.split()) == 4 else None
+        elif f"run:{name}" in found and (option := re.findall(r" --([a-z-]+)", line)):
+            shown = f"{name} --{option[-1]}"                              # a second line about a command is about its last option
+        if shown and not shown.startswith("-"):
+            add("run:"+shown.replace(" --", "-").replace(" ", "-"), "command", shown if name == "agent" else f"run.sh {shown}", about+("" if about.endswith(".") else "."), line,
+                "LINUX.md", needs=needs or None, terms="bridge" if name in ("photo", "full", "preview") else "")
     for name, _, _, prose, _ in chapters():
         if name == "LINUX.md":
             for header, cells in rows(prose):
@@ -701,7 +728,7 @@ def search(question, backend):
     values, score, covers = {}, Counter(), {}
     told_apart = [w for w in words if w not in idle() or any(w in p for p, _ in hits)]
     absent = [t for _, targets in hits for t in targets if t.startswith("only:")]
-    if absent:                                                             # asked for something by a name that nobody here has
+    if absent and not any(len(p) > 1 and not any(t.startswith("only:") for t in targets) for p, targets in hits):   # asked for something by a name that nobody here has
         return [], words, fixed, values
     for phrase, targets in hits:
         size = 1+.6*(len(phrase)-1)
@@ -759,9 +786,10 @@ def answer(entry, backend, words, value=None):
         line = line.replace("cylinder", value) if value in SHAPES else line
     elif entry.key == "film.stop":
         line = entry.line
-    elif entry.key == "bring" and value:
-        line = line.replace("robot.glb", value)
-    away = needs_mac(entry, backend)
+    needs = entry.needs
+    if entry.key == "bring" and value in PICTURE:
+        line, needs = line.replace("robot.glb", PICTURE[value][0]), PICTURE[value][1]
+    away = needs_mac(entry, backend, value)
     if away and not (entry.key == "s.bring" and (ROOT/"examples/figures/fox").is_dir()):
         line = None                                                        # nothing to copy that would stop with a message
     out = dict(kind=entry.kind, name=entry.name, about=entry.about)
@@ -769,8 +797,8 @@ def answer(entry, backend, words, value=None):
         out["takes"] = entry.takes
     if line:
         out["try"] = line
-    if entry.needs and line:
-        out["needs"] = entry.needs
+    if needs and line:
+        out["needs"] = needs
     if entry.read:
         out["read"] = entry.read
     if away:
