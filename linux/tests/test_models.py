@@ -117,6 +117,61 @@ class ImportedModels(unittest.TestCase):
             r._load_paints([a, b])
             self.assertEqual(len(r._pictures), 4)
 
+    def test_legacy_map_copies_share_before_budgeting(self):
+        from studio import paint
+        # Older imports wrote a separate PNG per slot, even for equal pixels.
+        a = np.arange(256, dtype='u1').reshape(8, 8, 4)
+        b = a.copy()
+        b[0, 0, 0] += 1
+        first = paint.store(self.folder, 0, [a, a, None, None], np.zeros(16))
+        second = paint.store(self.folder, 1, [a, b, None, a], np.zeros(16))
+        # Equal file sizes alone cannot identify a texture.
+        for path in self.folder.glob("paint-*.png"):
+            data = b if path.name == second["pictures"][1] else a
+            Image.fromarray(data).save(path, compress_level=0)
+        self.assertEqual((self.folder/first["pictures"][1]).stat().st_size,
+                         (self.folder/second["pictures"][1]).stat().st_size)
+        with patch.object(paint, "ROOM", 3*a.nbytes), \
+             patch.object(Image.Image, "convert", autospec=True, side_effect=Image.Image.convert) as converted:
+            left, right = paint.restore(self.folder, [first, second], share=True)
+        self.assertEqual(converted.call_count, 3)
+        self.assertIs(left.pictures[0], right.pictures[0])
+        self.assertIs(left.pictures[0], right.pictures[3])
+        self.assertIsNot(left.pictures[0], left.pictures[1])
+        np.testing.assert_array_equal(left.pictures[0], a)
+        np.testing.assert_array_equal(left.pictures[1], a)
+        np.testing.assert_array_equal(right.pictures[1], b)
+
+    def test_texture_budget_reduces_before_retaining_arrays(self):
+        from studio import paint
+        rng = np.random.default_rng(42)
+        # Equal areas with different odd dimensions, a thin strip and alpha.
+        sizes = [(5, 9), (15, 3), (1, 11), (2, 2)]
+        saved = [paint.store(self.folder, i, [rng.integers(256, size=(h, w, 4), dtype='u1'),
+                                             None, None, None], np.zeros(16))
+                 for i, (w, h) in enumerate(sizes)]
+        for pixels in (100, 35, 10, 4):
+            with patch.object(paint, "ROOM", 4*pixels):
+                expected = paint.restore(self.folder, saved)
+                # The old path rebuilt Pillow images from full-size arrays.
+                with patch.object(Image, "fromarray", side_effect=AssertionError("late reduction")):
+                    actual = paint.restore(self.folder, saved, share=True)
+            for a, b in zip(actual, expected):
+                np.testing.assert_array_equal(a.pictures[0], b.pictures[0])
+                self.assertFalse(a.pictures[0].flags.writeable)
+        with patch.object(paint, "ROOM", 12), self.assertRaisesRegex(ValueError, "one pixel"):
+            paint.restore(self.folder, saved, share=True)
+
+    def test_texture_workers_allow_room_for_decode_copies(self):
+        from studio import paint
+        Image.new("RGBA", (8, 4)).save(self.folder/"large.png")
+        Image.new("RGBA", (2, 2)).save(self.folder/"small.png")
+        jobs = [("small.png", True), ("large.png", False)]
+        for room, limit in ((128, 1), (1024, 2), (8192, 8)):
+            with patch.object(paint, "ROOM", room):
+                _, workers = paint._map_plan(self.folder, jobs)
+                self.assertEqual(workers, limit)
+
     def test_packed_map_identity_and_color_spaces(self):
         from studio import paint
         shared = {}
@@ -200,7 +255,8 @@ class ImportedModels(unittest.TestCase):
         self.assertFalse(_palette([a, b], 128))
         with Renderer(64,36,128,1) as r:
             r._load_paints([a, b])
-            self.assertEqual(len(r._pictures), 5)
+            self.assertEqual(len(r._pictures), 4)
+            self.assertEqual(len(r._samplers), 1)
             self.assertFalse(r._paints[id(a)][0].repeat_x)
             self.assertTrue(r._paints[id(b)][0].repeat_x)
 
@@ -406,10 +462,76 @@ class ImportedModels(unittest.TestCase):
         self.assertFalse(_palette([a, b], 128))
         with Renderer(64,36,128,1) as r:
             r._load_paints([a, b])
-            self.assertEqual(len(r._pictures), 5)
+            self.assertEqual(len(r._pictures), 4)
+            self.assertEqual(len(r._samplers), 1)
             self.assertEqual([t.filter for t in r._paints[id(a)]],
                              [(9728,9728), (9986,9729), (9987,9728), (9987,9729)])
             self.assertEqual(r._paints[id(b)][0].filter, (9986,9729))
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_base_and_glow_can_sample_shared_pixels_differently(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.paint import Paint, DEFAULT_SAMPLER
+        from studio.scene import Shot
+        name, _ = models.take_in(panel(self.folder))
+        shot = Shot(models.stage(name, ([-1,-.1,0],[2,.1,2]), {"clip":"none"}))
+        mesh = next(iter(models.load(name).meshes.values()))
+        pixels = mesh.paint.pictures[0]
+        separate = pixels.copy()
+        separate.flags.writeable = False
+        nearest = (33648, 33071, 9728, 9728)
+        smooth = (10497, 10497, 9987, 9729)
+
+        def draw(glow, base_filter):
+            paint = Paint([pixels, None, None, glow], mesh.paint.numbers,
+                          [base_filter, DEFAULT_SAMPLER, DEFAULT_SAMPLER, smooth])
+            with patch.object(mesh, "paint", paint):
+                return r.render(*shot.frame(0))
+
+        with Renderer(192,108,128,1) as r:
+            reference = draw(separate, nearest)
+            self.assertEqual(len(r._pictures), 2)
+            shared = draw(pixels, nearest)
+            self.assertEqual(len(r._pictures), 1)
+            self.assertEqual(len(r._samplers), 1)
+            np.testing.assert_array_equal(shared, reference)
+            # Both slots can switch to the same smooth sampler.
+            smooth_frame = draw(pixels, smooth)
+            self.assertEqual(len(r._samplers), 1)
+            self.assertGreater(np.count_nonzero(smooth_frame != shared), 50)
+            np.testing.assert_array_equal(draw(pixels, nearest), reference)
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+        self.assertFalse(r._samplers)
+        self.assertFalse(r._pictures)
+
+    def test_reordered_samplers_extend_one_upload(self):
+        from ashen_core import Renderer
+        from studio.paint import Paint
+        pixels = np.arange(16*16*4, dtype="u1").reshape(16, 16, 4)
+        pixels.flags.writeable = False
+
+        def paint(minimum):
+            return Paint([pixels, None, None, None], np.ones(16), [(10497, 10497, minimum, 9728)])
+
+        nearest, mip = paint(9728), paint(9987)
+        with Renderer(64,36,128,1) as r, patch.object(r, "_picture", wraps=r._picture) as upload:
+            r._load_paints([nearest])
+            texture = r._paints[id(nearest)][0]
+            with patch.object(texture, "build_mipmaps", wraps=texture.build_mipmaps) as build:
+                r._load_paints([mip, nearest])
+                sampler = r._paints[id(mip)][0]
+                self.assertIs(sampler.texture, texture)
+                self.assertEqual(sampler.filter, (9987, 9728))
+                self.assertEqual(texture.filter, (9728, 9728))
+                r._load_paints([nearest, mip])
+                self.assertIs(r._paints[id(mip)][0], sampler)
+                r._load_paints([nearest])
+                self.assertFalse(r._samplers)
+                r._load_paints([mip])
+                self.assertIs(r._paints[id(mip)][0].texture, texture)
+                self.assertEqual(build.call_count, 1)
+            self.assertEqual(upload.call_count, 1)
             self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
     def test_gltf_nearest_keeps_pixel_edges(self):
@@ -929,6 +1051,25 @@ class ImportedModels(unittest.TestCase):
         later = deform.pose_scene(scene).objects
         np.testing.assert_array_equal(later[0].mesh.positions, [[3,1,0]])
         np.testing.assert_array_equal(parts[0].mesh.positions, [[1,1,0]])
+
+    def test_normal_transforms_for_mirrored_and_singular_blends(self):
+        from ashen_core.deform import _cofactors
+        # Use the same strided linear view as a batch of 3 by 4 transforms.
+        matrices = np.array([[[1,2,0,7], [0,1,3,8], [4,0,1,9]],
+                             [[1,2,0,7], [4,0,1,9], [0,1,3,8]],
+                             [[1,2,0,7], [0,1,3,8], [1,3,3,9]],
+                             [[0,0,0,7], [0,0,0,8], [0,0,0,9]]], "f4")
+        linear = matrices[:, :, :3]
+        cof = _cofactors(linear)
+        self.assertEqual(cof.dtype, linear.dtype)
+        for m, result in zip(linear[:2], cof[:2]):
+            expected = np.linalg.inv(m.T) * abs(np.linalg.det(m))
+            np.testing.assert_allclose(result, expected, atol=1e-6)
+        # At rank two the surviving normal is the cross product of the
+        # independent rows. A fully collapsed transform has none.
+        normal = np.cross(linear[2, 0], linear[2, 1])
+        np.testing.assert_array_equal(cof[2], [-normal, -normal, normal])
+        np.testing.assert_array_equal(cof[3], 0)
 
     def test_rigid_batches_and_blended_tail(self):
         from ashen_core import deform

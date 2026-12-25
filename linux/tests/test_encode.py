@@ -285,6 +285,7 @@ class RealMovies(Fresh):
                    "-fps_mode", "passthrough", "-c:v", "libx264", "-bf", 0, "-video_track_timescale", 120, movie],
                   input=frames.tobytes())
         info, times, *_ = media.look(movie)
+        self.assertEqual(media.info(movie), info)
         self.assertEqual(info["frames"], 48)
         with self.subTest(check="duration"):
             self.assertAlmostEqual(info["seconds"], 236/120)

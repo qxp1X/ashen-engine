@@ -562,6 +562,58 @@ def store(here, k, pictures, numbers, *, shared=None, samplers=None):
     return saved
 
 
+def _merge_duplicate_maps(here, jobs):
+    """Older imports saved the same PNG under a different name for every paint."""
+    from hashlib import file_digest
+
+    # Only read encoded bytes when another file of the same size could match.
+    groups = {}
+    for name, color in jobs:
+        groups.setdefault((color, (here/name).stat().st_size), []).append(name)
+    for (color, _), names in groups.items():
+        if len(names) < 2:
+            continue
+        seen = {}
+        for name in names:
+            with (here/name).open("rb") as file:
+                digest = file_digest(file, "sha256").digest()
+            first = seen.setdefault(digest, name)
+            if first != name:
+                jobs[first, color].extend(jobs.pop((name, color)))
+
+
+def _map_plan(here, jobs):
+    """Budget RGBA pixels from headers before keeping any decoded images."""
+    import heapq
+
+    sizes = []
+    for index, job in enumerate(jobs):
+        with Image.open(here/job[0]) as image:
+            w, h = image.size
+        sizes.append((-w*h, index, w, h))
+    pixels = -sum(item[0] for item in sizes)
+    steps = [0]*len(sizes)
+    if len(sizes)*4 > ROOM:
+        raise ValueError("The model has too many maps to fit even at one pixel each")
+    if not sizes:
+        return steps, 1
+    heapq.heapify(sizes)
+    # Leave space for conversion and reduction copies. Allow one very large
+    # source even if its decoded pixels alone exceed a quarter of the budget.
+    largest_bytes = -4*sizes[0][0]
+    workers = max(1, min(8, ROOM // (4*largest_bytes)))
+    while pixels*4 > ROOM:
+        # Reduce every tie together, even when the first would free enough.
+        largest = -sizes[0][0]
+        while -sizes[0][0] == largest:
+            _, index, w, h = heapq.heappop(sizes)
+            w, h = (w+1)//2, (h+1)//2
+            pixels -= largest - w*h
+            steps[index] += 1
+            heapq.heappush(sizes, (-w*h, index, w, h))
+    return steps, workers
+
+
 def restore(here, saved, *, share=False):
     """Read each texture once when the renderer can share it between paints."""
     jobs = {}
@@ -573,29 +625,33 @@ def restore(here, saved, *, share=False):
                 key = (name, j in (0, 3)) if share else (name, i, j)
                 jobs.setdefault(key, []).append((i, j))
 
-    def measured(job):
-        with Image.open(here/job[0]) as im:
-            return im.size
+    if share and len(jobs) > 1:
+        _merge_duplicate_maps(here, jobs)
 
-    # The largest are halved until all of them fit, and that is settled before any is opened.
-    sizes, halved = [measured(job) for job in jobs], [0]*len(jobs)
-    large = max((w*h for w, h in sizes), default=0) > LARGE          # as they lie there, before any is halved
-    while sum(4*w*h for w, h in sizes) > ROOM:
-        big = max(w*h for w, h in sizes)
-        halved = [n+(w*h == big) for n, (w, h) in zip(halved, sizes)]
-        sizes = [((w+1)//2, (h+1)//2) if w*h == big else (w, h) for w, h in sizes]
+    steps, workers = _map_plan(here, jobs)              # settled before any is opened
+
+    def large(job):
+        with Image.open(here/job[0]) as im:
+            return im.size[0]*im.size[1] > LARGE
+    # While one is opened it is there twice, so on Linux those past 4096 by 4096 come one after another.
+    workers = min(workers, HANDS if MAC or not any(map(large, jobs)) else 1)
 
     def one(job, times):
         with Image.open(here/job[0]) as im:
+            if im.mode not in ("L", "LA", "RGB", "RGBA"):
+                im = im.convert("RGBA")
             for _ in range(times):
                 im = im.reduce(2)
             out = rows(im, lambda some: np.asarray(some.convert("RGBA")), 4)
         out.flags.writeable = False                     # materials that share it are drawn together
         return out
 
-    # While one is opened it is there twice, so on Linux those past 4096 by 4096 come one after another.
-    with ThreadPoolExecutor(HANDS if MAC or not large else 1) as pool:
-        read = list(pool.map(one, jobs, halved))
+    with ThreadPoolExecutor(workers) as pool:
+        read = list(pool.map(one, jobs, steps))
+    # Also cover files replaced between the header pass and decode.
+    while sum(a.nbytes for a in read) > ROOM:
+        big = max(a.size for a in read)
+        read = [np.asarray(Image.fromarray(a).reduce(2)) if a.size == big else a for a in read]
     table = [[None]*4 for _ in saved]
     for slots, a in zip(jobs.values(), read):
         for i, j in slots:

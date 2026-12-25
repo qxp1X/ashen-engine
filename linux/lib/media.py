@@ -287,7 +287,7 @@ def join(paths, dest, sound=None):
     # A discarded audio track may start before the first picture. Concat
     # starts each isolated video at its first packet, so use the span of
     # its pictures for the cut. Leave single-file soundtrack timing alone.
-    ends = np.cumsum([m["seconds"] - (times[0] if len(movies) > 1 else 0)
+    ends = np.cumsum([m["seconds"] - (max(times[0], 0) if len(movies) > 1 else 0)
                       for m, times, *_ in movies])
 
     alike = all(m[3] == settings for m in movies)
@@ -306,7 +306,7 @@ def join(paths, dest, sound=None):
             names = []
             for i, (path, (_, times, clock, _)) in enumerate(zip(paths, movies)):
                 path = Path(path).absolute()
-                if mixed_hevc or clock != scale or not video_first[i] or times[0] != 0:
+                if mixed_hevc or clock != scale or not video_first[i] or times[0] > 0:
                     aligned = staging.with_suffix(f".{i}.mov")
                     headers = ["-bsf:v", "hevc_mp4toannexb", "-tag:v", "hev1"] if mixed_hevc else []
                     run(["-i", path, "-map", "0:V:0", "-c:v", "copy", *headers,

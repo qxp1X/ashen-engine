@@ -9,10 +9,15 @@ import numpy as np
 
 def _cofactors(linear):
     """Signed cofactors give the normal transform even at singular blends."""
-    x, y, z = linear.transpose(1, 0, 2)
-    cof = np.stack((np.cross(y, z), np.cross(z, x), np.cross(x, y)), axis=1)
-    cof[(x*cof[:, 0]).sum(1) < 0] *= -1
-    return cof
+    # Keep each component contiguous while forming the nine minors.
+    (a, b, c), (d, e, f), (g, h, i) = np.ascontiguousarray(linear.transpose(1, 2, 0))
+    cof = np.empty((3, 3, len(linear)), dtype=linear.dtype)
+    cof[0] = e*i - f*h, f*g - d*i, d*h - e*g
+    cof[1] = h*c - i*b, i*a - g*c, g*b - h*a
+    cof[2] = b*f - c*e, c*d - a*f, a*e - b*d
+    det = a*cof[0, 0] + b*cof[0, 1] + c*cof[0, 2]
+    cof *= np.where(det < 0, -1, 1).astype(linear.dtype)
+    return cof.transpose(2, 0, 1)
 
 
 def pose_scene(scene):
@@ -74,7 +79,7 @@ def posed(mesh):
                 cof = _cofactors(matrix[:, :, :3])
             p[part] = np.einsum("nij,nj->ni", matrix[:, :, :3], p[part]) + matrix[:, :, 3]
             turned = np.einsum("nij,nj->ni", cof, n[part])
-            length = np.linalg.norm(turned, axis=1, keepdims=True)
+            length = np.sqrt(np.einsum("ij,ij->i", turned, turned))[:, None]
             np.divide(turned, length, out=n[part], where=length > 1e-20)
     out.positions, out.normals = p, n
     return out
