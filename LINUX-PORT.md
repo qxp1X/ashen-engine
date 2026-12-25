@@ -52,7 +52,7 @@ libx264 is the default again. Before 24 December 2026 it was `auto`, which uses 
 ### Studio
 
 - Models from files draw with all their pictures, bend by their bones and face shapes, and play their clips: *Draw models from files with all their pictures on Linux*, *Bend models by their bones and face shapes on the processor* and *Open a very large JPEG at a part of its size*
-- Model files made to do harm stop with a message: sizes that cannot be, arrays that unpack to gigabytes, nodes that stand on each other, pictures and files outside the model's folder: *Stop model files made to do harm before they cost time or memory* and *Ask for much with small files in the tests of crooked models*
+- Model files made to do harm stop with a message: sizes that cannot be, arrays that unpack to gigabytes, nodes that stand on each other, pictures and files outside the model's folder: *Stop model files made to do harm before they cost time or memory*, *Ask for much with small files in the tests of crooked models*, *Keep large pictures and tangled polygons of a model within the limits it names*, *Count every list of bones and hold deep grey pictures to the size limit* and *Say why pictures other than PNG and JPEG did not open*
 - Focus that follows who speaks, or stays on a named subject, with an opening that fits the picture: *Let the lens follow who speaks when a camera asks for it* and *Let two tests of the lens notice a missing breath and a missing rest*
 - Answers to questions in plain words, and one page about Python shots: *Answer questions in plain words with agent describe*, *Lead questions to what works on Linux now, and tell pictures from models* and *Count the subject among the options that work as a flag and in JSON*
 - Errors that name the next step: *Name the next step beside an error*
@@ -61,7 +61,7 @@ libx264 is the default again. Before 24 December 2026 it was `auto`, which uses 
 - Limits for what the reading of a picture may ask for: *Check every number and file a picture's reading may name*, *Give the points and masks of a reading one limit, and look at every folder used* and *Bound the height of an eye and the dots of its lid*
 - Pictures on panels with llvmpipe: *Show pictures on panels without a graphics card*
 - Cloth, sculptures and hair, from the Mac's own C++ files built on this computer: *Build cloth and clay on Linux from the Mac's own C++ files*, *Say which setting of a sculpture has to be above zero*, *Keep thin walls whole and hair wider than a dot in sculptures on Linux* and *Never let the name of a part become the name of a file*
-- Skin, lips, eyes, cloth and hair of sculptures shaded by OpenGL: *Shade the skin, cloth, eyes and hair of sculptures with OpenGL*
+- Skin, lips, eyes, cloth and hair of sculptures shaded by OpenGL: *Shade the skin, cloth, eyes and hair of sculptures with OpenGL* and *Draw the hair of sculptures with a program of its own*
 - Letters that stand in the scene, cut from the outlines of the font: *Stand letters in a scene on Linux, cut from the outlines of the font*, *Bound what a font file can ask for, and test the letters cut from it*, *Say when the letters of a script cannot be joined for a scene* and *Lay out the font Pillow carries as titles do*
 - The same vertices for OpenGL and Warp in less time: *Pack vertices faster for OpenGL and Warp*
 - On Warp, sculptures in plain materials, with a pupil and a white in their eyes: *Give the eyes of a sculpture their pupil and white again*
@@ -97,7 +97,7 @@ Compared with embwl0x's commit `5e7c55b`:
 | `linux/gl.py`, `linux/main.py` | Device choice and messages. `main.py` also starts the edit log and `flicker`, answers a question without loading what draws, and says where a misplaced command or shot belongs |
 | `linux/encode.py` | Encoder choice, test encode, errors of FFmpeg, odd sizes refused by name, and a call when FFmpeg runs. A Studio movie is encoded while it is drawn |
 | `linux/compare.py` | Says why a take without PNGs cannot be compared |
-| `linux/core.glsl` | Sections that only programs for pictures and models from files hold. Hair turns to the eye and is lit along its length |
+| `linux/core.glsl` | Sections that only programs for pictures and models from files hold. The hair of sculptures has a program of its own: it turns to the eye and is lit along its length |
 | `linux/lib/ashen_core/renderer.py` | The program for models from files, four pictures for each material, and one upload for a scene with models that stands still. Pictures on panels with llvmpipe. Fetches a frame while the next one is prepared. A scene can choose the lens opening of a frame |
 | `linux/flicker.py` | New. Measures how much a movie flickers |
 | `linux/lib/media.py` | Adding sound to a movie: no hang on many warnings, and the reason when FFmpeg stops early |
@@ -105,7 +105,7 @@ Compared with embwl0x's commit `5e7c55b`:
 | `linux/lib/studio/opengl.py` | Takes the encoder from `export.py`, answers from `help.py` and advice from `advice.py`. Takes in models, sculptures, pictures, the `subject` option and `plan.lens`. The guide names films from pictures |
 | `linux/lib/studio/skinning.py` | New. Bones and face shapes of models on the processor |
 | `linux/native/` | New. Small headers of our own for `simd` and `dispatch`, threads, a limit for memory and time, and the calls around the Mac's `Cloth.cpp`, `Clay.cpp` and `Picture.mm`, which are unchanged: `native.cpp`, `picture.cpp`, `dispatch.cpp`, `dispatch.h`, `simd.h`, `limits.h`, `exports.map` |
-| `linux/lib/studio/native.py` | New. Builds the library for cloth and clay once, checks what goes in, keeps finished parts |
+| `linux/lib/studio/native.py` | New. Builds the libraries for cloth, clay and pictures once, checks what goes in, keeps finished parts |
 | `linux/lib/studio/painting.py` | New. Paints what was hidden in a picture and pulls edges tight, with two functions of the Mac's `Picture.mm` or, without a compiler, with NumPy |
 | `linux/lib/studio/outlines.py` | New. Reads the outlines of letters from TrueType and CFF fonts, checking every offset and count |
 | `linux/lib/studio/solid_letters.py` | New. Cuts outlines into closed solids with a rounded edge |
@@ -127,7 +127,7 @@ Compared with embwl0x's commit `5e7c55b`:
 | `linux/tests/` | New: `test_blends.py`, `test_bones.py`, `test_corners.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_fetch.py`, `test_flicker.py`, `test_focus.py`, `test_help.py`, `test_letters.py`, `test_media.py`, `test_models.py`, `test_movie_writer.py`, `test_native.py`, `test_picture.py`, `test_picture_film.py`, `test_pictures.py`, `test_places.py`, `test_png_writers.py`, `test_speech.py`, `test_stream.py`. Changed: `test_linux.py` |
 | `gpu/kernels.py`, `gpu/backend.py` | Water reflections, sample positions and painted figures. Stops at lamps |
 | `gpu/studio_backend.py`, `gpu/test_backend.py` | Lamps, the messages for shader hooks, models from files, pictures and places, and tests of the corrections above |
-| `mac/studio/flatten.py` | Bodies arrive bent by their bones and sculptures in plain materials. Models from files arrive bent too, and the kinds of a sculpture as those of a character. Vertices are packed in blocks. The Mac does not use this file |
+| `mac/studio/flatten.py` | Bodies arrive bent by their bones and sculptures in plain materials. Models from files arrive bent too, and the kinds of a sculpture as those of a character. A layer of a place keeps the light of its picture. Vertices are packed in blocks, and shared ones as whole rows. The Mac does not use this file |
 | `mac/studio/bones.py` | Bends a whole body on the processor. The Mac does not call it |
 | `mac/studio/speech.py` | New. The macOS `say` call, moved from the next two files |
 | `mac/studio/dialogue.py`, `mac/studio/sound.py` | Ask `speech.py` for the voice |
@@ -138,7 +138,7 @@ Compared with embwl0x's commit `5e7c55b`:
 | `mac/studio/strands.py` | Fewer and wider strands on Linux |
 | `mac/studio/figures.py`, `mac/studio/bring.py`, `mac/studio/place.py`, `mac/studio/places.py` | Limits for pictures and their readings, also on the Mac. Without the Mac's library `painting.py` paints, and the answer asks for outlines |
 | `mac/studio/model.py`, `mac/studio/models.py` | A pose without a GPU, no check for the Mac's library, limits |
-| `mac/studio/gltf.py`, `mac/studio/fbx.py`, `mac/studio/found.py`, `mac/studio/paint.py` | Limits for damaged and hostile files, also on the Mac. An `.fbx` file no longer gets pictures from folders that are not its own |
+| `mac/studio/gltf.py`, `mac/studio/fbx.py`, `mac/studio/found.py`, `mac/studio/paint.py`, `mac/studio/plain.py` | Limits for damaged and hostile files, also on the Mac. An `.fbx` file no longer gets pictures from folders that are not its own |
 | `mac/studio/schema.py`, `mac/studio/scene.py` | The field `subject` of a camera, which cannot be animated, and the words about fonts. A renderer that cannot focus on a subject says so |
 | `examples/two-voices.json` | New. Two people at different depths speak in turn |
 | `LINUX.md`, `gpu/README.md`, `README.md`, `MODELS.md`, `PICTURES.md`, `FILMS.md`, `STUDIO.md`, `AGENTS.md` | Guides |
