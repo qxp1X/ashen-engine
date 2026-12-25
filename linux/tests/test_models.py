@@ -790,11 +790,54 @@ class ImportedModels(unittest.TestCase):
             self.assertEqual(ranges(renderer, stages[0]), [(0, 0, 24)])
             for stage, reference in zip(stages, expected):
                 np.testing.assert_array_equal(renderer.render(stage.scene, stage.view), reference)
-            # Stochastic alpha coverage also relies on the primitive index.
+            # Legacy soft cutouts still depend on the per-draw primitive index.
             paint = next(iter(models.load(name).meshes.values())).paint
-            for veil in (1, 2):
-                with patch.object(paint, "veil", veil):
-                    self.assertEqual(len(ranges(renderer, pose(.3))), 4)
+            with patch.object(paint, "veil", 1):
+                self.assertEqual(len(ranges(renderer, pose(.3))), 4)
+
+    def test_repeated_alpha_materials_keep_coverage_and_shadow_gaps(self):
+        from ashen_core import Renderer
+        from ashen_core.renderer import SOURCE, _paint_runs
+        from studio import models
+        from studio.direct import Stage
+
+        stages = []
+        for mode in ("MASK", "BLEND"):
+            folder = self.folder/mode
+            folder.mkdir()
+            path = panel(folder)
+            doc = json.loads(path.read_text())
+            mat = doc["materials"][0]
+            mat.update(alphaMode=mode, alphaCutoff=.45)
+            mat["pbrMetallicRoughness"]["baseColorFactor"] = [1,1,1,.65]
+            path.write_text(json.dumps(doc))
+            with Image.open(folder/"base.png") as source:
+                image = source.convert("RGBA")
+            image.putalpha(Image.fromarray(np.tile(np.arange(16, dtype="u1")*17, (8,1))))
+            image.save(folder/"base.png")
+            name, _ = models.take_in(path)
+            stage = Stage(.3, 1)
+            stage.camera((0,-5,2), (0,0,.7), 40)
+            for i in range(5):
+                stage.model(name, (i*.55-1.3, i*.08, .1), scale=.65, clip="slide", shadow=i != 2)
+            stage.add("box", "#ababab", (0,0,-.1), (4,3,.1))
+            stages.append(stage)
+
+        def ranges(r, stage):
+            g = r._geometry(stage.scene, True)
+            return (list(_paint_runs(g.paint, ~g.glass, g.starts, g.sizes)),
+                    list(_paint_runs(g.caster_paint, g.casts, g.starts, g.sizes)))
+
+        with Renderer(192,108,128,1,subframes=4,source=SOURCE.read_bytes()) as r:
+            for stage in stages:
+                self.assertEqual([len(group) for group in ranges(r, stage)], [5,4])
+            expected = [r.render(s.scene, s.view) for s in stages]
+        self.assertFalse(np.array_equal(*expected))
+        with Renderer(192,108,128,1,subframes=4) as r:
+            for stage, reference in zip(stages, expected):
+                self.assertEqual(ranges(r, stage), ([(0,0,30)], [(0,0,12), (0,18,12)]))
+                np.testing.assert_array_equal(r.render(stage.scene, stage.view), reference)
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
     def test_plain_palette_keeps_texture_and_coverage_boundaries(self):
         from copy import copy
