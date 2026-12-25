@@ -203,6 +203,7 @@ vec3 onScreen(vec3 y) {
 // Translated from figureSurface in mac/metal/Core.metal. The surface keeps its
 // finished base colour in albedo for the light that arrives from all around.
 // along is the way a hair runs. Only part 11, the hair of a sculpture, uses it.
+// Part 11 and the vertex stage of a hair: added 2026-12-25 by qxp1X, unofficial Linux work.
 vec3 figureSurface(inout vec3 albedo, vec3 finish, vec3 n, vec3 v, vec3 light,
                    float lit, vec3 sun, float spread, vec3 along) {
     int part = int(round(-finish.z));

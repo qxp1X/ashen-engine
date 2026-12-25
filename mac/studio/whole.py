@@ -1,7 +1,9 @@
 """A whole figure from a picture: how it stands there, how it is built, and what it wears.
 
 The same law that shapes a face, seen through the bones: a joint is one place. Where the picture has the joints gives
-the pose and the proportions, the outlines of its limbs say how full each one is, and only then are its colours taken."""
+the pose and the proportions, the outlines of its limbs say how full each one is, and only then are its colours taken.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: names of parts never name files."""
 import hashlib
 import json
 from copy import copy

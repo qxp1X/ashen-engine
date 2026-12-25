@@ -1,7 +1,9 @@
 """Hair, brows, lashes, fur and grass: many fine strands grown from a sculpted surface.
 
 A few hundred guides leave the surface the way they are combed, slide over what they meet and fall
-under their own weight. Every strand follows the guides nearest its root, so locks form by themselves."""
+under their own weight. Every strand follows the guides nearest its root, so locks form by themselves.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: OpenGL draws fewer and wider strands."""
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.spatial import cKDTree
