@@ -150,7 +150,8 @@ def main(args):
     try:
         return bridge(args or ["photo"])
     except SystemExit as exc:
-        if exc.code == 2 and args and not args[0].startswith("-") and args[0] not in ("still", "preview", "photo", "gate", "crossing", "full"):
+        ours = args[:1] == ["preview"] and args[1:2] and not args[1].startswith("-")        # Bridge has a preview too, and it takes only options
+        if exc.code == 2 and args and not args[0].startswith("-") and (ours or args[0] not in ("still", "preview", "photo", "gate", "crossing", "full")):
             print(misplaced(args), file=sys.stderr)
         raise
 
