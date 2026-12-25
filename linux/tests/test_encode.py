@@ -1,7 +1,7 @@
 """Checks for movie export. Run with ./run.sh test. Real encodes use the CPU only.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: nirzaf's (M.F.M Fazrin) tests of embwl0x/ashen-engine pull request 39
-were brought in, for the packet index.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: nirzaf's (M.F.M Fazrin) tests of embwl0x/ashen-engine pull requests 39
+and 40 were brought in, for the packet index and for joining.
 """
 import os
 from pathlib import Path
@@ -441,6 +441,45 @@ class RealMovies(Fresh):
             np.testing.assert_allclose(times, expected, rtol=0, atol=1e-6)
             self.assertAlmostEqual(info["seconds"], 2*a[2]+b[2])
             np.testing.assert_array_equal(list(media.frames(joined, 64, 36)), a[3]+b[3]+a[3])
+
+    def test_join_starts_each_clip_at_its_first_picture(self):
+        source = self.folder / "plain.mp4"
+        encode.write(source, list(moving())[:12], FPS, WIDTH, HEIGHT)
+        expected = list(media.frames(source, 64, 36))
+        for i, streams in enumerate((("0:v", "1:a"), ("1:a", "0:v"))):
+            with self.subTest(first=streams[0]):
+                delayed = self.folder / f"delayed-{i}.mp4"
+                media.run(["-itsoffset", "0.5", "-i", source, "-f", "s16le", "-ar", 48000,
+                           "-ac", 1, "-i", "pipe:0", "-map", streams[0], "-map", streams[1],
+                           "-c:v", "copy", "-c:a", "aac", delayed], input=bytes(2*48000*2))
+                # Standalone playback retains the half-second audio lead.
+                self.assertAlmostEqual(media.look(delayed)[1][0], .5)
+                joined = self.folder / f"joined-{i}.mp4"
+                media.join([delayed, source, delayed], joined)
+                info, times, *_ = media.look(joined)
+                np.testing.assert_allclose(times, np.arange(36)/FPS, atol=1e-6, rtol=0)
+                self.assertAlmostEqual(info["seconds"], 3)
+                np.testing.assert_array_equal(list(media.frames(joined, 64, 36)), expected*3)
+
+    def test_join_keeps_hevc_parameter_sets_across_cuts(self):
+        encode.ffmpeg()
+        # Both tracks have the same dimensions and rate, but the decoder
+        # needs each sequence header to know its coding tree unit size.
+        clips = []
+        data = np.stack(list(moving())[:6]).tobytes()
+        for size in (64, 32):
+            clip = self.folder / f"blocks-{size}.mp4"
+            media.run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{WIDTH}x{HEIGHT}",
+                       "-framerate", FPS, "-i", "pipe:0", "-c:v", "libx265", "-pix_fmt", "yuv420p",
+                       "-x265-params", f"pools=1:bframes=0:ctu={size}", "-tag:v", "hvc1", clip], input=data)
+            clips.append(clip)
+        for i, order in enumerate((clips, clips[::-1])):
+            with self.subTest(first=order[0].name):
+                joined = self.folder / f"mixed-{i}.mp4"
+                media.join(order, joined)
+                expected = [frame for clip in order for frame in media.frames(clip, WIDTH, HEIGHT)]
+                np.testing.assert_array_equal(list(media.frames(joined, WIDTH, HEIGHT)), expected)
+                np.testing.assert_allclose(media.look(joined)[1], np.arange(12)/FPS, atol=1e-6, rtol=0)
 
     def test_join_preserves_frames_with_different_track_clocks(self):
         def decoded(path):

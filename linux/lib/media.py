@@ -5,7 +5,8 @@ linux/main.py puts the pinned FFmpeg on PATH.
 
 Modified 2026-12-25 by qxp1X, unofficial Linux work: clips that were trimmed without encoding them again, and
 join() names a full disk and leaves no FFmpeg behind after Ctrl-C. The packet index that streams and keeps the times of
-Matroska is nirzaf's (M.F.M Fazrin), from embwl0x/ashen-engine pull request 39.
+Matroska is nirzaf's (M.F.M Fazrin), from embwl0x/ashen-engine pull request 39, and so is, from 40, that a joined clip starts
+at its first picture and that HEVC clips with other settings keep their headers.
 """
 from itertools import chain, pairwise
 from math import lcm
@@ -283,7 +284,17 @@ def join(paths, dest, sound=None):
         if scale > 1_000_000:
             scale = max(1_000_000, max(clocks))
             break
-    ends = np.cumsum([m["seconds"] for m,*_ in movies])
+    # A discarded audio track may start before the first picture. Concat
+    # starts each isolated video at its first packet, so use the span of
+    # its pictures for the cut. Leave single-file soundtrack timing alone.
+    ends = np.cumsum([m["seconds"] - (times[0] if len(movies) > 1 else 0)
+                      for m, times, *_ in movies])
+
+    alike = all(m[3] == settings for m in movies)
+    # Concat auto-converts H.264, but for HEVC it can leave the decoder
+    # using the first clip's parameter sets across a change of settings.
+    # Carry each clip's headers in-band at its random access points.
+    mixed_hevc = first["codec"] == "hevc" and not alike
 
     def write(staging):
         args = ["-i",Path(paths[0]).absolute()]
@@ -293,11 +304,12 @@ def join(paths, dest, sound=None):
             # The concat demuxer interprets every packet in the first track's
             # time base. A duration directive alone cannot rescale timestamps.
             names = []
-            for i, (path, (_, _, clock, _)) in enumerate(zip(paths, movies)):
+            for i, (path, (_, times, clock, _)) in enumerate(zip(paths, movies)):
                 path = Path(path).absolute()
-                if clock != scale or not video_first[i]:
+                if mixed_hevc or clock != scale or not video_first[i] or times[0] != 0:
                     aligned = staging.with_suffix(f".{i}.mov")
-                    run(["-i", path, "-map", "0:V:0", "-c:v", "copy",
+                    headers = ["-bsf:v", "hevc_mp4toannexb", "-tag:v", "hev1"] if mixed_hevc else []
+                    run(["-i", path, "-map", "0:V:0", "-c:v", "copy", *headers,
                          "-video_track_timescale", scale, aligned])
                     path = aligned.absolute()
                 names.append(str(path).replace("'", r"'\''"))
@@ -305,13 +317,12 @@ def join(paths, dest, sound=None):
             reel.write_text("ffconcat version 1.0\n"+"".join(
                 f"file '{name}'\nduration {step/1e6:.6f}\n" for name,step in zip(names,np.diff(stops,prepend=0))))
             # Frames made with the same settings pass through as they are.
-            alike = all(m[3]==settings for m in movies)
             args = ["-f","concat","-safe","0","-auto_convert",int(not alike),"-i",reel]
         if sound is not None:
             args += ["-f","f32le","-ar","48000","-ac","2","-i","pipe:0","-map","1:a:0",*AAC,"-b:a","320k"]
         args += ["-map","0:V:0","-c:v","copy","-map_metadata","-1"]
         if first["codec"]=="hevc":
-            args += ["-tag:v","hvc1"]
+            args += ["-tag:v", "hev1" if mixed_hevc else "hvc1"]
         if dest.suffix.lower() in (".mp4",".mov"):
             args += ["-video_track_timescale",scale,"-movflags","+faststart"]
         said, broken = bytearray(), False
