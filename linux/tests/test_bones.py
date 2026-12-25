@@ -219,8 +219,8 @@ class Bones(unittest.TestCase):
                     self.assertNotIn(parts[name].strip(), text)
                 if not defines["ASHEN_PAINT"]:  # those with pictures count their triangles in another way
                     said.update(text.encode())
-        # The programs of embw_l0x's commit bfce0f0. This number changes only together with the pictures that everything is compared with.
-        self.assertEqual(said.hexdigest()[:32], "a93da0cf5cb767875b0dabde4fa8502c")
+        # The programs of embw_l0x's commit aa6501ec. This number changes only together with the pictures that everything is compared with.
+        self.assertEqual(said.hexdigest()[:32], "7dd5d42a6ada87f33e56e7de0e09ba9b")
         lines = np.stack((np.zeros((9, 5)), np.linspace(-8, 8, 9)[:, None]+np.zeros(5), np.tile(np.linspace(-9, 9, 5), (9, 1))), 2)
         for hair in (False, True):
             s = Stage(0, 1)
