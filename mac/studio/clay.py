@@ -269,13 +269,14 @@ class Clay:
             if mode in (3, 4) and amount > 0 or mode == 4: self.boxes[part] += [[-abs(amount)]*3, [abs(amount)]*3]
 
     # ---- asking the engine --------------------------------------------------------------
-    def packed(self):
+    def packed(self, *more):
+        """The strokes as Clay.cpp takes them, looked over for the room of all shapes and any `more` places it will ask about."""
         rows = np.array(self.rows, STROKE) if self.rows else np.zeros(0, STROKE); data = np.concatenate(self.data).astype("f4") if self.data else np.zeros(1, "f4")
-        tape(rows, data, self.names); return rows, np.r_[data, np.zeros(4, "f4")].astype("f4")
+        room = [b for b in self.boxes.values() if b[0, 0] <= b[1, 0]]; tape(rows, data, self.names, 4*max((float(np.abs(q).max(initial=0)) for q in (*room, *more)), default=0)+100); return rows, np.r_[data, np.zeros(4, "f4")].astype("f4")
 
     def distance(self, part, p, reach=0.):
         """How far points are from a part, less than nothing inside. Far quicker for many points with a reach, beyond which only `far` is known."""
-        rows, data = self.packed(); p = np.ascontiguousarray(np.asarray(p).reshape(-1, 3), "f4"); d = np.empty(len(p), "f4")
+        p = np.ascontiguousarray(np.asarray(p).reshape(-1, 3), "f4"); rows, data = self.packed(p); d = np.empty(len(p), "f4")
         _native().ashen_clay_field(_at(rows), len(rows), _at(data), len(self.names), self.names.index(part), _at(p), ct.c_int64(len(p)), ct.c_float(reach), _at(d)); return d
 
     def snap(self, part, view, q):

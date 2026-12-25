@@ -117,6 +117,37 @@ class Checks(unittest.TestCase):
                     call()
             self.assertEqual(self.reached, ["clay_field"])
 
+    def test_a_stroke_stays_where_it_can_be_counted(self):
+        """Clay.cpp takes the nearest piece of a path from 1e9 down. With every piece further away it read before the first."""
+        path, size = [[0, 0, z, 1] for z in range(0, 40, 4)], 1e6
+        stretch = lambda k: [[k, 0, 0], [0, k, 0], [0, 0, k]]
+        web = {"add": "web", "paths": [[[0, 0, 0], [0, 0, 9]], [[9, 0, 0], [9, 0, 9]]]}
+        with patch.object(clay, "library", self.library):
+            clay._native.cache_clear()
+            self.addCleanup(clay._native.cache_clear)
+            def ask(stroke, place=(0, 0, 0)):
+                clay.Clay({"a": {"strokes": [BALL, stroke]}}).distance("a", np.array([place]))
+            for good in ({"add": "limb", "path": path}, {"add": "limb", "path": path, "turn": [30, 0, 10], "flat": [1, .05, 9]}, {**web, "turn": stretch(1.02)},
+                         {"add": "limb", "path": path, "at": [1e5, 0, 0]}, {"rough": .2, "grain": .5}):
+                with self.subTest(good):
+                    ask(good)
+            reached = len(self.reached)
+            self.assertGreater(reached, 0)
+            for bad, place in (({"add": "limb", "path": path, "turn": stretch(size)}, (0, 0, 0)), ({**web, "turn": stretch(size)}, (0, 0, 0)), ({"add": "ball", "size": 2, "turn": stretch(1e7)}, (0, 0, 0)),
+                               ({"add": "limb", "path": path, "flat": [1, 1e-5, 1], "at": [1e4, 0, 0]}, (0, 0, 0)), ({"add": "limb", "path": path, "flat": [1, 1e-3, 1]}, (0, 1e6, 0))):
+                with self.subTest(bad), self.assertRaisesRegex(ValueError, "^a has a stroke with a turn or a flat"):
+                    ask(bad, place)
+            self.assertEqual(len(self.reached), reached)
+
+    def test_the_air_for_cloth_is_bounded_along_each_side(self):
+        """The product alone let one side grow until single precision rounds its last cell past the end."""
+        long = 5_000_000
+        self.assertGreater(int(np.float32(long)-np.float32(1.001)), long-2)
+        native.air(np.array([300, 200, 300]))
+        for dims in ((2, 2, long), (2, native.AXIS+1, 2), (1, 9, 9), (-9, -9, 9), (4000, 4000, 4000), (np.nan, 9, 9)):
+            with self.subTest(dims), self.assertRaisesRegex(ValueError, "too large to hang"):
+                native.air(np.array(dims))
+
     def test_a_garment_is_held_by_its_own_points(self):
         def wear(**change):
             v = {**dict(xyz=np.zeros((4, 3), "f4"), link=np.array([[0, 1], [2, 3]], "u4"), rest=np.ones(2, "f4"), give=np.zeros(2, "f4"), hold=np.ones(4, "f4"),
@@ -128,6 +159,7 @@ class Checks(unittest.TestCase):
         self.assertEqual(self.reached, ["clay_wear"])
         nan = float("nan")
         for change in (dict(link=np.array([[0, 1], [2, 4]], "u4")), dict(link=np.array([[0, 1], [2, 1000]], "u4")), dict(dims=np.array([1, 2, 2], "i4")),
+                       dict(dims=np.array([2, 2, native.AXIS+1], "i4"), grid=np.ones(4*native.AXIS+4, "f4")),
                        dict(xyz=np.full((4, 3), nan, "f4")), dict(hold=np.full(4, nan, "f4")), dict(grid=np.full(64, nan, "f4")), dict(corner=np.full(3, nan, "f4")),
                        dict(rest=np.array([1, -1], "f4")), dict(rest=np.array([1, 1e9], "f4")), dict(give=np.array([0, -1], "f4")), dict(give=np.array([0, np.inf], "f4")),
                        dict(gap=nan), dict(steps=0)):
@@ -510,6 +542,28 @@ class Native(unittest.TestCase):
             moved = np.abs(pictures[0]-pictures[1]).max(2) > 20
             self.assertTrue(.03 < moved.mean() < .6, moved.mean())
             self.assertGreater(made.triangles, 5000)
+
+    def test_a_caller_from_the_wire_names_no_files(self):
+        """Scenes refuse a picture that comes with a request. A sculpture took any file to match, and drew it on its sheet."""
+        from studio import agent
+        from studio.opengl import OpenGLStudio
+        secret = Path(self.folder.name)/"secret.png"
+        home, backend = Path(self.folder.name)/"known/sculptures", OpenGLStudio()
+        (home/"known").mkdir(parents=True)
+        (home/"known/sculpture.json").write_text(json.dumps({"parts": {"a": {"b": BALL}}, "match": {"face": {"picture": "/kept/face.jpg"}}}))
+        with patch.object(sculpture, "HOME", home), patch.object(sculpture, "advance", return_value={}) as advance:
+            ask = lambda name, picture, **more: {"sculpture": name, "set": {"match": {"face": {"picture": picture, "points": {}}}}, **more}
+            for request in (ask("pear", str(secret)), ask("known", str(secret)), ask("pear", str(secret), start="known"), ask("pear", "/kept/face.jpg"), ask("pear", 5)):
+                with self.subTest(request):
+                    with self.assertRaisesRegex(Problem, "Add pictures on the command line") as said:
+                        agent.run("sculpt", request, backend=backend, way="mcp")
+                    self.assertEqual(said.exception.path, "set.match.face.picture")
+                    self.assertTrue(agent.tool_result("ashen_sculpt", request, backend=backend)["isError"])
+            advance.assert_not_called()
+            for request in (ask("known", "/kept/face.jpg"), ask("pear", "/kept/face.jpg", start="known"), {"sculpture": "known", "set": {"match": {"face": None}}}, {"sculpture": "pear"}):
+                agent.run("sculpt", request, backend=backend, way="mcp")
+            agent.run("sculpt", ask("pear", str(secret)), backend=backend, local=True)
+            self.assertEqual(advance.call_count, 5)
 
     def test_a_backend_without_sculptures_says_where_they_are_made(self):
         from studio import agent

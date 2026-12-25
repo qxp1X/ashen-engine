@@ -1,4 +1,6 @@
-"""Local CLI and MCP tools share one operation table and error format."""
+"""Local CLI and MCP tools share one operation table and error format.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a backend can sculpt, and pictures to match come from the command line."""
 import argparse
 import base64
 from hashlib import sha256
@@ -184,6 +186,20 @@ def own_pictures(data, old, path="$"):
             raise Problem(f"{path}.objects.{name}.picture", "Add pictures on the command line with ./run.sh agent edit, then use the revision it returns")
 
 
+def own_likeness(params):
+    """The same for the pictures that a sculpture is matched to. Those of the one saved here, or the one it starts from, are known."""
+    from . import sculpture
+    change = params.get("set")
+    todo = change.get("match") if isinstance(change, dict) else None
+    here = sculpture.names()
+    name = next((n for n in (params["sculpture"], params.get("start")) if n in here), None)
+    saved = sculpture.read(name).get("match") if name else None
+    known = [q.get("picture") for q in (saved or {}).values() if isinstance(q, dict)]
+    for key, item in (todo if isinstance(todo, dict) else {}).items():
+        if isinstance(item, dict) and item.get("picture") not in (None, *known):
+            raise Problem(f"set.match.{key}.picture", "Add pictures on the command line with ./run.sh agent sculpt NAME --set, then go on with the sculpture it saves")
+
+
 def merge(data, patch):
     if not isinstance(patch, dict):
         return patch
@@ -282,6 +298,7 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
         return advance(params["picture"], params.get("set"), params.get("kind"), params.get("height"), way, params.get("near"))
     if action == "sculpt":
         if backend and not getattr(backend, "sculpts", False): raise Problem("action", "Sculpt on a Mac or with the Linux OpenGL launcher. This backend does not draw sculptures yet")
+        if not local: own_likeness(params)
         from .sculpture import advance
         return advance(params["sculpture"], params.get("set"), params.get("start"), params.get("near"), params.get("move"), way)
     if action == "film":

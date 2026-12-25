@@ -49,6 +49,8 @@ STROKES = 20_000                                                        # after 
 WORK = 1_000_000                                                        # shapes that one point may have to be measured against
 DEEP = 64                                                               # parts that wrap parts that wrap parts
 AIR = 20_000_000                                                        # cells of the grid that cloth hangs in
+AXIS = 4096                                                             # and along each side. Clay.cpp counts them in single precision
+FAR = 5e8                                                               # the furthest number of a stroke's own frame. Clay.cpp begins its search for the nearest at 1e9
 MEMORY = 4 << 30                                                        # bytes for one call, and never most of what is free
 SECONDS = 900
 STRIDE = {1: 5, 3: 5, 4: 2, 7: 4}                                       # numbers in one row of a limb, a loft, a plate and a web
@@ -249,7 +251,7 @@ class Library:
         n, m = getattr(n, "value", n), getattr(m, "value", m)
         size = look(dims, ct.c_int32, 3).astype(int)
         links, lengths, gives = look(link, ct.c_uint32, 2*m), look(rest, F32, m), look(give, F32, m)
-        if not (size.min() >= 2 and all(np.isfinite(look(p, F32, k)).all() for p, k in ((xyz, 3*n), (hold, n), (grid, int(size.prod())), (corner, 3)))
+        if not (size.min() >= 2 and size.max() <= AXIS and np.prod(size.astype(float)) <= AIR and all(np.isfinite(look(p, F32, k)).all() for p, k in ((xyz, 3*n), (hold, n), (grid, int(size.prod())), (corner, 3)))
                 and (lengths >= 0).all() and (lengths <= LENGTH).all() and (gives >= 0).all() and np.isfinite(gives).all()
                 and links.max(initial=0) < n and all(np.isfinite(getattr(v, "value", v)) for v in (cell, gap, grip, seconds)) and steps > 0):
             raise ValueError("This cannot be hung as cloth. Use slack, stiff and gap above 0, such as slack 1.04, stiff 2 and gap 0.3")
@@ -297,8 +299,8 @@ def opened(strokes):
     return strokes
 
 
-def tape(rows, data, names):
-    """Look over the packed strokes, which C++ takes as they are."""
+def tape(rows, data, names, far=LENGTH):
+    """Look over the packed strokes, which C++ takes as they are. `far` is how far out it will ask about them."""
     if len(data) > 20_000_000:
         raise ValueError("The paths and outlines of this sculpture have too many points")
     if not len(rows):
@@ -323,11 +325,17 @@ def tape(rows, data, names):
     refuse((shape == 7) & (a[:, 1] != 16), "has a web that is none")
     refuse((shape == 7) & (count % 16 > 0), "has a web that is none")
     refuse((start < 0) | (start+room > len(data)), "has a stroke that ends nowhere")
+    # A turn that is none, as it stretches, or a flat of next to nothing can move a place out of reach. Then no part of a
+    # path or a web is the nearest, and Clay.cpp would look for one before its first.
+    turn = np.abs(rows["m"][:, [[0, 1, 2], [4, 5, 6], [8, 9, 10]]]).sum(2).astype(float)
+    own = turn*far+np.abs(rows["m"][:, [3, 7, 11]])
+    limb = shape == 1
+    own[limb] /= a[limb, :3]
+    refuse(~(own <= FAR).all(1), "has a stroke with a turn or a flat that moves it too far away. A turn is three angles, or three directions of length one")
     # Every place in the grain has to fit into a whole number.
-    turn = np.abs(rows["m"][:, [[0, 1, 2], [4, 5, 6], [8, 9, 10]]]).sum(2)
     grain = rows["noise"][:, :3]
     with np.errstate(divide="ignore", invalid="ignore"):
-        fine = (grain > 0).all(1) & ((turn*LENGTH/grain).max(1)*4.2+np.abs(a[:, 7])*4.2 < 2e9)
+        fine = (grain > 0).all(1) & ((turn*max(far, LENGTH)/grain).max(1)*4.2+np.abs(a[:, 7])*4.2 < 2e9)
     refuse((rows["mode"] == 4) & ~fine, "has a grain that is too small, or a seed that is too large")
     # A part that wraps a part takes all of its work along, and the work doubles where one is wrapped twice.
     other, group, wraps = rows["other"], rows["group"], shape == 5
@@ -348,7 +356,8 @@ def tape(rows, data, names):
 
 def air(dims):
     """The grid that cloth hangs in."""
-    if not np.isfinite(dims).all() or np.prod(np.asarray(dims, float)) > AIR:
+    dims = np.asarray(dims, float)
+    if not (np.isfinite(dims).all() and dims.min() >= 2 and dims.max() <= AXIS and np.prod(dims) <= AIR):
         raise ValueError("This garment is too large to hang. Cloth can be about two metres in every direction")
 
 
