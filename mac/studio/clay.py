@@ -11,6 +11,7 @@ drawn on, as [across, up], and the engine finds the surface there.
 
 Modified 2026-12-25 by qxp1X, unofficial Linux work: Linux builds Clay.cpp itself and looks at what it is asked first."""
 import ctypes as ct
+import re
 import shutil
 import tempfile
 from functools import cache
@@ -28,8 +29,8 @@ from scipy.ndimage import gaussian_filter1d
 from ashen_core import Material
 from .cloth import LIBRARY
 from .sculpt import INK, LEATHER, Figure, rotate
-try: from .native import DETAIL, READ, air, kept, library, opened, sane, tape          # linux/lib/studio builds the same C++ file
-except ModuleNotFoundError: DETAIL, READ = 1., (); library = kept = None; air = sane = tape = lambda *_: None; opened = lambda q: q
+try: from .native import DETAIL, READ, air, kept, keep as store, library, opened, sane, tape          # linux/lib/studio builds the same C++ file
+except ModuleNotFoundError: DETAIL, READ = 1., (); library = kept = store = None; air = sane = tape = lambda *_: None; opened = lambda q: q
 
 SHAPES = ("ball", "limb", "block", "loft", "plate", "wrap", "plane", "web")
 VERBS = {"add": 0, "cut": 1, "keep": 2, "swell": 3, "crease": 3, "rough": 4, "paint": 5}
@@ -106,8 +107,15 @@ def spread(strokes):
 KEPT = kept() if kept else Path(tempfile.gettempdir())/"ashen-clay"                         # sculpted parts that have not changed are read back from here
 
 
+def shelf(name):
+    """The file for a part. Its name comes from somebody's sculpture and could be a path, so it never becomes one."""
+    return "part-"+hashlib.sha256(name.encode("utf-8", "surrogatepass")).hexdigest()[:32]
+
+
 def keep(folder, arrays):
     """Write arrays whole or not at all, and drop the oldest once they fill more than four gigabytes."""
+    if not all(re.fullmatch(r"[a-z0-9-]{1,40}", k) for k in arrays): raise ValueError("Files are named by the engine. Use shelf(name) for a part")
+    if store: return store(KEPT, folder, arrays)
     try:
         KEPT.mkdir(exist_ok=True); new = Path(tempfile.mkdtemp(dir=KEPT, prefix="new-"))
         for k, a in arrays.items(): np.save(new/f"{k}.npy", a)
@@ -279,7 +287,7 @@ class Clay:
         rows, data = self.packed(); lo, hi = self.boxes[part]
         if lo[0] > hi[0]: raise ValueError(f"{part} has no shape to show. Start it with an add")
         size = float((hi-lo).max()); coarse = coarse or min(size/36, float(self.parts[part].get("coarse", 1e9))); layer = [abs(s.get("out", 0)) for s in self.parts[part]["strokes"] if s.get("add") == "wrap" and not s.get("own")]     # a layer hides what is finer than itself
-        finest = finest or max(size/1800, float(self.parts[part].get("finest", min(layer) if layer else 0)))/self.fine; lo, hi = lo-coarse*2, hi+coarse*2
+        finest = finest or max(size/1800, float(self.parts[part].get("finest", min(layer) if layer else 0)))/(self.fine if self.fine > 1 else self.fine**.5); lo, hi = lo-coarse*2, hi+coarse*2
         box = np.r_[lo, hi].astype("f4"); cells = np.array([coarse, finest], "f4"); n = np.zeros(2, "i8"); L = _native()
         kept = KEPT/hashlib.sha1((self.key()+part+repr((box.tolist(), cells.tolist(), Path(L._name).stat().st_mtime_ns))).encode()).hexdigest()[:20]
         try: return tuple(np.load(kept/f"{k}.npy") for k in "pqsi")

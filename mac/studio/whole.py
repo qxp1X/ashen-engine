@@ -12,7 +12,7 @@ from PIL import Image, ImageOps
 
 from . import human, match as match_
 from .bones import bent, told
-from .clay import KEPT, keep
+from .clay import KEPT, keep, shelf
 from .match import JOINTS
 from .schema import Problem
 
@@ -135,8 +135,8 @@ def embodied(doc, made, key):
         for k, q in paint.items():
             if not Path(q["picture"]).expanduser().is_file(): raise Problem(f"set.match.{k}.picture", f"No picture at {q['picture']}")
         kept = KEPT/hashlib.sha1(("wear"+json.dumps([kept.name, {k: [q["paint"], q["picture"], Path(q["picture"]).expanduser().stat().st_mtime_ns] for k, q in paint.items()}, doc["parts"]])).encode()).hexdigest()[:20]
-        try: worn = {n: np.load(kept/f"{n}.npy") for n in json.loads(np.load(kept/"text.npy").tobytes().decode())}
-        except (OSError, ValueError, EOFError): worn = painted(doc, made, make(done), got["stood"]); keep(kept, {**worn, "text": np.frombuffer(json.dumps(list(worn)).encode(), "u1")})
+        try: worn = {n: np.load(kept/f"{shelf(n)}.npy") for n in json.loads(np.load(kept/"text.npy").tobytes().decode())}
+        except (OSError, ValueError, EOFError): worn = painted(doc, made, make(done), got["stood"]); keep(kept, {**{shelf(n): v for n, v in worn.items()}, "text": np.frombuffer(json.dumps(list(worn)).encode(), "u1")})
         made = dict(made); known = tuple(worn)
         for n, c in worn.items(): s = made[n][2].copy(); s[:, :3] = c; made[n] = (*made[n][:2], s, *made[n][3:])
     f = make(done, made, known); f.stood = got["stood"]; f.views = {**f.views, **{k: match_.View(d["view"], d["far"], d["mid"]) for k, d in got["stood"].items()}}; return f

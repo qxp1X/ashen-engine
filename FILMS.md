@@ -53,7 +53,7 @@ The film lives in `takes/films/NAME`. Put the shots there as JSON scenes or [Pyt
 ./run.sh agent film harbor --set '{"fade_out": 2, "sound": {"soundtrack": "ambient"}}'
 ```
 
-`--set` changes only what it names. A list replaces the whole list and `null` removes a field. `--set @changes.json` reads the change from a file.
+`--set` changes only what it names. A list replaces the whole list and `null` removes a field. On Linux, braces with the names of shots change only those shots. `--set @changes.json` reads the change from a file.
 
 | For each shot | |
 | --- | --- |
