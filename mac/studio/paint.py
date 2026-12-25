@@ -28,7 +28,7 @@ WORDS = {                                            # how pictures of a set end
 ENDS = {w: role for role, words in WORDS.items() for w in words.split()}
 CHANNELS = {"orm": "arm", "arm": "arm", "occlusionroughnessmetallic": "arm", "metallicroughness": "-rm", "metalrough": "-rm",
             "rma": "rma", "mra": "mra", "metallicsmoothness": "m--g", "specularglossiness": "---g"}
-OPENS = ("PNG", "JPEG", "MPO", "TGA", "TIFF", "BMP", "DIB", "WEBP", "PSD", "DDS", "GIF", "JPEG2000", "AVIF", "PPM", "SGI", "PCX")
+OPENS = ("PNG", "JPEG", "TGA", "TIFF", "BMP", "DIB", "WEBP", "PSD", "DDS", "GIF", "JPEG2000", "AVIF", "PPM", "SGI", "PCX")
 MOST, ROOM = 8192, 3 << 29                          # pixels across, and bytes for all pictures of a model
 
 

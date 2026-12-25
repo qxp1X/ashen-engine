@@ -1422,6 +1422,20 @@ class ImportedModels(unittest.TestCase):
                 lean = normal[...,:2].astype(int).reshape(-1, 2)-128
                 self.assertEqual((np.abs(lean).max(0) > 5).tolist(), [name == "row", name == "column"])
 
+    def test_every_kind_of_picture_opens(self):
+        """Pillow asks each kind in turn, so a name it does not know keeps all after it from opening."""
+        from studio import paint
+        for ending, kind in (("png","PNG"), ("jpg","JPEG"), ("jpg","MPO"), ("tga","TGA"), ("tif","TIFF"), ("bmp","BMP"),
+                             ("webp","WEBP"), ("dds","DDS"), ("gif","GIF")):
+            with self.subTest(kind):
+                path = self.folder/f"leaf-{kind}.{ending}"
+                Image.new("RGB", (16,8), (20,200,40)).save(path, kind)
+                notes = []
+                rows = paint.pixels(path, notes, path.name)
+                self.assertEqual(notes, [])
+                self.assertEqual(rows.shape, (8,16,3))
+                self.assertLess(np.abs(rows.astype(int)-(20,200,40)).max(), 12)
+
     def test_remote_requests_use_saved_models(self):
         from studio import agent
         from studio.opengl import OpenGLStudio
