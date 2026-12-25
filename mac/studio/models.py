@@ -177,39 +177,42 @@ def take_in(path, change=None, height=None, name=None):
         return name, saved
     fresh = None
     try:
-        with budget:
-            beside.asked.clear()
-            if mark[0] > budget.room:
-                raise Broken(f"This file has {mark[0]/1e9:.1f} GB, more than this computer should hold. Make it simpler where it was made")
-            data = path.read_bytes()
-            with np.errstate(all="ignore"):
-                meta, arrays, paints = model_.read(data, path, {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own)
-            plain, place, size = settled(meta, arrays, paints, own)
-            HOME.mkdir(parents=True, exist_ok=True)
-            fresh = Path(tempfile.mkdtemp(prefix=".new-", dir=HOME))
-            shared = {} if LOCAL_IMPORT and len(paints) > 1 else None
-            kept = [covered(fresh, k, q, tile, shared) for k, (q, tile) in enumerate(paints)]
-    except (Broken, ValueError, MemoryError) as e:
+        try:
+            with budget:
+                beside.asked.clear()
+                if mark[0] > budget.room:
+                    raise Broken(f"This file has {mark[0]/1e9:.1f} GB, more than this computer should hold. Make it simpler where it was made")
+                data = path.read_bytes()
+                with np.errstate(all="ignore"):
+                    meta, arrays, paints = model_.read(data, path, {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own)
+                plain, place, size = settled(meta, arrays, paints, own)
+                HOME.mkdir(parents=True, exist_ok=True)
+                fresh = Path(tempfile.mkdtemp(prefix=".new-", dir=HOME))
+                shared = {} if LOCAL_IMPORT and len(paints) > 1 else None
+                kept = [covered(fresh, k, q, tile, shared) for k, (q, tile) in enumerate(paints)]
+        except (Broken, ValueError, MemoryError) as e:
+            raise Problem("set" if isinstance(e, Unfit) else "model", FULL.format(path.name) if isinstance(e, MemoryError) else str(e)) from None
+        for (q, _), packed in zip(paints, kept):
+            if q.get("unlit"):
+                packed["unlit"] = True
+                if not LOCAL_IMPORT:
+                    q["notes"].append("made to show its colors in any light. Here it is lit like everything else")
+            meta["notes"] += [n for n in dict.fromkeys(f"{q['name']}: {n}" for n in q["notes"]) if n not in meta["notes"]]
+        np.savez(fresh/"arrays.npz", **arrays)
+        near = beside.asked | {source for q, _ in paints for source, _ in q["pictures"].values() if isinstance(source, Path)}
+        pictures = {}
+        for q, _ in paints:
+            pictures[q["name"]] = {use: name_ if use != "packed" else f"{source.name if isinstance(source, Path) else name_}" for use, (source, name_) in q["pictures"].items()}
+        report = dict(size_m=[round(float(v), 4) for v in size], polygons=meta["polygons"], triangles=plain.triangles, parts=len(plain.parts), pictures=pictures)
+        saved = dict(format=FORMAT, source=dict(path=str(path), reader=reader, mark=mark, beside={str(p): stamp(p) for p in sorted(near)}, sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=kept, place=place.tolist(), report=report)
+        (fresh/"model.json").write_text(json.dumps(saved))
+        if here.exists():
+            shutil.rmtree(here)                       # only what this function made
+        os.replace(fresh, here)
+        fresh = None
+    finally:                                          # also when the user stops it, or the disk is full
         if fresh is not None:
-            shutil.rmtree(fresh)                      # only what was begun here
-        raise Problem("set" if isinstance(e, Unfit) else "model", FULL.format(path.name) if isinstance(e, MemoryError) else str(e)) from None
-    for (q, _), packed in zip(paints, kept):
-        if q.get("unlit"):
-            packed["unlit"] = True
-            if not LOCAL_IMPORT:
-                q["notes"].append("made to show its colors in any light. Here it is lit like everything else")
-        meta["notes"] += [n for n in dict.fromkeys(f"{q['name']}: {n}" for n in q["notes"]) if n not in meta["notes"]]
-    np.savez(fresh/"arrays.npz", **arrays)
-    near = beside.asked | {source for q, _ in paints for source, _ in q["pictures"].values() if isinstance(source, Path)}
-    pictures = {}
-    for q, _ in paints:
-        pictures[q["name"]] = {use: name_ if use != "packed" else f"{source.name if isinstance(source, Path) else name_}" for use, (source, name_) in q["pictures"].items()}
-    report = dict(size_m=[round(float(v), 4) for v in size], polygons=meta["polygons"], triangles=plain.triangles, parts=len(plain.parts), pictures=pictures)
-    saved = dict(format=FORMAT, source=dict(path=str(path), reader=reader, mark=mark, beside={str(p): stamp(p) for p in sorted(near)}, sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=kept, place=place.tolist(), report=report)
-    (fresh/"model.json").write_text(json.dumps(saved))
-    if here.exists():
-        shutil.rmtree(here)                       # only what this function made
-    os.replace(fresh, here)
+            shutil.rmtree(fresh, ignore_errors=True)  # only what was begun here
     return name, saved
 
 

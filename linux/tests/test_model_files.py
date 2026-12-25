@@ -650,6 +650,31 @@ class Hostile(Bench):
                     self.assertEqual([use for _, use, _ in meta["lost"]], ["base"])
         self.assertFalse([p for p in opened if p.name.startswith("secret")])
 
+    def test_a_picture_past_the_limit_of_pillow_is_called_too_large(self):
+        from studio import paint
+        for kind in ("JPEG", "PNG"):
+            out, notes = BytesIO(), []
+            Image.new("L", (110, 110), 90).save(out, kind)
+            with self.subTest(kind), patch.object(Image, "MAX_IMAGE_PIXELS", 5000):
+                self.assertIsNone(paint.pixels(out.getvalue(), notes, "wide"))
+                self.assertEqual(notes, ["wide has more than 10,000 pixels, too many to open. Save it smaller"])
+
+    def test_a_clip_that_throws_it_out_of_the_world_is_told(self):
+        """Its own pose is fine, and every key is a number."""
+        from studio import models
+        from studio.schema import Problem
+        for far in (5., 1e13):
+            g = self.covered()
+            g.add("animations", name="Jump", channels=[dict(sampler=0, target=dict(node=0, path="translation"))],
+                  samplers=[dict(input=g.rows([0., 1.]), output=g.rows([(0, 0, 0), (far, 0, 0)]), interpolation="LINEAR")])
+            file = self.file(g, f"jump{far:.0f}.glb")
+            with self.subTest(far=far):
+                if far == 5:
+                    self.assertEqual([c["name"] for c in models.take_in(file)[1]["meta"]["clips"]], ["Jump"])
+                else:
+                    with self.assertRaisesRegex(Problem, "clip Jump throws it out of the world"):
+                        models.take_in(file)
+
     def test_pipes_and_long_lines_are_not_waited_for(self):
         """Opening a pipe stops until somebody writes to it. A line of settings before a picture was copied for each of them."""
         import os
@@ -773,6 +798,45 @@ class Costs(Bench):
         self.assertEqual((shapes, notes), ([[8192, 8192, 4], None, [8192, 8192, 4], None], []))
         self.assertLess(read, 768)
         self.assertLess(whole, 1024)                      # both are 256 MB in the end
+
+    def test_what_a_text_takes_is_known_before(self):
+        """Short words cost most: a face such as f 1 2 3 takes seventy bytes for each of its characters while it is worked out."""
+        import tracemalloc
+        from studio import plain
+        from studio.found import budget
+        lines = {b"f 1 2 3": 1.6, b"f 1 2 3 4 5 6 7 8 9": 1.6, b"f 1234567 1234568 1234569": 1.6, b"f 123456/123456/123456 123457/123457/123457 123458/123458/123458": 1.6, b"f -1/-1/-1 -1/-1/-1 -1/-1/-1": 1.6,
+                 b"v 0.123456 0.123456 0.123456": 2.2, b"v 1e1 1e1 1e1": 1.6, b"v 0 0 0 1 1 1": 9, b"vt 0 0": 9, b"g x": 9, b"a "*2000: 9, b"x"*4000: 9, b"": 9}
+        for line, most in lines.items():
+            data, asked = b"v 0 0 0\nv 0 0 0\nv 0 0 0\n"+(line+b"\n")*(300_000//(len(line)+1)), []
+            tracemalloc.start()
+            try:
+                with patch.object(type(budget), "need", lambda _, size, counted=False: asked.append(size)):
+                    plain.words(data, 0, len(data))
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            with self.subTest(line[:30]):
+                self.assertLess(peak, max(asked)/plain.HANDS)
+                self.assertLess(max(asked)/plain.HANDS, most*peak)   # nor much more, or large models would not open
+        self.assertLess(plain.HANDS*85*plain.PIECE, 3 << 26)         # a quarter of what the smallest computer gives
+
+    def test_a_long_text_is_the_same_in_pieces_and_stops_at_the_most_triangles(self):
+        from studio import model, plain
+        from studio.found import Broken
+        grid = 60
+        at = np.arange(grid*grid).reshape(grid, grid)
+        text = "".join(f"v {i%grid} {i//grid} {i%7}\nvt {i%grid/9} 0\n" for i in range(grid*grid))
+        text += "".join(f"g part{r//20}\n"+"".join(f"f {a+1}/{a+1} {a+2}/{a+2} -{grid*grid-a-grid}/-{grid*grid-a-grid}\n" for a in at[r, :-1]) for r in range(grid-1))
+        read = lambda: model.read(text.encode(), self.folder/"long.obj")
+        meta, arrays, _ = read()
+        self.assertEqual(sum(len(v) for k, v in arrays.items() if k.endswith(".c") and not k.startswith("clip")), 3*(grid-1)**2)
+        with patch.object(plain, "PIECE", 1000):
+            again = read()[1]
+            self.assertEqual(again.keys(), arrays.keys())
+            for k, same in arrays.items():
+                np.testing.assert_array_equal(again[k], same)
+            with patch.object(plain, "TRIANGLES", 1000), self.assertRaisesRegex(Broken, "more than 1,000 triangles"):
+                plain.obj(text.encode(), self.folder/"long.obj")
 
     def test_every_list_of_bones_counts(self):
         """Thirty lists can be one short list again and again. None is large, and together they are."""
@@ -930,6 +994,54 @@ class Costs(Bench):
             np.testing.assert_array_equal(a, kept)
             np.testing.assert_array_equal(bleed(a.copy(), True), plain(a))
 
+    def test_a_picture_one_dot_wide_or_high_is_flat_that_way(self):
+        """As heights and as a normal map, also when only every fourth dot of a long one is looked at."""
+        from studio import paint
+        def normal(a):
+            return paint._normal(dict(heights=True, flip=None, bumps=1., pictures={}), lambda use: a)[0]
+        rng = np.random.default_rng(4)
+        for size in ((1, 40), (40, 1), (1, 1), (130, 1)):
+            made = normal(rng.integers(0, 256, (*size, 1), dtype="u1"))
+            with self.subTest(size=size):
+                self.assertEqual(made.shape, (*size, 3))
+                for k, along in ((0, size[1]), (1, size[0])):           # red leans along a row, green along a column
+                    self.assertEqual((made[..., k] == 128).all(), along == 1)
+        for size in ((1, 40), (40, 1), (5000, 2)):
+            colours = np.tile(np.array([128, 128, 255], "u1"), (*size, 1))
+            np.testing.assert_array_equal(normal(colours.copy()), colours)
+
+    def test_heights_have_no_seams_between_strips(self):
+        from studio import paint
+        rng = np.random.default_rng(3)
+        for size in ((64, 50), (65, 50), (129, 40), (200, 30)):
+            a = rng.integers(0, 256, size, dtype="u1")
+            h = a.astype("f4")/255
+            n = np.dstack((-np.gradient(h, axis=1)*size[1]*.01, np.gradient(h, axis=0)*size[0]*.01, np.ones_like(h)))
+            whole = (n/np.linalg.norm(n, axis=-1, keepdims=True)*.5+.5)*255
+            made = paint._normal(dict(heights=True, flip=None, bumps=1., pictures={}), lambda use: a[..., None])[0]
+            with self.subTest(size=size):
+                self.assertLess(np.abs(made-whole).max(), 1)
+
+    def test_the_dots_of_all_pictures_count_together(self):
+        """Also those of one picture that many materials use, as each of them works it out anew."""
+        from studio import models
+        from studio.found import budget
+        from studio.schema import Problem
+        with patch.object(budget, "dots", 3*64*64):
+            for many in (3, 4):
+                g = Glb()
+                picture = g.picture(quarters())
+                for k in range(many):
+                    g.add("materials", name=f"Wall {k}", pbrMetallicRoughness=dict(baseColorTexture=picture))
+                    g.node(mesh=g.mesh(*wall(), k))
+                file = self.file(g, f"walls{many}.glb")
+                with self.subTest(many=many):
+                    if many == 3:
+                        self.assertEqual(len(models.take_in(file)[1]["paints"]), 3)
+                    else:
+                        with self.assertRaisesRegex(Problem, "more than this computer"):
+                            models.take_in(file)
+
     def test_the_bumps_of_a_gltf_file_are_never_heights(self):
         """glTF links normal maps and nothing else, also one that leans so far that it looks grey. A picture the user names may hold heights."""
         from studio import models
@@ -976,6 +1088,25 @@ class Costs(Bench):
             with self.subTest(name), patch.object(where, name, side_effect=MemoryError), self.assertRaisesRegex(Problem, "memory"):
                 models._open.clear()
                 models.load(file)
+
+    def test_whatever_stops_it_leaves_only_what_others_began(self):
+        from studio import models, paint
+        from studio.found import Broken
+        from studio.schema import Problem
+        file = self.file(self.covered())
+        theirs = models.HOME/".new-theirs"
+        theirs.mkdir(parents=True)
+        (theirs/"model.json").write_text("{}")
+        for where, name, error, told in ((paint, "store", Broken("no"), Problem), (paint, "store", KeyboardInterrupt(), KeyboardInterrupt), (paint, "store", RuntimeError("no"), RuntimeError),
+                                         (models.np, "savez", OSError("the disk is full"), OSError), (models.os, "replace", KeyboardInterrupt(), KeyboardInterrupt)):
+            with self.subTest(name, error=repr(error)), patch.object(where, name, side_effect=error) as asked:
+                with self.assertRaises(told):
+                    models.take_in(file)
+                asked.assert_called()
+                self.assertEqual([p.name for p in models.HOME.iterdir()], [".new-theirs"])
+        name, _ = models.take_in(file)
+        self.assertEqual(sorted(p.name for p in models.HOME.iterdir()), [".new-theirs", name])
+        self.assertEqual((theirs/"model.json").read_text(), "{}")
 
     def test_bones_read_in_stretches_are_the_same(self):
         """One point that eight bones hold makes room for eight at every other, wherever it lies."""
