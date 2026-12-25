@@ -3,6 +3,7 @@ about a material that cannot be drawn as the file asks. Every model here is made
 
 Added 2026-12-25 by qxp1X, unofficial Linux work.
 """
+import base64
 from io import BytesIO
 import json
 from pathlib import Path
@@ -80,6 +81,14 @@ class Glb:
 def pack(text, body):
     text += b" "*(-len(text) % 4)
     return struct.pack("<4sII", b"glTF", 2, 28+len(text)+len(body))+struct.pack("<I4s", len(text), b"JSON")+text+struct.pack("<I4s", len(body), b"BIN\0")+body
+
+
+def written(data):
+    """A .glb file as a .gltf one that carries its numbers as text."""
+    size = struct.unpack_from("<I", data, 12)[0]
+    root = json.loads(data[20:20+size])
+    root["buffers"][0]["uri"] = "data:application/octet-stream;base64,"+base64.b64encode(data[28+size:]).decode()
+    return json.dumps(root).encode()
 
 
 def wall(wide=2., tall=2.):
@@ -211,7 +220,6 @@ class Files(Bench):
         g = self.covered(pictures={"baseColorTexture": quarters()})
         g.data()
         plain, made = self.rows_of(g)
-        import base64
         inside = json.loads(json.dumps(g.root))
         inside["buffers"][0]["uri"] = "data:application/octet-stream;base64,"+base64.b64encode(bytes(g.bin)).decode()
         rows, there = self.rows_of(json.dumps(inside).encode(), "inside.gltf")
@@ -293,6 +301,51 @@ class Materials(Bench):
         self.assertGreater(right[2], right[0]+60)         # nothing of the wall is there
         g = self.covered(alphaMode="MASK", extensions={"KHR_materials_transmission": {"transmissionFactor": 1}})
         self.assertIn("cut out and glass at once", self.notes(g, "both.glb")[0])
+
+    def places(self, base, glow, turned=False, second=False):
+        """A wall with two pictures. The first can be turned by its own KHR_texture_transform, the second can lie on a second
+        set of places. Both ways take a point at u, v to other places of the picture."""
+        g = self.covered(pbr={"baseColorFactor": [1, 1, 1, 1]}, pictures={"baseColorTexture": base, "emissiveTexture": glow}, emissiveFactor=[1, 1, 1])
+        look = g.root["materials"][0]
+        if turned:                                        # 1-v, u
+            look["pbrMetallicRoughness"]["baseColorTexture"]["extensions"] = {"KHR_texture_transform": {"rotation": -np.pi/2, "offset": [1, 0]}}
+        if second:                                        # v, 1-u
+            u, v = np.array(wall()[2]).T
+            g.root["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_1"] = g.rows(np.stack((v, 1-u), 1))
+            look["emissiveTexture"]["texCoord"] = 1
+        return g
+
+    def maps_against_baked(self, turned, second):
+        """How far such a wall is from one whose pictures are turned themselves, and what is said about it."""
+        base, glow = quarters(), np.zeros((64, 64, 3), "u1")
+        glow[:32, :32], glow[32:, 32:] = (0, 0, 250), (0, 120, 0)
+        baked = self.places(np.rot90(base) if turned else base, np.rot90(glow, 3) if second else glow)
+        with_places = self.places(base, glow, turned, second)
+        return self.apart(with_places, baked), self.notes(with_places, "places.glb")
+
+    def apart(self, *models):
+        """The largest difference on any channel within the four quarters of the picture on a wall, away from where they meet."""
+        first, second = (self.draw(self.stage(g, name=name)) for g, name in zip(models, ("places.glb", "baked.glb")))
+        return max(np.abs(first-second)[y-6:y+7, x-6:x+7].max() for y, x in (UPPER_LEFT, UPPER_RIGHT, LOWER_LEFT, LOWER_RIGHT))
+
+    def test_a_map_alone_lies_its_own_way(self):
+        """What the next test needs to fail for the right reason: the pictures it compares with are turned the right way."""
+        base = quarters()
+        for name, want in (("turned", np.rot90(base)), ("second", np.rot90(base, 3))):
+            g = self.places(base, base, **{name: True})
+            look = g.root["materials"][0]
+            glow = look.pop("emissiveTexture")
+            del look["emissiveFactor"]
+            if name == "second":
+                look["pbrMetallicRoughness"]["baseColorTexture"] = glow
+            baked = self.covered(pbr={"baseColorFactor": [1, 1, 1, 1]}, pictures={"baseColorTexture": want})
+            with self.subTest(name):
+                self.assertLessEqual(self.apart(g, baked), 2)
+
+    @unittest.expectedFailure                             # a map that lies another way than the first is left out until pull request 45 of embwl0x/ashen-engine is in
+    def test_every_map_lies_its_own_way(self):
+        """One map turned by its own KHR_texture_transform and one on the second set of places."""
+        self.assertLessEqual(self.maps_against_baked(True, True)[0], 2)
 
     def test_a_glass_picture_and_what_the_user_sets(self):
         from studio import models
@@ -552,7 +605,6 @@ class Hostile(Bench):
             "lights_that_are_a_word": (changed(good, "extensions", to={"KHR_lights_punctual": "x"}), "drawn"),
         }
         wide = lambda n: b"\x89PNG\r\n\x1a\n"+self.chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0))+self.chunk(b"IDAT", zlib.compress(bytes(1000)))+self.chunk(b"IEND", b"")
-        import base64
         for n in (30000, 1 << 30):                       # a gigabyte or an exabyte from a hundred bytes
             cases[f"a_picture_{n}_wide"] = changed(good, "images", 0, to={"uri": "data:image/png;base64,"+base64.b64encode(wide(n)).decode()}), "drawn"
         # One million points that ten thousand shapes use, one after another.
@@ -588,14 +640,77 @@ class Hostile(Bench):
         g.root["meshes"][0]["primitives"][0]["targets"] = [{"POSITION": 0}]*1000
         g.root["nodes"] = [dict(mesh=0)]*1000
         cases["face_shapes_without_end"] = g.data(), "face shapes"
+        cases.update(self.crowds())
         self.assertGreater(len(cases), 40)
+        self.table(cases)
+
+    def table(self, cases, end=".glb"):
         for name, (data, _) in cases.items():
-            self.file(data, name+".glb")
+            self.file(data, name+end)
         said = self.told()
-        self.assertEqual(set(said), {name+".glb" for name in cases})
+        self.assertEqual(set(said), {name+end for name in cases})
         for name, (_, words) in cases.items():
             with self.subTest(name):
-                self.assertRegex(said[name+".glb"], words)
+                self.assertRegex(said[name+end], words)
+
+    def crowds(self):
+        """Copies that EXT_mesh_gpu_instancing asks for, wrongly or without end."""
+        name, many = "EXT_mesh_gpu_instancing", 1 << 22
+
+        def crowd(nodes=1, glb=None, **rows):
+            """A wall whose copies stand as `rows` say: a list, how many rows of nothing, or an accessor as it is."""
+            g = glb or self.covered()
+            has = {}
+            for word, one in rows.items():
+                if isinstance(one, int):
+                    one = dict(componentType=5126, type="VEC4" if word == "ROTATION" else "VEC3", count=one)
+                has[word] = g.add("accessors", **one) if isinstance(one, dict) else g.rows(one)
+            g.root["nodes"][0]["extensions"] = {name: dict(attributes=has)}
+            g.root["scenes"][0]["nodes"] += range(len(g.root["nodes"]), len(g.root["nodes"])+nodes-1)
+            g.root["nodes"] += [dict(g.root["nodes"][0])]*(nodes-1)
+            return g
+        two, turns = [(0, 0, 0), (3, 0, 0)], [(0, 0, 0, 1), (0, 1, 0, 0)]
+        nan, inf = float("nan"), float("inf")
+        cases = {
+            "copies_without_end": (crowd(TRANSLATION=many), "more than 65,536 parts"), "one_copy_too_many": (crowd(TRANSLATION=65_537), "more than 65,536 parts"),
+            "copies_past_all_numbers": (crowd(TRANSLATION=1 << 40), "same positive number"), "copies_of_nodes_without_end": (crowd(3000, TRANSLATION=1000), "more than 65,536 parts"),
+            "one_list_of_copies_for_all": (crowd(60_000, TRANSLATION=100), "Too many mesh instances"), "copies_that_only_have_numbers_of_their_own": (crowd(60_000, _ID=70), "Too many|65,536 parts"),
+            "fewer_copies_than_none": (crowd(TRANSLATION=-2), "no whole number"), "no_copies": (crowd(TRANSLATION=0), "same positive number"),
+            "copies_in_halves": (crowd(TRANSLATION=dict(componentType=5126, type="VEC3", count=1.5)), "no whole number"), "copies_that_are_true": (crowd(TRANSLATION=dict(componentType=5126, type="VEC3", count=True)), "no whole number"),
+            "copies_past_the_end": (crowd(TRANSLATION=dict(bufferView=0, componentType=5126, type="VEC3", count=500)), "past its end"),
+            "more_places_than_sizes": (crowd(TRANSLATION=two, SCALE=[(1, 1, 1)]), "same positive number"), "more_places_than_numbers_of_their_own": (crowd(TRANSLATION=two, _ID=5), "same positive number"),
+            "a_copy_nowhere": (crowd(TRANSLATION=[(0, 0, 0), (nan, 0, 0)]), "invalid transform"), "a_copy_without_end": (crowd(SCALE=[(1, 1, 1), (1, inf, 1)]), "invalid transform"),
+            "a_copy_turned_by_nothing": (crowd(ROTATION=[(0, 0, 0, 1), (0, 0, nan, 1)]), "invalid transform"), "a_copy_without_a_turn": (crowd(ROTATION=[(0, 0, 0, 1), (0, 0, 0, 0)]), "invalid transform"),
+            "a_copy_out_of_the_world": (crowd(TRANSLATION=[(0, 0, 0), (3e38, 0, 0)]), "nowhere"), "a_copy_larger_than_the_world": (crowd(SCALE=[(1, 1, 1), (3e38, 3e38, 3e38)]), "nowhere"),
+            "copies_without_a_size": (crowd(SCALE=[(0, 0, 0)]*2), "drawn"), "copies_that_are_mirrored": (crowd(TRANSLATION=two, SCALE=[(1, 1, 1), (-1, -2, 1)], ROTATION=turns), "drawn"),
+            "copies_that_say_nothing": (crowd(), "no attributes"), "copies_of_another_kind": (crowd(TRANSLATION=dict(componentType=5123, type="VEC3", count=2)), "unsupported format"),
+            "copies_in_a_word": (crowd(LIKE=two), "unsupported format"), "turns_of_three": (crowd(ROTATION=two), "unsupported format"),
+            "skins_that_can_do_without": (crowd(glb=bar(), TRANSLATION=many), "drawn")}
+        for word, has in (("a_list", []), ("nothing", None), ("a_list_that_is_not_there", {"TRANSLATION": 99}), ("a_list_before_the_first", {"TRANSLATION": -1}), ("a_word", {"TRANSLATION": "x"})):
+            g = crowd()
+            g.root["nodes"][0]["extensions"][name]["attributes"] = has
+            cases["copies_as_"+word] = g, "no attributes|not there|no whole number"
+        g = crowd(TRANSLATION=two)
+        g.root["nodes"][0]["extensions"][name] = 7
+        cases["copies_as_a_number"] = g, "damaged"
+        g = crowd(glb=bar(), TRANSLATION=two)
+        g.root["extensionsRequired"] = [name]
+        cases["skins_that_cannot_do_without"] = g, "skinned mesh in this file bends with bones"
+        g = crowd(3, TRANSLATION=many)                   # nothing to show, so nothing to count but the copies
+        g.root["meshes"].append(dict(primitives=[]))
+        for node in g.root["nodes"]:
+            node["mesh"] = 1
+        cases["copies_of_nothing"] = g, "Too many mesh instances"
+        g = crowd(TRANSLATION=many, SCALE=many)          # only points, which are left out with all of their copies
+        g.root["meshes"].append(dict(primitives=[dict(g.root["meshes"][0]["primitives"][0], mode=0)]))
+        g.root["nodes"] = [dict(g.root["nodes"][0], mesh=1), dict(mesh=0)]
+        g.root["scenes"][0]["nodes"] = [0, 1]
+        cases["copies_of_what_is_left_out"] = g, "drawn"
+        return {k: (g.data(), words) for k, (g, words) in cases.items()}
+
+    def test_a_table_of_crooked_copies_as_text(self):
+        """The copies of the table above, from .gltf files that carry their numbers as text."""
+        self.table({k: (written(data), words) for k, (data, words) in self.crowds().items()}, ".gltf")
 
     @staticmethod
     def chunk(kind, data):

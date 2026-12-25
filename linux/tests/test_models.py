@@ -1,4 +1,7 @@
-"""Linux Studio imports, poses and paints files with the shared model reader."""
+"""Linux Studio imports, poses and paints files with the shared model reader.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: skinned copies are refused where the file requires them.
+"""
 import json
 from pathlib import Path
 import tempfile
@@ -61,6 +64,87 @@ class ImportedModels(unittest.TestCase):
             stub = patch.object(models, name, value)
             stub.start()
             self.addCleanup(stub.stop)
+
+    def test_gltf_instances_share_a_mesh_and_follow_the_parent(self):
+        from ashen_core import Renderer
+        from studio import models
+        from studio.scene import Shot
+        shots = []
+        for mode in ("copies", "nodes"):
+            folder = self.folder/mode
+            folder.mkdir()
+            path = panel(folder)
+            doc = json.loads(path.read_text())
+            del doc["skins"]
+            doc["nodes"] = [dict(mesh=0, name="panel", scale=[.5,1,1]), dict(children=[0])]
+            doc["scenes"][0]["nodes"] = [1]
+            positions = [[-2,0,0], [2,0,0]]
+            rotations = [[0,0,0,127], [0,0,127,0]]
+            scales = [[1,.5,1], [1.5,.75,1]]
+            if mode == "copies":
+                ext = "EXT_mesh_gpu_instancing"
+                doc["extensionsUsed"] = doc["extensionsRequired"] = [ext]
+                attrs = {}
+                doc["nodes"][0]["extensions"] = {ext: dict(attributes=attrs)}
+                with (folder/"panel.bin").open("ab") as raw:
+                    for key, data in (("TRANSLATION", positions), ("ROTATION", rotations), ("SCALE", scales)):
+                        turn = key == "ROTATION"
+                        values = np.asarray(data, "i1" if turn else "<f4")
+                        doc["bufferViews"].append(dict(buffer=0, byteOffset=raw.tell(), byteLength=values.nbytes))
+                        raw.write(values.tobytes())
+                        attrs[key] = len(doc["accessors"])
+                        doc["accessors"].append(dict(bufferView=len(doc["bufferViews"])-1, count=2, normalized=turn,
+                                                     type="VEC4" if turn else "VEC3", componentType=5120 if turn else 5126))
+                    doc["buffers"][0]["byteLength"] = raw.tell()
+            else:
+                del doc["nodes"][0]["mesh"]
+                doc["nodes"][0]["children"] = [2,3]
+                for t, r, s in zip(positions, rotations, scales):
+                    doc["nodes"].append(dict(mesh=0, translation=t, rotation=(np.array(r)/127).tolist(), scale=s))
+            path.write_text(json.dumps(doc))
+            name, saved = models.take_in(path, change={"keep_origin": True})
+            if mode == "copies":
+                saved["meta"]["notes"].append("It repeats shapes with GPU instancing. Only one of each is here")
+                (models.folder(name)/"model.json").write_text(json.dumps(saved))
+                with patch.object(models.model_, "read", wraps=models.model_.read) as read:
+                    models.take_in(path)
+                    models.take_in(path)
+                    self.assertEqual(read.call_count, 1)
+            made = models.load(name)
+            self.assertEqual((len(made.meshes), made.triangles, saved["report"]["polygons"]), (1,4,4))
+            parts, _ = made.at(.5, "slide")
+            self.assertIs(parts[0][1], parts[1][1])
+            np.testing.assert_allclose([m[0,3] for _, _, m in parts], [-.5,1.5])
+            shots.append(Shot(models.stage(name, ([-2,-.1,-2],[3,.1,2]), {"clip":"slide"})))
+        with Renderer(192,108,128,1) as r:
+            for t in (0, .5):
+                actual, reference = [r.render(*s.frame(t)) for s in shots]
+                np.testing.assert_array_equal(actual, reference)
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_gltf_instances_defaults_and_bad_attributes(self):
+        from studio import gltf, model
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        node = doc["nodes"][0]
+        ext = "EXT_mesh_gpu_instancing"
+        attrs = {"TRANSLATION": doc["animations"][0]["samplers"][0]["output"]}
+        node["extensions"] = {ext: dict(attributes=attrs)}
+        doc["extensionsRequired"] = [ext]                # where it is not, one copy opens with a note: test_model_copies.py
+        with self.assertRaisesRegex(gltf.Broken, "skinned"):
+            gltf.read(json.dumps(doc).encode(), path)
+        del node["skin"], doc["animations"]
+        meta, arrays, _ = model.read(json.dumps(doc).encode(), path)
+        self.assertEqual(len(meta["parts"]), 2)
+        np.testing.assert_array_equal(arrays["instances.0"][:, :3, 3], [[0,0,0], [1,0,0]])
+        np.testing.assert_array_equal(arrays["instances.0"][1, :3, :3], np.eye(3))
+        attrs["_ID"] = 0
+        with self.assertRaisesRegex(gltf.Broken, "same positive number"):
+            gltf.read(json.dumps(doc).encode(), path)
+        del attrs["_ID"]
+        attrs["ROTATION"] = attrs["TRANSLATION"]
+        with self.assertRaisesRegex(gltf.Broken, "unsupported format"):
+            gltf.read(json.dumps(doc).encode(), path)
 
     def test_gltf_validates_each_table_once_per_file(self):
         from studio.gltf import File, Broken

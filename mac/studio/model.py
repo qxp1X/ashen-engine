@@ -4,7 +4,7 @@
 tree of nodes, skins, face shapes and clips. It keeps them as plain arrays, so a
 model opens in a moment the second time. `Model.at` then gives its pose at a time.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: files made to do harm end in words sooner.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: files made to do harm end in words sooner, also by copies.
 """
 from pathlib import Path
 import re
@@ -20,6 +20,7 @@ ORDERS = ("XYZ", "XZY", "YZX", "YXZ", "ZXY", "ZYX")
 QUATERNION = len(ORDERS)
 HIDDEN = ("ucx_", "ubx_", "usp_", "ucp_")            # shapes games use to test for collisions
 WIDE, MANY = 1e-6, 64
+COPY = 1000                                         # bytes of one more copy of a part: what is known of it, its name and its matrix
 
 
 # ---- geometry -----------------------------------------------------------------------------
@@ -516,11 +517,12 @@ def read(data, path, own=None):
             continue
         skin, looks = form.skin, form.looks
         solid = skin is None and not looks and not stirred[where].any()
-        once = len(where) == 1
+        once = len(where) == 1 and where[0] not in file.instances
         first, halves = next(iter(shape.sheets), ""), {}
         for node in where:
             budget.spend()
-            polygons += shape.polygons
+            copies = file.instances[node][0] if node in file.instances else 1
+            polygons += shape.polygons*copies
             keys = one.wears(node) or [None]
             table = [material(k) for k in keys]
             if len(table) not in halves:                # the same for every copy with as many materials
@@ -541,9 +543,9 @@ def read(data, path, own=None):
                     number = 1001+np.floor(mid[:, 0]).astype(int)+10*np.floor(mid[:, 1]).astype(int)
                     pieces = [(int(k), keep[number == k]) for k in np.unique(number)]
                 for tile, tri in pieces:
-                    budget.spend()
-                    if len(parts) >= PARTS:
+                    if len(parts)+copies > PARTS:       # before the first of them is made
                         raise Broken(f"This file shows more than {PARTS:,} parts. Join some of them where it was made")
+                    budget.spend(COPY*(copies-1))
                     ink = own.get("vertex_colors", q["exact"] or "base" not in q["pictures"])
                     kind = (keys[s], tile)
                     if kind not in slots:
@@ -586,11 +588,15 @@ def read(data, path, own=None):
                     if tile and len(pieces) > 1:
                         name += f".{tile}"
                     first_, k_ = name, again.get(name, 2)
-                    while name in taken:
-                        name, k_ = f"{first_}.{k_}", k_+1
+                    for copy in range(copies):
+                        while name in taken:
+                            name, k_ = f"{first_}.{k_}", k_+1
+                        taken.add(name)
+                        part = dict(name=name, mesh=k, node=int(node), paint=slots[kind], still=bool(solid and once), bent=bool(skin or looks))
+                        if node in file.instances:
+                            part["instance"] = copy
+                        parts.append(part)
                     again[first_] = k_
-                    taken.add(name)
-                    parts.append(dict(name=name, mesh=k, node=int(node), paint=slots[kind], still=bool(solid and once), bent=bool(skin or looks)))
     form = shape = None
     budget.back()
     if not parts:
@@ -608,6 +614,16 @@ def read(data, path, own=None):
     for k, v in T.items():
         arrays["tree."+k] = v
     arrays["tree.own"], arrays["tree.base"] = file.own, file.base
+    for node in dict.fromkeys(p["node"] for p in parts if "instance" in p):
+        count, rows = file.instances[node]
+        local = np.tile(np.eye(4), (count, 1, 1))
+        if "ROTATION" in rows:
+            local[:, :3, :3] = matrix(rows["ROTATION"].astype(float))
+        if "SCALE" in rows:
+            local[:, :3, :3] *= rows["SCALE"][:, None, :]
+        if "TRANSLATION" in rows:
+            local[:, :3, 3] = rows["TRANSLATION"]
+        arrays[f"instances.{node}"] = local
     for i, c in enumerate(moves):
         for k in ("channel", "layer", "start", "t", "v", "mode", "slopes", "heavy"):
             arrays[f"clip{i}.{k}"] = c[k]
@@ -792,6 +808,8 @@ class Model:
             mesh, M = self.meshes[k, q["paint"]], np.eye(4)
             if not q["still"]:
                 M = W[i] @ self.own[i]
+                if "instance" in q:
+                    M = M @ self.arrays[f"instances.{i}"][q["instance"]]
             if q["bent"]:
                 skin, some, p, held = self.bends[k]
                 key = k, q["paint"], i

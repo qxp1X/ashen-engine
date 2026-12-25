@@ -4,7 +4,7 @@
 on the floor and draws a sheet of it from four sides and in each of its clips.
 What it made lives in takes/models/NAME and opens in a moment after that.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: a file made to do harm ends in words."""
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a file made to do harm ends in words, and glTF files are read again once for all that is new."""
 from hashlib import sha256
 import json
 import os
@@ -140,7 +140,7 @@ def take_in(path, change=None, height=None, name=None):
 
     # Refresh glTF materials on the next source import. Saved names still work
     # without the original file and other formats keep their cache entries.
-    reader = (10 if LOCAL_IMPORT else 11) if path.suffix.lower() in (".gltf", ".glb") else 1
+    reader = (14 if LOCAL_IMPORT else 15) if path.suffix.lower() in (".gltf", ".glb") else 1
     mark = stamp(path)
     if name is None:
         base = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:36] or "model"
@@ -171,7 +171,11 @@ def take_in(path, change=None, height=None, name=None):
     if height:
         own["height"] = height
     checked(own)
-    if saved and saved["format"] == FORMAT and saved["source"].get("reader", 1) == reader \
+    # Older optional instances were saved as one copy with this diagnostic.
+    # Refresh just those imports when their source is supplied again.
+    missing_copies = saved and any(note.startswith("It repeats shapes with GPU instancing.")
+                                   for note in saved.get("meta", {}).get("notes", ()))
+    if saved and not missing_copies and saved["format"] == FORMAT and saved["source"].get("reader", 1) == reader \
             and saved["source"]["mark"] == mark and saved["own"] == own and not change \
             and all(stamp(Path(p)) == m for p, m in saved["source"].get("beside", {}).items()):
         return name, saved
