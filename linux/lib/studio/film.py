@@ -7,9 +7,10 @@ While one shot blends into the next, one process has a renderer for each. OpenGL
 is current, which is the one made last. So each renderer of a blend gets its own back before it does anything.
 
 A look can name the subject that stays sharp: for the whole film, or for one shot, which wins. focus.py does the rest.
+Pictures as shots, folders of pictures and corrections of one shot by its name come from picture_film.py.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: the subject of a look.
 Added 2026-12-24 by qxp1X, unofficial Linux work. The module below takes the place of this one in studio.film.
+Modified 2026-12-25: the subject of a look, and films from pictures.
 """
 from functools import cache
 from hashlib import sha256
@@ -19,7 +20,7 @@ from pathlib import Path
 import sys
 
 import encode
-from . import focus
+from . import focus, picture_film
 from .schema import CAMERA, Problem
 
 _spec = importlib.util.spec_from_file_location(__name__, Path(__file__).resolve().parents[3] / "mac/studio/film.py")
@@ -179,3 +180,4 @@ def finish(film, *work):
 
 _film.Film, _film.Piece, _film._Drawn = Film, Piece, _Drawn
 _film.python, _film.finish, _film.plan_key = python, finish, plan_key
+picture_film.extend(_film)  # last: it builds on what stands above

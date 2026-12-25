@@ -2,7 +2,7 @@
 
 Modified 2026-12-24 by qxp1X, unofficial Linux work: export.py settles the movie encoder.
 Modified 2026-12-25 by qxp1X, unofficial Linux work: it draws models from files, and the lens can
-follow a subject, see focus.py.
+follow a subject, see focus.py. The guide names films from pictures.
 """
 from ashen_core.renderer import Renderer
 from encode import stream
@@ -47,5 +47,7 @@ class OpenGLStudio(Export, HeadlessStudio):
         guide = super().guide(base)
         guide["quality"] = ("standard, film or high. Film is the default. High is film plus screen-space occlusion, reflections "
                             "and one diffuse bounce, about the Mac's cinema look without ray tracing. SDR H.264, HEVC or ProRes.")
+        guide["photos"] = ("For a film from a folder of pictures run ./run.sh agent film FOLDER and follow next. A picture is also a shot of any film: "
+                           "scene photo.jpg, with camera move and look. describe filmed lists the fields.")
         guide["titles"] = "Words on the picture: titles in a film or s.title in a Python shot, in any font on this computer. Letters that stand in the scene need a Mac. See LINUX.md."
         return guide
