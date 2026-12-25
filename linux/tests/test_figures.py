@@ -217,6 +217,26 @@ class Figures(Bench):
                     self.assertEqual(seen.size, (400, 460))
                     self.assertLess(np.abs(np.asarray(seen.convert("RGB")).astype(int)-np.asarray(doll())).mean(), 3)
 
+    def test_sixteen_bits_of_grey_are_not_cut_to_white(self):
+        from studio import figures, places
+        steps = np.repeat(np.linspace(0, 255, 256).round()[None], 80, 0)
+        for name, data in (("deep", (steps*257).astype("u2")), ("low", steps.astype("u2")), ("wide", (steps*257).astype("i4"))):
+            file = self.folder/f"{name}.{'tif' if name == 'wide' else 'png'}"
+            Image.fromarray(data).save(file)
+            with self.subTest(name), Image.open(file) as im:
+                self.assertTrue(im.mode.startswith("I"), im.mode)
+                for seen in (figures.opened(file), *([figures.opened(file, True), places.whole(file)] if name != "wide" else [])):
+                    np.testing.assert_array_equal(np.asarray(seen.convert("RGB")), np.repeat(steps[..., None], 3, 2))
+        upright = Image.Exif()
+        upright[0x112] = 6                                      # and one that lies on its side is turned first
+        Image.fromarray((steps*257).astype("u2")).save(self.folder/"side.png", exif=upright)
+        side = np.asarray(figures.opened(self.folder/"side.png").convert("L"))
+        self.assertEqual((side.shape, side[0].max(), side[-1].min()), ((256, 80), 0, 255))
+        self.assertEqual(self.run_("bring", picture=str(self.folder/"deep.png"), kind="place")["place"], "deep")
+        with Image.open(places.HOME/"deep/picture.png") as im:
+            self.assertEqual(im.convert("L").getextrema(), (0, 255))
+            self.assertEqual(im.convert("L").getpixel((128, 5)), 128)
+
     def test_what_is_kept_is_opened_as_a_picture_and_nothing_else(self):
         """A file in takes says png and may be anything. No message holds a word of it."""
         from studio import figures
