@@ -5,8 +5,12 @@ Added 2026-12-25 by qxp1X, unofficial Linux work.
 """
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
+from threading import Timer
 import unittest
 from unittest.mock import patch
 
@@ -28,6 +32,13 @@ def view(eyes=False):
         d.ellipse([x, 65, x+18, 75], (240, 240, 240))
         d.ellipse([x+5, 66, x+13, 74], (20, 20, 20))
     return im
+
+
+def named(im, name):
+    """The name a picture gets as a place."""
+    from studio import places
+    with places.trial(im, name) as here:
+        return here.name
 
 
 class Bench(unittest.TestCase):
@@ -206,13 +217,13 @@ class Places(Bench):
     def test_a_picture_is_found_again_past_a_gap_and_beside_what_is_no_place(self):
         from studio import places
         ims = [view().rotate(k) for k in range(4)]
-        self.assertEqual([places.put(im, "view")[0].name for im in ims], ["view", "view-2", "view-3", "view-4"])
+        self.assertEqual([named(im, "view") for im in ims], ["view", "view-2", "view-3", "view-4"])
         (places.HOME/"view-2").rename(self.folder/"away")
         (places.HOME/"view/picture.png").write_bytes(b"broken")
-        self.assertEqual([places.put(im, "view")[0].name for im in (ims[2], ims[3], ims[1])], ["view-3", "view-4", "view-2"])
+        self.assertEqual([named(im, "view") for im in (ims[2], ims[3], ims[1])], ["view-3", "view-4", "view-2"])
         self.assertEqual((places.HOME/"view/picture.png").read_bytes(), b"broken")
         with Image.open(places.SHIPPED/"citadel/picture.png") as im:             # its own picture, and another one of its name
-            self.assertEqual((places.put(im.convert("RGB"), "citadel")[0].name, places.put(ims[0], "citadel")[0].name), ("citadel", "citadel-2"))
+            self.assertEqual((named(im.convert("RGB"), "citadel"), named(ims[0], "citadel")), ("citadel", "citadel-2"))
         self.assertIn("cathedral", json.loads((places.HOME/"citadel/reading.json").read_text())["things"])
 
     def test_a_picture_that_is_refused_leaves_nothing_and_takes_nothing(self):
@@ -254,8 +265,136 @@ class Places(Bench):
         own = places.own
         def slow(*q): name = own(*q); sleep(.05); return name
         with patch.object(places, "own", slow), ThreadPoolExecutor(4) as pool:
-            names = list(pool.map(lambda k: places.put(view().rotate(k), "view")[0].name, range(4)))
+            names = list(pool.map(lambda k: named(view().rotate(k), "view"), range(4)))
         self.assertEqual(sorted(names), ["view", "view-2", "view-3", "view-4"])
+
+    def other(self, call, stops):
+        """Another process on the places of this test. Each time it is about to call one of `stops` it says so and waits until it is told to go on."""
+        code = f"""if 1:
+            import sys
+            sys.path[:0] = {[str(ROOT/"linux"), str(ROOT/"linux/lib"), str(ROOT/"mac")]!r}
+            from pathlib import Path
+            from PIL import Image
+            from studio import agent, places, render
+            from studio.opengl import OpenGLStudio
+            from studio.schema import Problem
+            folder = Path({str(self.folder)!r})
+            render.TAKES = agent.TAKES = folder
+            agent.STORE, places.HOME, places.views = folder/"scenes", folder/"places", lambda name, place: Image.new("RGB", (8, 8))
+            def stopping(name, usual):
+                def stop(*q, **k):
+                    print(name, flush=True)
+                    if sys.stdin.readline() == "refuse\\n": raise Problem("place", "refused")
+                    return usual(*q, **k)
+                return stop
+            for name in {stops!r}: setattr(places, name, stopping(name, getattr(places, name)))
+            bring = lambda picture, **q: agent.run("bring", dict(picture=str(picture), **q), backend=OpenGLStudio(), local=True)
+            {call}
+            print("done", flush=True)
+            """
+        one = subprocess.Popen([sys.executable, "-B", "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (one.poll() is None and one.kill(), one.communicate()))
+        late = Timer(60, one.kill)                                              # so that a lock that hangs ends the test
+        late.start()
+        self.addCleanup(late.cancel)
+        return one
+
+    def until(self, one, word):
+        said = one.stdout.readline().strip()
+        self.assertEqual(said, word, "" if said else one.stderr.read()[-1500:])
+
+    def go(self, one, word="go"):
+        one.stdin.write(word+"\n")
+        one.stdin.flush()
+
+    def finish(self, one, stop):
+        """Let it go on to its end, however often it stops at `stop`."""
+        self.go(one)
+        while (said := one.stdout.readline().strip()) == stop:
+            self.go(one)
+        self.assertEqual(said, "done", "" if said else one.stderr.read()[-1500:])
+
+    def read(self, name="view"):
+        return json.loads((self.folder/"places"/name/"reading.json").read_text())
+
+    def free(self):
+        """Whether nobody holds the lock."""
+        import fcntl
+        lock = os.open(self.folder/"places", os.O_RDONLY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+        finally:
+            os.close(lock)
+
+    def test_a_film_does_not_write_over_what_was_put_right_meanwhile(self):
+        view().save(self.folder/"view.png")
+        film = self.other('places.take(folder/"view.png")', ["Place"])
+        self.until(film, "Place")                                               # it found no reading and has made its own
+        hand = self.other(f'bring(folder/"view.png", kind="place", set={{"horizon": 101, "post": {POST}}})', [])
+        self.until(hand, "done")
+        right = self.read()
+        self.assertEqual((right["horizon"], list(right["things"])), (101, ["post"]))
+        self.finish(film, "Place")
+        self.assertEqual(self.read(), right)
+
+    def test_two_corrections_at_once_both_stay(self):
+        view().save(self.folder/"view.png")
+        for name, a, b in (("a new picture", {"horizon": 101}, {"eye": 1.8, "post": POST}), ("a place", {"horizon": 103}, {"eye": 1.9, "sign": [[200, 50], [230, 50], [230, 90], [200, 90]]})):
+            with self.subTest(name):
+                both = [self.other(f'bring(folder/"view.png", kind="place", set={q})', ["Place"]) for q in (a, b)]
+                for one in both:
+                    self.until(one, "Place")                                    # each has read the place and made its change
+                for one in both:
+                    self.finish(one, "Place")
+                seen = self.read()
+                self.assertEqual((seen["horizon"], seen["eye"]), (a["horizon"], b["eye"]))
+                self.assertIn(list(b)[1], seen["things"])
+                self.assertIn("post", seen["things"])
+
+    def test_a_correction_that_no_longer_fits_is_refused_and_takes_nothing(self):
+        self.bring()
+        late = self.other("""
+            try: bring("view", set={"sign": {"outline": [[200, 50], [230, 50], [230, 90], [200, 90]], "on": "post"}})
+            except Problem as exc: print("refused", flush=True)
+            """, ["Place"])
+        self.until(late, "Place")
+        self.run_("bring", picture="view", set={"post": None})
+        right = self.read()
+        self.go(late)
+        self.until(late, "Place")                                               # it is worked out again with what is there now
+        self.go(late)
+        self.until(late, "refused")
+        self.assertEqual((self.read(), self.free()), (right, True))
+
+    def test_a_process_that_is_killed_leaves_no_lock(self):
+        self.bring()
+        one = self.other('bring("view", set={"horizon": 101})', ["keep"])
+        self.until(one, "keep")                                                 # it is about to write, with the lock in its hand
+        self.assertFalse(self.free())
+        one.kill()
+        one.wait()
+        self.assertTrue(self.free())
+        self.until(self.other('bring("view", set={"horizon": 102})', []), "done")
+        self.assertEqual(self.read()["horizon"], 102)
+
+    def test_what_is_refused_takes_nothing_from_another_process(self):
+        view().save(self.folder/"view.png")
+        call = """
+            try: bring(folder/"view.png", kind="place", set={"horizon": 101})
+            except Problem as exc: print(exc, flush=True)
+            """
+        bad = self.other(call, ["Place"])
+        self.until(bad, "Place")                                                # this one made the folder
+        good = self.other(call, ["Place"])
+        self.until(good, "Place")                                               # and this one found the picture in it
+        self.go(bad, "refuse")
+        self.assertIn("refused", bad.stdout.readline())
+        self.until(bad, "done")
+        self.finish(good, "Place")
+        self.assertEqual((self.read()["horizon"], sorted(p.name for p in (self.folder/"places").iterdir())), (101, ["view"]))
 
     def test_light_runs_along_the_streaks_of_a_picture(self):
         """And nowhere else, and not where nothing lives. Only the program for these layers knows how."""

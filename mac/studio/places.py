@@ -8,7 +8,8 @@ and `ready`. The engine reads the camera, the floor and the things by itself. An
 Modified 2026-12-25 by qxp1X, unofficial Linux work: every number of a reading is looked at before anything is made
 of it, where nothing finds people and things by itself the answer says so, and another picture of the same name
 gets a place of its own."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from copy import deepcopy
 import json
 from pathlib import Path
 import re
@@ -230,7 +231,8 @@ def whole(file):
 
 @contextmanager
 def alone():
-    """One process at a time gives a picture its name. Those of a film start together, and two pictures can be called alike."""
+    """One process at a time gives a picture its name or a place its reading. Those of a film start together, and two pictures can be called alike.
+    Nothing long is done in here. The lock belongs to the open folder, so it goes with a process that fails or is killed."""
     import fcntl, os
     if any(p.is_symlink() for p in (HOME, HOME.parent)): raise Problem("place", "Use a local, unlinked takes/places directory")
     HOME.mkdir(parents=True, exist_ok=True); lock = os.open(HOME, os.O_RDONLY)
@@ -258,40 +260,47 @@ def own(im, name):
     return free
 
 
-def put(im, name):
-    """A picture in its place: the folder it got, and what was in there before. The one that ships with Ashen comes with all that is known of it."""
-    with alone():
-        name = own(im, name); here = HOME/name; old = {".", *(p.name for p in here.iterdir())} if here.is_dir() else set()
-        ours = [] if here.is_dir() or not (SHIPPED/name).is_dir() else [p for p in (SHIPPED/name).iterdir() if p.is_file()]
-        here.mkdir(exist_ok=True); [shutil.copyfile(p, here/p.name) for p in ours]
-        if not (here/"picture.png").is_file(): new = here/".picture.png"; im.save(new); new.replace(here/"picture.png")
-    return here, old
+def ship(name):
+    """A place that comes with Ashen, among those that can be changed. The reading comes last, as others go by it. Called alone()."""
+    here = HOME/name; here.mkdir(exist_ok=True)
+    for p in sorted((p for p in (SHIPPED/name).iterdir() if p.is_file()), key=lambda p: p.name == "reading.json"): new = here/f".{p.name}"; shutil.copyfile(p, new); new.replace(here/p.name)
 
 
 @contextmanager
-def trial(here, old):
-    """While a place gets its first reading. If that is refused, what came with it goes, and what was there before stays."""
-    try: yield
+def trial(im, name):
+    """The folder a picture gets, while its place is read. If that is refused, what came with it goes. What was there before stays, and
+    so does what another process still reads: each one holds the folder while it is at work."""
+    import fcntl, os
+    def hold(how):
+        try: fcntl.flock(held, how); return True
+        except OSError: return False
+    with alone():
+        name = own(im, name); here = HOME/name; old = {".", *(p.name for p in here.iterdir())} if here.is_dir() else set()
+        if not old and (SHIPPED/name).is_dir(): ship(name)
+        here.mkdir(exist_ok=True); held = os.open(here, os.O_RDONLY); hold(fcntl.LOCK_SH)
+        if not (here/"picture.png").is_file(): new = here/".picture.png"; im.save(new); new.replace(here/"picture.png")
+    try: yield here
     except BaseException:
         with alone():
-            if old is not None and not (here/"reading.json").is_file():
+            if not (here/"reading.json").is_file() and hold(fcntl.LOCK_EX | fcntl.LOCK_NB):
                 for p in here.iterdir(): p.name in old or p.unlink()
                 if "." not in old: here.rmdir()
         raise
+    finally: os.close(held)
 
 
 def take(file):
     """The place of a picture that a film uses, read and put right by the engine alone. The one an agent worked on is kept."""
     im = whole(file); base = re.sub(r"[^a-z0-9_-]+", "-", Path(file).stem.lower()).strip("-_")[:40].strip("-_") or "picture"
-    here, old = put(im, base)
-    if not (here/"reading.json").is_file():
-        with trial(here, old):
+    with trial(im, base) as here:
+        if not (here/"reading.json").is_file():
             rgb = np.asarray(im, float)/255; reading = draft(rgb, here); place = Place(reading, here)
             for _ in range(3):
                 fix = {}; [fix.update(q) for _, q in checks(place)]
                 if not fix: break
                 place = Place(edit(reading, fix, im.size), here)
-            keep(here, reading)
+            with alone():
+                if not (here/"reading.json").is_file(): keep(here, reading)      # someone may have read it meanwhile and put it right by hand
     kept(here); ready(here); return here.name
 
 
@@ -413,8 +422,17 @@ def folder(name):
 def load(name):
     """A place by its name, ready for a scene."""
     here = folder(name)
-    if here.parent == SHIPPED: unlinked(HOME/name); mine = HOME/name; mine.mkdir(parents=True, exist_ok=True); [shutil.copyfile(p, mine/p.name) for p in here.iterdir() if p.is_file()]; here = mine
+    if here.parent == SHIPPED: here = mine(name)
     kept(here); return ready(here)
+
+
+def mine(name):
+    """The folder of a place that may be written to."""
+    here = HOME/name; unlinked(here)
+    if not (here/"reading.json").is_file():
+        folder(name)
+        with alone(): (here/"reading.json").is_file() or ship(name)
+    return here
 
 
 def kept(here):
@@ -439,15 +457,17 @@ def dots(im):
 
 def advance(source, change=None, way="cli", ask=None, fresh=None, near=None):
     """One step further with a picture as a place. `fresh` is the picture when it was just passed."""
-    name = source; here = HOME/name; old = None
+    here = HOME/source
     if any(p.is_symlink() for p in (HOME, HOME.parent, here)): raise Problem("place", "Use a local, unlinked takes/places directory")
     unlinked(here)
-    if fresh is not None:
-        im = fresh.convert("RGB"); im.thumbnail((MOST, MOST), Image.LANCZOS); dots(im); here, old = put(im, name); name = here.name
-    elif not (here/"reading.json").is_file(): shipped = folder(name); here.mkdir(parents=True, exist_ok=True); [shutil.copyfile(p, here/p.name) for p in shipped.iterdir() if p.is_file()]
-    rgb = dots(opened(here/"picture.png", True).convert("RGB")); h, w = rgb.shape[:2]; new = not (here/"reading.json").is_file(); say = lambda **q: ask("bring", picture=name, **q); sheet = here/"sheet.png"
-    with trial(here, old):
-        reading = draft(rgb, here) if new else json.loads((here/"reading.json").read_text()); reading = edit(reading, change or {}, (w, h)); sane(reading, (w, h)); place = Place(reading, here); keep(here, reading)
+    if fresh is not None: fresh = fresh.convert("RGB"); fresh.thumbnail((MOST, MOST), Image.LANCZOS); dots(fresh)
+    with trial(fresh, source) if fresh is not None else nullcontext(mine(source)) as here:
+        rgb = dots(opened(here/"picture.png", True).convert("RGB")); h, w = rgb.shape[:2]; file = here/"reading.json"; lies = lambda: file.read_bytes() if file.is_file() else None
+        while True:
+            was = lies(); new = was is None; reading = edit(draft(rgb, here) if new else json.loads(was), deepcopy(change or {}), (w, h)); sane(reading, (w, h)); place = Place(reading, here)
+            with alone():
+                if lies() == was: keep(here, reading); break             # or another change came in meanwhile, and this one is made to that
+    name = here.name; say = lambda **q: ask("bring", picture=name, **q); sheet = here/"sheet.png"
     things = place.things; first = next(iter(things), None)
     soft = f" It is only {w} by {h} pixels, so it will look soft up close. A larger picture makes it sharper." if max(h, w) < 1000 else ""
     if missing(): soft += f" What was hidden is filled in with soft colors only. {missing()}"
