@@ -38,6 +38,9 @@ MISSING = ("Cloth, hair and sculptures need a C++ compiler once, to build a smal
 
 DETAIL = .4                                                             # of the Mac's, which draws a mesh once and places it. OpenGL here takes every corner by itself
 BENDS = 14                                                              # points along a hair, where the Mac takes up to 26
+LOCK = 3                                                                # hairs drawn as one that is as wide as all of them
+HEAD = 20_000                                                           # strands from which on that is done. Brows and lashes keep theirs
+KEEP = 600_000_000                                                      # bytes of finished parts that stay on disk, for all sculptures together
 LENGTH = 1e6                                                            # centimetres, and any other number of a sculpture
 MOST = {"count": 500_000, "per": 4096, "smooth": 1000}                  # settings that say how many of something to make
 STROKES = 20_000                                                        # after groups and mirrors have opened up
@@ -310,9 +313,54 @@ def air(dims):
         raise ValueError("This garment is too large to hang. Cloth can be about two metres in every direction")
 
 
+def thinner(path, width, color):
+    """The same hair in fewer triangles. A hair of a tenth of a millimetre is also far thinner than a pixel, and drew dots."""
+    path, color = np.asarray(path, "f4"), np.asarray(color, "f4")
+    if len(path) >= HEAD:
+        width = np.broadcast_to(width, len(path))[::LOCK]*LOCK
+        path, color = path[::LOCK], color[::LOCK]
+    some = np.linspace(0, path.shape[1]-1, min(path.shape[1], BENDS)).round().astype(int)
+    return path[:, some], width, color if color.ndim == 2 or color.shape[1] == 1 else color[:, some]
+
+
 def kept():
     """Where sculpted parts are kept, on disk and out of reach of other users. /tmp is often memory, and shared."""
     try:
         return home("clay")
     except RuntimeError:                                                # nothing is kept then
         return Path("/nonexistent")
+
+
+def keep(root, folder, arrays):
+    """Write arrays whole or not at all. The same numbers under two names take their room once, and the oldest go first."""
+    try:
+        same = root/"same"
+        same.mkdir(mode=0o700, parents=True, exist_ok=True)
+        new = Path(tempfile.mkdtemp(dir=root, prefix="new-"))
+        try:
+            for name, a in arrays.items():
+                a, file = np.ascontiguousarray(a), new/f"{name}.npy"
+                twin = same/hashlib.sha256(repr((a.dtype.descr, a.shape)).encode()+a.tobytes()).hexdigest()[:32]
+                try:
+                    os.link(twin, file)
+                except OSError:                                         # the first of its kind, or a disk without links
+                    np.save(file, a)
+                    try:
+                        os.link(file, twin)
+                    except OSError:
+                        pass
+            new.rename(folder)
+        except OSError:
+            shutil.rmtree(new, ignore_errors=True)
+        size, seen = 0, set()
+        for old in sorted((q for q in root.iterdir() if q != same), key=lambda q: -q.stat().st_mtime):
+            for s in (q.stat() for q in old.iterdir()):
+                size += 0 if s.st_ino in seen else s.st_size
+                seen.add(s.st_ino)
+            if size > KEEP:
+                shutil.rmtree(old, ignore_errors=True)
+        for twin in same.iterdir():
+            if twin.stat().st_nlink == 1:
+                twin.unlink(missing_ok=True)
+    except OSError:                                                     # a full disk, or another process that tidies up as well
+        pass

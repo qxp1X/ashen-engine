@@ -57,14 +57,14 @@ class Cloth:
         self.links = np.ascontiguousarray(links, "u4")
         self.faces = np.zeros((0, 3), "u4") if faces is None else np.ascontiguousarray(faces, "u4")
         self.freedom = np.ones(len(self.p), "f4") if freedom is None else np.ascontiguousarray(freedom, "f4")
-        self.give = np.ascontiguousarray(np.broadcast_to(np.float32(give), len(self.links)))
-        self.rest = np.linalg.norm(self.p[self.links[:, 0]]-self.p[self.links[:, 1]], axis=1).astype("f4")
-        self.weight, self.lift, self.damping, self.grip, self.gust, self.floor = weight, lift, damping, grip, gust, floor
-        self.pins, self.bodies = self.p.copy(), None
         n = len(self.p)
         if self.p.shape != (n, 3) or self.freedom.shape != (n,) or any(
                 a.ndim != 2 or a.shape[1] != k or a.max(initial=0) >= max(n, 1) for a, k in ((self.links, 2), (self.faces, 3))):
             raise ValueError("Cloth takes N points, pairs of them as links, three for a face and one freedom each")
+        self.give = np.ascontiguousarray(np.broadcast_to(np.float32(give), len(self.links)))
+        self.rest = np.linalg.norm(self.p[self.links[:, 0]]-self.p[self.links[:, 1]], axis=1).astype("f4")
+        self.weight, self.lift, self.damping, self.grip, self.gust, self.floor = weight, lift, damping, grip, gust, floor
+        self.pins, self.bodies = self.p.copy(), None
 
     def step(self, time, seconds, *, pins=None, bodies=None, wind=(0, 0, 0), steps=24):
         pins = self.pins if pins is None else np.ascontiguousarray(pins, "f4")
