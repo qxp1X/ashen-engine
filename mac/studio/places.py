@@ -6,8 +6,8 @@ The same command does every step, and each answer has the same fields as a figur
 and `ready`. The engine reads the camera, the floor and the things by itself. An agent only points at what it got wrong.
 
 Modified 2026-12-25 by qxp1X, unofficial Linux work: every number of a reading is looked at before anything is made
-of it, where nothing finds people and things by itself the answer says so, and another picture of the same name
-gets a place of its own."""
+of it, where nothing finds people and things by itself the answer says so, another picture of the same name
+gets a place of its own, and one process at a time paints the layers of a place."""
 from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 import json
@@ -21,7 +21,7 @@ from scipy.ndimage import binary_opening, gaussian_filter as blur
 
 from .figures import begun, number, opened, unlinked
 from .paint import MAC, OPENS
-from .place import rounded, streaks, DOES, FINE, MOVES, Lens, Place, Room, _ready, missing, notice, ready, stamp
+from .place import rounded, streaks, DOES, FINE, MOVES, Lens, Place, Room, _ready, missing, notice, stamp
 from .schema import Problem
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -305,6 +305,30 @@ def trial(im, name):
     finally: os.close(held)
 
 
+def ready(here):
+    """The layers of a place as meshes, painted first where that was not done yet. One process at a time paints those of a place and nobody reads
+    them meanwhile, so whoever waits finds them done. That takes seconds, so the lock is one of its own: on the picture, which never changes once
+    it is there. alone() and trial() are let go before it is asked for, and neither is asked for under it. It goes with a process that fails or
+    is killed, and what that left half painted counts for nothing. This is not in place.py, as a change to that file has every place painted again."""
+    import fcntl, os
+    here = Path(here); lock = os.open(here/"picture.png", os.O_RDONLY | os.O_NOFOLLOW); how = fcntl.LOCK_SH; built = here/"built.json"
+    def done(key):
+        try: return json.loads(built.read_text()).get("from") == key and (here/"built.npz").is_file()
+        except (OSError, ValueError): return False
+    try:
+        while True:
+            try: fcntl.flock(lock, how)
+            except OSError: pass                                        # a disk without locks
+            reading = json.loads((here/"reading.json").read_text()); key = stamp(reading)
+            if not done(key):
+                if how == fcntl.LOCK_SH: how = fcntl.LOCK_EX; continue  # another may be painting it: wait, and look again
+                built.unlink(missing_ok=True)                           # from here on what lies there is neither the old nor the new
+            place = _ready(str(here), key)
+            if place.reading == reading: return place
+            _ready.cache_clear()                                        # it was put right between the two looks at it
+    finally: os.close(lock)
+
+
 def take(file):
     """The place of a picture that a film uses, read and put right by the engine alone. The one an agent worked on is kept."""
     im = whole(file); base = re.sub(r"[^a-z0-9_-]+", "-", Path(file).stem.lower()).strip("-_")[:40].strip("-_") or "picture"
@@ -401,6 +425,9 @@ def film(name, place, camera=None, seconds=None):
             "materials": {"picture": {"color": "#ffffff"}}, "objects": {"place": {"shape": "place", "place": name, "material": "picture"}}, "tracks": {"camera.eye": see(0), "camera.target": see(1), **({"camera.fov": [[round(float(s)*T, 4), round(float(v), 4)] for s, v in zip(u, fov)]} if np.ptp(fov) > .05 else {})}}
 
 
+def layer(place, name, word=""): return Image.fromarray(place.solids[name, word].paint.pictures[0])      # as this process has it. On disk another may be painting a new one
+
+
 def views(name, place):
     """The place from where the picture was taken and from the ends of its moves, drawn by the engine itself."""
     from .render import render
@@ -411,11 +438,11 @@ def views(name, place):
         shutil.rmtree(Path(take["file"]).parent, ignore_errors=True)
     shut = [q for q in place.layers if q.get("eye")]; faces = []
     for n in dict.fromkeys(q["part"] for q in shut):                       # and everyone with their eyes shut
-        with Image.open(place.here/f"layer-{n}.png") as im: whole = im.convert("RGBA")
+        whole = layer(place, n)
         t = place.things[n]; y0, y1, x0, x1 = next(q["box"] for q in place.layers if q["name"] == n); k = whole.width/(x1-x0)
         for i, rim in enumerate(t.q["eyes"]):
             rim = np.array(rounded(rim)); g = np.ptp(rim[:, 0])*.55; ex0, ey0, ex1, ey1 = (int(v) for v in (max(x0, rim[:, 0].min()-g), max(y0, rim[:, 1].min()-g*1.1), min(x1, rim[:, 0].max()+g+1), min(y1, rim[:, 1].max()+g*1.1+1)))
-            with Image.open(place.here/f"layer-{n}.eye{i}.shut.png") as one: one = one.convert("RGBA").resize((max(1, round((ex1-ex0)*k)), max(1, round((ey1-ey0)*k))), Image.LANCZOS); whole.alpha_composite(one, (round((ex0-x0)*k), round((ey0-y0)*k)))
+            one = layer(place, f"{n}.eye{i}", "shut").resize((max(1, round((ex1-ex0)*k)), max(1, round((ey1-ey0)*k))), Image.LANCZOS); whole.alpha_composite(one, (round((ex0-x0)*k), round((ey0-y0)*k)))
         e = np.concatenate([np.array(rounded(r)) for r in t.q["eyes"]]); c, r = (e.min(0)+e.max(0))/2, max(np.ptp(e[:, 0]), np.ptp(e[:, 1]))*1.1; one = whole.crop([round(v) for v in ((c[0]-r-x0)*k, (c[1]-r-y0)*k, (c[0]+r-x0)*k, (c[1]+r-y0)*k)]).resize((420, 420), Image.LANCZOS).convert("RGB"); ruled(one, c[0]-r, c[1]-r, c[0]+r, c[1]+r); note(ImageDraw.Draw(one), (210, 400), f"{n}, eyes shut", 20, "white", "mm"); faces.append(one)
     cols = 2 if aspect == "wide" else 4; W, H = out[0].size; page = Image.new("RGB", (W*cols, H*(4//cols)+(420 if faces else 0)))
     for i, im in enumerate(out): page.paste(im, (i % cols*W, i//cols*H))
