@@ -73,11 +73,12 @@ The choice of the card and the NVIDIA encoding of this fork have been tried on o
 | Clips trimmed on a phone, read as a player shows them | Always on |
 | Spoken lines in English and Czech | `ASHEN_SPEECH=piper` or `espeak`. You [install the speech program](LINUX.md#spoken-lines) yourself |
 | Measuring how much a finished movie flickers | `./run.sh flicker takes/NAME/film.mp4`. [More](LINUX.md#how-much-a-movie-flickers) |
+| Questions in plain words that know what works on Linux, and errors that name the next step | `./run.sh agent describe "how do I blur the background"`. Over MCP `ashen_describe`. [More](LINUX.md#ask-how) |
 | What an edit changed in the scene and in the picture, as a line of JSON for each preview | Set `ASHEN_EDIT_LOG=takes/edits.jsonl`. [More](LINUX.md#what-an-edit-changed) |
 
-<!-- wave-5: help and warp. Rows for them go here once their texts are there. -->
+<!-- wave-5: warp. A row for it goes here once its text is there. -->
 
-One measurement: 240 frames of the Bridge flight at 1080p took 204 s with embw_l0x's version, 174 s with this fork and 45 s with `--no-pngs`. The first two times are without the movie, the third includes it. That is one run of each on 25 December 2026, on a GeForce RTX 5060 through WSL2 with one logical processor. [More times](LINUX.md#bridge)
+One measurement: 240 frames of the Bridge flight at 1080p took 204 s with embw_l0x's version, 174 s with this fork and 45 s with `--no-pngs` and the card's encoder. The first two times are without the movie, the third includes it. That is one run of each on 25 December 2026, on a GeForce RTX 5060 through WSL2 with one logical processor. [More times](LINUX.md#bridge)
 
 Two fixes that began here are part of embw_l0x's version: complete colour tags in movies written by FFmpeg 8 ([#5](https://github.com/embwl0x/ashen-engine/pull/5)) and drawing through an X display with `ASHEN_GL_BACKEND=x11` ([#6](https://github.com/embwl0x/ashen-engine/pull/6)).
 
@@ -89,7 +90,7 @@ This version starts again from embw_l0x's, which had grown a lot. Where embw_l0x
 - **Letters in the scene.** `s.text` and the shape `text` stay. nirzaf's code cuts and draws them now.
 - **Models from files.** The commands stay. nirzaf's code draws and bends them now.
 - **Films from a folder of pictures.** Every picture becomes a place with depth, no longer a flat picture. Some settings of a shot have changed.
-- **Questions in plain words.** The command stays. The answers come from embw_l0x's code.
+- **Questions in plain words.** The command stays. It now also uses what embw_l0x wrote about the calls for Python shots.
 
 [Every old option and what to write now](LINUX.md#if-you-used-an-earlier-version-of-this-fork). Pictures differ a little from those of the older fork, because the light, the glass and the shadows come from the new base.
 
@@ -108,7 +109,7 @@ Please report problems with this fork in [its issues](https://github.com/qxp1X/a
 ## Credits
 
 - **[Nick](https://github.com/nkieswetter)** created and directed Ashen Engine and Ashen Reach, the world of the Bridge scene.
-- **[embw_l0x](https://github.com/embwl0x)** made the Mac fork that this one is built on: the Metal renderers, Studio with its agent and MCP tools, sound, characters, sculpting, models, pictures, films, examples and guides. embw_l0x also brought the Mac's light, films, titles and pictures on panels to Linux. The people to sculpt, the lens that follows who speaks, the answers in plain words and the films from pictures are embw_l0x's too.
+- **[embw_l0x](https://github.com/embwl0x)** made the Mac fork that this one is built on: the Metal renderers, Studio with its agent and MCP tools, sound, characters, sculpting, models, pictures, films, examples and guides. embw_l0x also brought the Mac's light, films, titles and pictures on panels to Linux. The people to sculpt, the lens that follows who speaks, the first answers in plain words and the films from pictures are embw_l0x's too.
 - **[nirzaf](https://github.com/nirzaf)** (M.F.M Fazrin) wrote the first Linux renderer, its Film and High qualities and the CUDA renderer. Since then nirzaf has added models with their bones and pictures, solid letters and cloth on Linux, and has reworked lamps, shadows, glass, reflections and dusty air, the memory all of it takes, and the reading, joining and checking of movies.
 - **[qxp1X](https://github.com/qxp1X)** made the additions of this fork. [LINUX-PORT.md](LINUX-PORT.md#what-this-fork-adds) lists them.
 

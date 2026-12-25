@@ -14,7 +14,7 @@ Linux renders headless through OpenGL and EGL. No display, desktop session or GP
 | [Make a film from a folder of pictures](#a-film-from-a-folder-of-pictures) | `./run.sh agent film FOLDER` |
 | [Encode movies on an NVIDIA card](#movies) | `ASHEN_ENCODER=auto ./run.sh agent render start` |
 | [Draw a Bridge flight without saving PNGs](#bridge) | `./run.sh full --fps 60 --no-pngs` |
-| [Ask how to do something](#ask-in-plain-words) | `./run.sh agent describe "how do I blur the background"` |
+| [Ask how to do something](#ask-how) | `./run.sh agent describe "how do I blur the background"` |
 
 If you know an older version of this fork, see [what its options are called now](#if-you-used-an-earlier-version-of-this-fork).
 
@@ -123,11 +123,11 @@ Times on one PC under WSL2 (Intel Core i5-14400F, GeForce RTX 5060), one run of 
 
 | Version | Time |
 | --- | ---: |
-| embw_l0x's `bfce0f0`, before the MP4 is encoded | 204 s |
+| embw_l0x's `bfce0f0` with `GALLIUM_DRIVER=d3d12` set by hand, before the MP4 is encoded | 204 s |
 | This fork, before the MP4 is encoded | 174 s |
-| This fork with `--no-pngs`, with the finished MP4 | 45 s |
+| This fork with `--no-pngs` and `--encoder h264_nvenc`, with the finished MP4 | 45 s |
 
-The 240 pictures were the same in all three.
+The pixels of all 240 frames were the same in all three.
 
 The whole command `full --fps 60`, 480 frames with libx264, until the MP4 was ready. One run of each on the same PC on 25 December 2026, with this fork's version `356f74d`, before it moved to the present base. It was not measured again:
 
@@ -154,17 +154,24 @@ Python shots, the data-only agent and MCP server, Core scenes, `./run.sh script`
 
 The launcher translates a subset of Metal in `COMMON`, `SKY`, `MOVE`, `MATERIAL`, `SURFACE` and `POST` hooks to GLSL. The translation handles the vector and matrix types, `constexpr`, `saturate`, `f` and `h` literal suffixes, scalar vector and array initialisers, `in.field` and `image.read`. It cannot translate everything Metal allows, such as comparisons between whole vectors. If a hook fails to compile, the error names the line. Add a `GLSL_SKY`, `GLSL_MOVE`, `GLSL_MATERIAL`, `GLSL_SURFACE`, `GLSL_POST` or `GLSL_COMMON` string to the shot with a GLSL version of that hook. Linux uses it and the Mac ignores it. In GLSL hooks write `vec3` and `fragIn.tag`, and read the frame with `imageRead(uvec2)`.
 
-### Ask in plain words
-
-<!-- wave-5: help. The text of the worker "help" goes here. -->
+### Ask how
 
 ```sh
 ./run.sh agent describe "how do I blur the background"
-./run.sh agent describe s.text
-./run.sh agent describe s
 ```
 
-A question gets answers from this copy: its actions, scene fields, calls for Python shots, guides and examples. `describe s.text` shows one call with its arguments, and `describe s` lists them all. Over MCP use `ashen_guide` with `{"ask": "how do I blur the background"}`. This is embw_l0x's work.
+The answer has up to five things, best first: an action, an option, a field of a scene or film, a call in a Python shot, a chapter of a guide. `try` is a line for this computer, with your own file in it where `needs` says so. `read` says where to go on. What needs a Mac says so under `on_linux`, with the closest thing here. Slips of the keyboard are put right and shown under `read_as`. If nothing fits, there is no answer. Questions are in English and up to 400 characters. Nothing is sent anywhere, drawn or written.
+
+In a terminal the answer is text, for programs it is JSON. Exact requests such as `describe render fps`, `describe s.text` and `describe s` answer as on the Mac. MCP clients ask with `ashen_describe`, or with `ask` in `ashen_guide`.
+
+Errors keep their fields. Where the message leaves the step open, `do` says what to do now, and `where` names the line of your own Python file:
+
+```json
+{"error":"Problem","path":"arguments","message":"argument --codec: invalid choice: 'hdr' (choose from 'h264', 'hevc', 'prores')",
+ "do":"HDR needs a Mac. Movies are SDR here, and --codec hevc or prores is the closest. Use --codec hevc here"}
+```
+
+The descriptions and examples of the calls for Python shots are embw_l0x's.
 
 ### What an edit changed
 
@@ -202,14 +209,11 @@ What a file may ask for is limited, so that a damaged or hostile one ends with a
 ```sh
 ./run.sh agent sculpt smaug --start dragon
 ./run.sh agent sculpt ada --start amara
-./run.sh shot examples/standard.py preview --quality film --at 2.2
 ```
 
 All eight finished sculptures build: the dragon, the traveler, man, amara, mei, sofia, marcus and rafael.
 
 The first of them builds one small library from the two C++ files the Mac uses, in a few seconds. That needs a C++17 compiler, `clang++` or `g++`: `sudo apt install g++` on Debian or Ubuntu, `sudo dnf install gcc-c++` on Fedora. `CXX` names another one. Nothing is downloaded. Apart from [places from pictures](#figures-and-places-from-pictures) and setup on aarch64, nothing else asks for a compiler. The library stays in `.build/native`, in a folder only you can write to, or in `~/.cache/ashen-engine` where `.build` cannot be one. When the sources or the compiler change it is built again.
-
-The `cloth.status` field in `./run.sh agent capabilities` holds for cloth and clay alike: `cached` for an existing library, `build_on_use` when a compiler is on PATH, `compiler_required` when there is none, `source_unavailable` when the C++ files are missing.
 
 Sculpting uses every processor. `ASHEN_THREADS=2` sets another number, and the result is the same. A person takes about a minute the first time and less than a second after that. Finished parts stay in `.build/clay`, up to 2 GB for all sculptures together, and those used longest ago go first.
 
@@ -218,6 +222,16 @@ Sculptures are coarser here than on the Mac, because OpenGL takes every triangle
 A sculpture from somebody else is checked before it is built. Numbers that are none, sizes, turns and counts out of range, and names of parts that are more than small letters, numbers, `-` and `_` end in a message. One step may take up to 4 GB, never more than 60% of the free memory, and 15 minutes. Over MCP and `agent call` a request cannot name a picture to match: add it with `./run.sh agent sculpt NAME --set` first, as with pictures in scenes.
 
 Building a figure or a face from photographs by itself (`agent bring` with a folder of pictures) needs what a Mac sees in them. Marking the places by hand (`match` with `points`) needs nothing of the kind.
+
+### Cloth and strands
+
+Shots that use `studio.cloth` need the same library. [Standard](examples/standard.py) is a windblown banner above a field of stones:
+
+```sh
+./run.sh shot examples/standard.py preview --quality film --size 320x180 --at 2.2
+```
+
+The `cloth.status` field in `./run.sh agent capabilities` holds for cloth and clay alike: `cached` for an existing library, `build_on_use` when a compiler is on PATH, `compiler_required` when there is none, `source_unavailable` when the C++ files are missing.
 
 ## Figures and places from pictures
 
@@ -426,7 +440,7 @@ For one Windows GPU under WSL2 see the times of [Bridge](#bridge).
 - Dialogue uses [Piper or eSpeak NG](#spoken-lines) instead of the macOS voice, and is off by default.
 - Movies have 8 bits per channel, also in HEVC and ProRes.
 - Swarms become ordinary triangles, up to 8 million in a scene. Sculptures and models count too.
-- The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with the standard, film and high presets and `--geometry auto` or `--geometry original`. Ray-traced lighting, the cinema and master presets, HDR and MetalFX are Metal only; high is the closest Linux setting.
+- The MCP server has one tool more, `ashen_describe`, beside the 17 in [STUDIO.md](STUDIO.md#all-17-tools). It identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with the standard, film and high presets and `--geometry auto` or `--geometry original`. Ray-traced lighting, the cinema and master presets, HDR and MetalFX are Metal only; high is the closest Linux setting.
 - Plan a movie without rendering frames with `./run.sh agent render start --size 4k --fps 60 --dry-run`.
 - For Core scenes and shots on an NVIDIA CUDA worker there is also the separate Warp backend in [gpu/README.md](gpu/README.md). It does not render Bridge.
 - Windows keeps the original guide in [WINDOWS.md](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md).
@@ -442,7 +456,7 @@ Since 25 December 2026 this fork stands on embw_l0x's version `aa6501ec`. Where 
 | `"subject": "everything"` | Leave `focus` out, or write `"focus": false` in a film |
 | `plan.lens` | Gone. `./run.sh agent inspect SCENE` gives `focus_m` |
 | `examples/two-voices.json` | Gone. Try `./run.sh agent describe camera focus` |
-| `ashen_describe` over MCP | `ashen_guide` with `{"ask": "..."}` |
+| `next` beside an error | `do` |
 | Flat pictures in a film from a folder, with `amount` and `way` for the camera, `fit` and `background` | Every picture becomes a [place](PICTURES.md#a-whole-picture-as-a-place). The camera takes `move`, `look`, `strength` and `close` |
 | `"pictures": {"cover.png": false}` in a film | Take the shot out with `--set '{"shots": {"cover": null}}'` |
 | `"sound": {"harmony": "cuts"}` | Gone. Use `"sound": {"soundtrack": "auto"}` |

@@ -9,7 +9,7 @@ This is an unofficial community fork for Linux and WSL2, published at <https://g
 | Who | What |
 | --- | --- |
 | [Nick](https://github.com/nkieswetter) | Created and directed Ashen Engine and Ashen Reach: the original Core and Bridge, their shaders, pictures and textures. Everything in `Ashen Core/` and `Ashen Bridge/` |
-| [embw_l0x](https://github.com/embwl0x) | The Metal renderers, Studio with its agent and MCP tools, sound, characters, sculpting, models, pictures, films, examples and guides. The Mac's light, films, titles and pictures on panels on Linux. The lens that follows who speaks, answers in plain words and films from a folder of pictures |
+| [embw_l0x](https://github.com/embwl0x) | The Metal renderers, Studio with its agent and MCP tools, sound, characters, sculpting, models, pictures, films, examples and guides. The Mac's light, films, titles and pictures on panels on Linux. The lens that follows who speaks, the first answers in plain words and films from a folder of pictures |
 | [nirzaf](https://github.com/nirzaf) (M.F.M Fazrin) | The first headless Linux renderer, its Film and High qualities, and the CUDA renderer through Warp. Models from files with bones, clips and pictures, solid letters, cloth and strands on Linux. Most of the later work on lamps, shadows, glass, reflections, dusty air, memory and speed there, and the reading, joining and checking of movies |
 | [qxp1X](https://github.com/qxp1X), this fork | The additions listed below |
 
@@ -67,7 +67,9 @@ The check of frames, times and size before a movie is published is nirzaf's ([#2
 - Speech in English and Czech: *Speak dialogue lines on Linux through Piper or eSpeak NG*
 - What an edit changed, one line of JSON for each preview with `ASHEN_EDIT_LOG=takes/edits.jsonl`: *Note what every preview changed, if a log is asked for* and *Start the flicker measure and the edit log from run.sh*
 
-<!-- wave-5: help and warp. Their lines and files go here and in the table below. -->
+- Questions in plain words and the next step beside an error. embw_l0x's `mac/studio/ask.py` gives the calls of a Python shot and their examples. On Linux this fork's search takes the place of the one in it: *Answer questions in plain words on Linux, with lines that work there*, *Name the next step beside an error, on the command line and over MCP* and *Say what has to be drawn by hand when a picture becomes a place*
+
+<!-- wave-5: warp. Its lines and files go here and in the table below. -->
 
 ## What gave way to embw_l0x's and nirzaf's work
 
@@ -79,7 +81,7 @@ Compared with embw_l0x's commit `aa6501ec`:
 
 | File | Change |
 | --- | --- |
-| `linux/gl.py`, `linux/main.py` | Device choice and messages, doctor. `main.py` also starts the edit log and `flicker` |
+| `linux/gl.py`, `linux/main.py` | Device choice and messages, doctor. `main.py` also starts the edit log and `flicker`, and says where a misplaced shot or agent command belongs |
 | `linux/encode.py` | Encoder choice, test encode, errors of FFmpeg named without needing the disk, a time limit, odd sizes refused by name. A Studio movie is encoded while it is drawn |
 | `linux/movie_writer.py` | New. Hands the frames of Bridge and Studio to FFmpeg while the next one is drawn |
 | `linux/png_writers.py` | New. Threads that save the PNGs of Bridge, and their compression level |
@@ -96,10 +98,12 @@ Compared with embw_l0x's commit `aa6501ec`:
 | `linux/lib/studio/painting.py`, `linux/native/picture.cpp` | New. Cuts two functions out of `mac/metal/Picture.mm`, builds them, and does the same in NumPy without a compiler |
 | `linux/lib/studio/native.py` | New. Builds the libraries once, checks what goes in, keeps finished parts |
 | `linux/native/` | Headers of our own for `simd` and `dispatch`, threads, limits and the calls around `Cloth.cpp` and `Clay.cpp`, which are unchanged. `simd/simd.h` takes the place of nirzaf's |
+| `linux/lib/studio/ask.py` | New. Answers questions on Linux, with the descriptions and examples of `mac/studio/ask.py` |
+| `linux/lib/studio/advice.py` | New. The next step beside an error |
 | `linux/lib/studio/edit_log.py` | New. Compares a preview with the one before and writes the log |
 | `linux/lib/studio/speech.py` | New. Speech engines, approved voices and messages |
-| `linux/lib/studio/opengl.py`, `linux/lib/studio/quality.py` | Take the encoder from `export.py`, say that sculptures and pictures draw here, and draw lighter sheets of figures without a graphics card |
-| `linux/tests/` | New: `ffmpeg_stand_in.py`, `test_blends.py`, `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_figures.py`, `test_flicker.py`, `test_media.py`, `test_model_files.py`, `test_movie_writer.py`, `test_native.py`, `test_picture_film.py`, `test_pictures.py`, `test_places.py`, `test_png_writers.py`, `test_speech.py`, `test_stream.py`. Changed: `test_encode.py`, `test_linux.py` |
+| `linux/lib/studio/opengl.py`, `linux/lib/studio/quality.py` | Take the encoder from `export.py` and answers from `ask.py` and `advice.py`, say that sculptures and pictures draw here, and draw lighter sheets of figures without a graphics card |
+| `linux/tests/` | New: `ffmpeg_stand_in.py`, `test_blends.py`, `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_figures.py`, `test_flicker.py`, `test_help.py`, `test_media.py`, `test_model_files.py`, `test_movie_writer.py`, `test_native.py`, `test_picture_film.py`, `test_pictures.py`, `test_places.py`, `test_png_writers.py`, `test_speech.py`, `test_stream.py`. Changed: `test_encode.py`, `test_linux.py` |
 | `mac/studio/found.py`, `gltf.py`, `fbx.py`, `plain.py`, `model.py`, `models.py` | Limits for damaged and hostile files, notes about what is left out, `transmissionTexture` and tangents on Linux |
 | `mac/studio/paint.py` | Pictures are measured before they are opened and packed one after another. TGA, TIFF, BMP and WebP open in a fresh process. An `.fbx` file no longer gets pictures from folders that are not its own. Glass from a picture |
 | `mac/studio/flatten.py`, `bones.py` | Bodies arrive bent. Shared vertices are packed once. The layers of a place |
@@ -107,7 +111,7 @@ Compared with embw_l0x's commit `aa6501ec`:
 | `mac/studio/bring.py`, `figures.py`, `place.py`, `places.py`, `sides.py`, `film.py` | Limits, also on the Mac, and words where a Mac is needed |
 | `mac/studio/speech.py` | New. The macOS `say` call, moved from the next two files |
 | `mac/studio/dialogue.py`, `mac/studio/sound.py` | Ask `speech.py` for the voice |
-| `mac/studio/agent.py`, `mac/studio/headless.py` | A backend says whether it draws sculptures and pictures. A request from the wire names no pictures to match, also on the Mac, and with the Linux launcher no picture files |
+| `mac/studio/agent.py`, `mac/studio/headless.py` | A backend says whether it draws sculptures and pictures, and may answer questions, offer more MCP tools and add to an error. A request from the wire names no pictures to match, also on the Mac, and with the Linux launcher no picture files |
 | `tools/package-linux.sh` | Takes `LINUX-PORT.md` along |
 | `NOTICE` | The notice of this fork below that of embw_l0x, which is unchanged |
 | `README.md`, `LINUX.md`, `LINUX-PORT.md` | The guides of this fork. `LINUX.md` is built on that of embw_l0x and nirzaf |
