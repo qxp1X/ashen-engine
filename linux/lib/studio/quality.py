@@ -4,12 +4,16 @@ Standard is one pass in the shot's own light. Film adds the Metal film finish: s
 motion and antialiasing, lens blur, bloom, local detail and exposure, all in linear light. High is film
 plus screen-space lighting: ambient occlusion, reflections of what is on screen and one diffuse bounce.
 On a Mac, lighting="reflections" and "gi" trace rays. Here the same names choose the screen-space passes.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: lighter sheets of figures without a graphics card.
 """
+from functools import cache
 import importlib.util
 from pathlib import Path
 
 from ashen_core.renderer import capabilities
 from frame_rates import STUDIO_FPS
+from gl import is_software
 from .schema import Problem, choice, number
 
 _spec = importlib.util.spec_from_file_location("studio.metal_quality", Path(__file__).resolve().parents[3] / "mac/studio/quality.py")
@@ -39,6 +43,13 @@ def feature_report():
     return {**capabilities(), "codecs": CODECS, "presets": list(PRESETS), "frame_rates": list(STUDIO_FPS),
             "cloth": linux_status(), "suggested_render": {"quality": "high", "codec": "h264"},
             "lighting": ["raster", "reflections", "gi"], "lighting_method": "screen space"}
+
+
+@cache
+def sheet():
+    """How to draw a sheet that is only looked at. A figure has millions of triangles, which a graphics card
+    takes in its stride. Without one a smaller picture from the coarser skin does, in seconds instead of minutes."""
+    return dict(size="960x540", samples=1) if is_software(capabilities()["device"]) else {}
 
 
 def resolve(args, action, size, w, h, frames, fps):

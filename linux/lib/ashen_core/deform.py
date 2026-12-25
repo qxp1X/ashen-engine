@@ -1,6 +1,6 @@
 """Evaluate imported model poses before expanding the indexed mesh for OpenGL.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: sculptures bend here too.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: sculptures and the layers of a place bend here too.
 """
 from copy import copy
 
@@ -35,6 +35,8 @@ def pose_scene(scene):
                 shared[key] = posed(mesh)
             item = copy(item)
             item.mesh = shared[key]
+            if getattr(mesh, "alive", None) is not None:  # a layer of a place, by which its program is chosen
+                item.mesh.alive = mesh.alive
         result.objects.append(bent(item))
     return result
 

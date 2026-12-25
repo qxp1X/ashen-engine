@@ -1,6 +1,7 @@
 """Local CLI and MCP tools share one operation table and error format.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: a backend can sculpt, and pictures to match come from the command line."""
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a backend can sculpt, and pictures to match
+or to bring to life come from the command line."""
 import argparse
 import base64
 from hashlib import sha256
@@ -200,6 +201,13 @@ def own_likeness(params):
             raise Problem(f"set.match.{key}.picture", "Add pictures on the command line with ./run.sh agent sculpt NAME --set, then go on with the sculpture it saves")
 
 
+def own_picture(name):
+    """And for a picture that becomes a figure or a place: over the wire it is one that was brought in here."""
+    from . import figures, places
+    if name not in (*figures.names(), *places.names()):
+        raise Problem("picture", "Bring pictures in on the command line with ./run.sh agent bring PICTURE, then use the name they get")
+
+
 def merge(data, patch):
     if not isinstance(patch, dict):
         return patch
@@ -277,11 +285,13 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
             if not getattr(backend, "models", False):
                 raise Problem("action", "This backend does not draw imported models or pictures")
             from . import models
-            if not what or not (what.lower().endswith(models.KINDS) or what in models.names()):
-                raise Problem("model", "Give a supported 3D model file or a saved model name. Picture reconstruction needs a Mac")
-            if not local and (not re.fullmatch(models.NAME, what) or params.get("set") or params.get("height")):
+            model = "model" in params or what and (what.lower().endswith(models.KINDS) or what in models.names())
+            if not getattr(backend, "pictures", False) and not model:
+                raise Problem("model", "Give a supported 3D model file or a saved model name. This backend draws no figures and places made of a picture")
+            if not local and model and (not re.fullmatch(models.NAME, what) or params.get("set") or params.get("height")):
                 raise Problem("model", "Import or change files with ./run.sh agent bring, then use the saved model name")
-        elif what and Path(what).expanduser().is_dir():
+            if not local and not model and what: own_picture(what)
+        if what and (local or not backend) and Path(what).expanduser().is_dir():
             from . import sides
             if params.get("kind") == "person" or not (Path(what).expanduser()/"film.json").is_file() and sides.given(Path(what).expanduser()):
                 from .figures import advance
