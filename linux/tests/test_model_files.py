@@ -650,6 +650,15 @@ class Hostile(Bench):
                     self.assertEqual([use for _, use, _ in meta["lost"]], ["base"])
         self.assertFalse([p for p in opened if p.name.startswith("secret")])
 
+    def test_a_picture_past_the_limit_of_pillow_is_called_too_large(self):
+        from studio import paint
+        for kind in ("JPEG", "PNG"):
+            out, notes = BytesIO(), []
+            Image.new("L", (110, 110), 90).save(out, kind)
+            with self.subTest(kind), patch.object(Image, "MAX_IMAGE_PIXELS", 5000):
+                self.assertIsNone(paint.pixels(out.getvalue(), notes, "wide"))
+                self.assertEqual(notes, ["wide has more than 10,000 pixels, too many to open. Save it smaller"])
+
     def test_pipes_and_long_lines_are_not_waited_for(self):
         """Opening a pipe stops until somebody writes to it. A line of settings before a picture was copied for each of them."""
         import os

@@ -105,7 +105,9 @@ def pixels(source, notes, name):
     try:
         Image.init()                                        # Pillow stops at a kind it has no reader for, and MPO never has one
         with Image.open(BytesIO(source) if isinstance(source, bytes) else source, formats=[k for k in OPENS if k in Image.OPEN]) as im:
-            if im.size[0]*im.size[1] > WHOLE:               # its header says so. A JPEG can be opened at a half, a quarter or an eighth
+            # Its header says so. A JPEG can be opened at a half, a quarter or an eighth. One of 12000 by 12000 comes in at 6000 and
+            # not at MOST, as that needs all of it open: 144 million dots with four bytes each, besides what is worked out from them.
+            if im.size[0]*im.size[1] > WHOLE:
                 part = next((k for k in (2, 4) if im.size[0]*im.size[1] <= WHOLE*k*k), 8)
                 im.draft(None, (im.size[0]//part, im.size[1]//part))
             if im.size[0]*im.size[1] > WHOLE:
@@ -130,6 +132,9 @@ def pixels(source, notes, name):
             return rows(im, lambda some: np.asarray(some if some.mode == mode else some.convert(mode)), len(mode))
     except Broken:
         raise
+    except Image.DecompressionBombError:                        # Pillow's own limit, met before the size can be asked for
+        notes.append(f"{name} has more than {2*Image.MAX_IMAGE_PIXELS:,} pixels, too many to open. Save it smaller")
+        return None
     except Exception:
         notes.append(f"{name} could not be read and is left out")
         return None
