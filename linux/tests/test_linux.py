@@ -965,6 +965,28 @@ class Studio(unittest.TestCase):
         with Renderer(160,90,128,1,subframes=8,aperture=80,focus=2) as r:
             np.testing.assert_array_equal(draw(r, near), draw(r, None))
 
+    def test_a_focus_distance_without_an_open_lens_says_so_once(self):
+        from contextlib import redirect_stderr
+        import io
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        s = Stage(0, 1)
+        s.add("box", "#ffffff")
+        def told(*points, **options):
+            with redirect_stderr(io.StringIO()) as said, Renderer(32, 18, 64, 1, **options) as r:
+                for point in points:
+                    s.camera((0, -4, 1), (0, 0, 1), 40, focus=point)
+                    r.render(s.scene, s.view, shadows=False)
+            return said.getvalue()
+        for options in ({}, dict(subframes=2)):
+            said = told(2., 3., **options)
+            self.assertIn("focus distance of 2 m changes nothing", said)
+            self.assertIn("--aperture", said)
+            self.assertEqual(said.count("\n"), 1)
+        self.assertEqual(told(None, (0, -3, 1), subframes=2), "")
+        self.assertEqual(told(2., subframes=2, aperture=0), "")          # a pinhole on purpose
+        self.assertEqual(told(2., subframes=2, aperture=4), "")
+
     def test_render_plan_does_not_write_a_take_or_revision(self):
         from unittest.mock import patch
         from studio import agent, render

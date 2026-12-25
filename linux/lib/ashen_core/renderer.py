@@ -16,7 +16,8 @@ passes in place of rays: ambient occlusion, reflections of what is on screen and
 for "gi", one diffuse bounce.
 
 Modified 2026-12-25 by qxp1X, unofficial Linux work: pictures without a graphics card, and the hair and the skin of
-sculptures and the layers of a place have programs of their own.
+sculptures and the layers of a place have programs of their own. A focus distance without an open lens says that it
+does nothing.
 """
 from contextlib import ExitStack
 from functools import lru_cache
@@ -25,6 +26,7 @@ import importlib.util
 from math import gcd
 from pathlib import Path
 import re
+import sys
 from threading import RLock
 from types import SimpleNamespace
 
@@ -503,6 +505,7 @@ class Renderer:
         self._film = subframes > 1 or bloom is not None or detail > 0
         self._linear = self._film or exposure != 0 or bool(self._screen)
         self._custom = source is not None
+        self._told = False                               # that a focus distance needs an open lens
         self._lock = RLock()
         self._resources = ExitStack()
         self._mirror = self._scratch = self._air = None
@@ -1093,6 +1096,11 @@ class Renderer:
         vp = camera.matrix(self.width / self.height)
         eye = vector(camera.eye, "eye")
         total = self._subframes
+        distance = getattr(scene, "focus_m", None)
+        if distance and self._aperture is None and not getattr(scene, "aperture_mm", 0) and not self._told:
+            self._told = True
+            print(f"The focus distance of {distance:g} m changes nothing, because the lens is a pinhole. Open it with --aperture 4 (in mm), in a film "
+                  "with aperture in its look, or focus on a point or an object.", file=sys.stderr)
         jitter = np.zeros(2)
         if total > 1:
             # The same centred patterns and thin-lens model as the Metal renderer.
