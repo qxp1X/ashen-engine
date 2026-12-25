@@ -121,7 +121,7 @@ class Stream(Case):
             return pixels
         self.stream(24, SLOW.format(24*FRAME), make)
         self.assertGreater(max(ahead), 1)  # one after the other it is one at most
-        self.assertLessEqual(max(most), 5)  # two wait, one goes to FFmpeg, one is handed over
+        self.assertLessEqual(max(most), 3)  # one goes to FFmpeg, one waits, one is handed over. None is kept longer
         self.assertEqual((self.out / "film.mp4").stat().st_size, 24*FRAME)
 
     def test_an_error_of_the_drawing_passes_through_at_once(self):
