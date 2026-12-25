@@ -8,7 +8,8 @@ and `ready`. The engine reads the camera, the floor and the things by itself. An
 Modified 2026-12-25 by qxp1X, unofficial Linux work: every number of a reading is looked at before anything is made
 of it, where nothing finds people and things by itself the answer says so, and another picture of the same name
 gets a place of its own."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from copy import deepcopy
 import json
 from pathlib import Path
 import re
@@ -19,7 +20,7 @@ from PIL import Image, ImageDraw, ImageOps
 from scipy.ndimage import binary_opening, gaussian_filter as blur
 
 from .figures import begun, number, opened, unlinked
-from .paint import MAC
+from .paint import MAC, OPENS
 from .place import rounded, streaks, DOES, FINE, MOVES, Lens, Place, Room, _ready, missing, notice, ready, stamp
 from .schema import Problem
 
@@ -230,7 +231,8 @@ def whole(file):
 
 @contextmanager
 def alone():
-    """One process at a time gives a picture its name. Those of a film start together, and two pictures can be called alike."""
+    """One process at a time gives a picture its name or a place its reading. Those of a film start together, and two pictures can be called alike.
+    Nothing long is done in here. The lock belongs to the open folder, so it goes with a process that fails or is killed."""
     import fcntl, os
     if any(p.is_symlink() for p in (HOME, HOME.parent)): raise Problem("place", "Use a local, unlinked takes/places directory")
     HOME.mkdir(parents=True, exist_ok=True); lock = os.open(HOME, os.O_RDONLY)
@@ -241,57 +243,80 @@ def alone():
     finally: os.close(lock)
 
 
+def same(file, im):
+    """Whether the picture that is kept there is this one, dot by dot."""
+    try:
+        with begun(file, ("PNG",)) as one:
+            if one.size != im.size: return False
+        return np.asarray(opened(file, True).convert("RGB")).tobytes() == np.asarray(im).tobytes()
+    except Problem: raise
+    except Exception: return False
+
+
+def called(name):
+    """The names that places of pictures called alike can have, the first one first."""
+    return name, *(f"{name[:36]}-{k}" for k in range(2, 3+sum(1 for _ in HOME.iterdir())))
+
+
 def own(im, name):
     """The name under which a picture is kept: that of the place it has already, or a free one. Another picture of the same name keeps its place."""
-    def same(file):
-        try:
-            with begun(file, ("PNG",)) as one:
-                if one.size != im.size: return False
-            return np.asarray(opened(file, True).convert("RGB")).tobytes() == np.asarray(im).tobytes()
-        except Problem: raise
-        except Exception: return False
     free = None
-    for n in (name, *(f"{name[:36]}-{k}" for k in range(2, 3+sum(1 for _ in HOME.iterdir())))):
+    for n in called(name):
         unlinked(HOME/n); here = HOME/n if (HOME/n).is_dir() else SHIPPED/n
         if not any((here/k).is_file() for k in ("picture.png", "reading.json")): free = free or n
-        elif same(here/"picture.png"): return n
+        elif same(here/"picture.png", im): return n
     return free
 
 
-def put(im, name):
-    """A picture in its place: the folder it got, and what was in there before. The one that ships with Ashen comes with all that is known of it."""
-    with alone():
-        name = own(im, name); here = HOME/name; old = {".", *(p.name for p in here.iterdir())} if here.is_dir() else set()
-        ours = [] if here.is_dir() or not (SHIPPED/name).is_dir() else [p for p in (SHIPPED/name).iterdir() if p.is_file()]
-        here.mkdir(exist_ok=True); [shutil.copyfile(p, here/p.name) for p in ours]
-        if not (here/"picture.png").is_file(): new = here/".picture.png"; im.save(new); new.replace(here/"picture.png")
-    return here, old
+def before(file, name):
+    """The place that holds, dot by dot, what was made of this picture when 16 bits of grey were cut to white, or None."""
+    with begun(file, OPENS) as im:
+        if not (im.mode.startswith("I;16") or im.mode == "I"): return None
+    im = opened(file, cut=True).convert("RGB"); im.thumbnail((MOST, MOST), Image.LANCZOS)
+    return next((n for n in called(name) if (HOME/n/"reading.json").is_file() and same(HOME/n/"picture.png", im)), None)
+
+
+def ship(name):
+    """A place that comes with Ashen, among those that can be changed. The reading comes last, as others go by it. Called alone()."""
+    here = HOME/name; here.mkdir(exist_ok=True)
+    for p in sorted((p for p in (SHIPPED/name).iterdir() if p.is_file()), key=lambda p: p.name == "reading.json"): new = here/f".{p.name}"; shutil.copyfile(p, new); new.replace(here/p.name)
 
 
 @contextmanager
-def trial(here, old):
-    """While a place gets its first reading. If that is refused, what came with it goes, and what was there before stays."""
-    try: yield
+def trial(im, name):
+    """The folder a picture gets, while its place is read. If that is refused, what came with it goes. What was there before stays, and
+    so does what another process still reads: each one holds the folder while it is at work."""
+    import fcntl, os
+    def hold(how):
+        try: fcntl.flock(held, how); return True
+        except OSError: return False
+    with alone():
+        name = own(im, name); here = HOME/name; old = {".", *(p.name for p in here.iterdir())} if here.is_dir() else set()
+        if not old and (SHIPPED/name).is_dir(): ship(name)
+        here.mkdir(exist_ok=True); held = os.open(here, os.O_RDONLY); hold(fcntl.LOCK_SH)
+        if not (here/"picture.png").is_file(): new = here/".picture.png"; im.save(new); new.replace(here/"picture.png")
+    try: yield here
     except BaseException:
         with alone():
-            if old is not None and not (here/"reading.json").is_file():
+            if not (here/"reading.json").is_file() and hold(fcntl.LOCK_EX | fcntl.LOCK_NB):
                 for p in here.iterdir(): p.name in old or p.unlink()
                 if "." not in old: here.rmdir()
         raise
+    finally: os.close(held)
 
 
 def take(file):
     """The place of a picture that a film uses, read and put right by the engine alone. The one an agent worked on is kept."""
     im = whole(file); base = re.sub(r"[^a-z0-9_-]+", "-", Path(file).stem.lower()).strip("-_")[:40].strip("-_") or "picture"
-    here, old = put(im, base)
-    if not (here/"reading.json").is_file():
-        with trial(here, old):
+    with trial(im, base) as here:
+        if not (here/"reading.json").is_file():
             rgb = np.asarray(im, float)/255; reading = draft(rgb, here); place = Place(reading, here)
             for _ in range(3):
                 fix = {}; [fix.update(q) for _, q in checks(place)]
                 if not fix: break
                 place = Place(edit(reading, fix, im.size), here)
-            keep(here, reading)
+            with alone():
+                if not (here/"reading.json").is_file(): keep(here, reading)      # someone may have read it meanwhile and put it right by hand
     kept(here); ready(here); return here.name
 
 
@@ -413,8 +438,17 @@ def folder(name):
 def load(name):
     """A place by its name, ready for a scene."""
     here = folder(name)
-    if here.parent == SHIPPED: unlinked(HOME/name); mine = HOME/name; mine.mkdir(parents=True, exist_ok=True); [shutil.copyfile(p, mine/p.name) for p in here.iterdir() if p.is_file()]; here = mine
+    if here.parent == SHIPPED: here = mine(name)
     kept(here); return ready(here)
+
+
+def mine(name):
+    """The folder of a place that may be written to."""
+    here = HOME/name; unlinked(here)
+    if not (here/"reading.json").is_file():
+        folder(name)
+        with alone(): (here/"reading.json").is_file() or ship(name)
+    return here
 
 
 def kept(here):
@@ -437,22 +471,27 @@ def dots(im):
     return rgb
 
 
-def advance(source, change=None, way="cli", ask=None, fresh=None, near=None):
-    """One step further with a picture as a place. `fresh` is the picture when it was just passed."""
-    name = source; here = HOME/name; old = None
+def advance(source, change=None, way="cli", ask=None, fresh=None, near=None, file=None):
+    """One step further with a picture as a place. `fresh` is the picture when it was just passed, and `file` where it came from."""
+    here = HOME/source
     if any(p.is_symlink() for p in (HOME, HOME.parent, here)): raise Problem("place", "Use a local, unlinked takes/places directory")
     unlinked(here)
-    if fresh is not None:
-        im = fresh.convert("RGB"); im.thumbnail((MOST, MOST), Image.LANCZOS); dots(im); here, old = put(im, name); name = here.name
-    elif not (here/"reading.json").is_file(): shipped = folder(name); here.mkdir(parents=True, exist_ok=True); [shutil.copyfile(p, here/p.name) for p in shipped.iterdir() if p.is_file()]
-    rgb = dots(opened(here/"picture.png", True).convert("RGB")); h, w = rgb.shape[:2]; new = not (here/"reading.json").is_file(); say = lambda **q: ask("bring", picture=name, **q); sheet = here/"sheet.png"
-    with trial(here, old):
-        reading = draft(rgb, here) if new else json.loads((here/"reading.json").read_text()); reading = edit(reading, change or {}, (w, h)); sane(reading, (w, h)); place = Place(reading, here); keep(here, reading)
+    if fresh is not None: fresh = fresh.convert("RGB"); fresh.thumbnail((MOST, MOST), Image.LANCZOS); dots(fresh)
+    with trial(fresh, source) if fresh is not None else nullcontext(mine(source)) as here:
+        rgb = dots(opened(here/"picture.png", True).convert("RGB")); h, w = rgb.shape[:2]; there = here/"reading.json"; lies = lambda: there.read_bytes() if there.is_file() else None
+        while True:
+            was = lies(); new = was is None; reading = edit(draft(rgb, here) if new else json.loads(was), deepcopy(change or {}), (w, h)); sane(reading, (w, h)); place = Place(reading, here)
+            with alone():
+                if lies() == was: keep(here, reading); break             # or another change came in meanwhile, and this one is made to that
+    name = here.name; say = lambda **q: ask("bring", picture=name, **q); sheet = here/"sheet.png"
     things = place.things; first = next(iter(things), None)
     soft = f" It is only {w} by {h} pixels, so it will look soft up close. A larger picture makes it sharper." if max(h, w) < 1000 else ""
     if missing(): soft += f" What was hidden is filled in with soft colors only. {missing()}"
     answer = dict(place=name, look=str(sheet), view={k: reading[k] for k in VIEW if k in reading}, things={n: dict(away=round(t.away, 2), **({} if t.cut else {"tall": round(t.tall, 2)}), foot=[round(v) for v in t.foot], does=t.q.get("does", [])) for n, t in things.items()})
-    example = {"horizon": reading["horizon"], "floor": reading["floor"]}
+    example = {"horizon": reading["horizon"], "floor": reading["floor"]}; aside = ""
+    if new and name != source:                                           # nothing is lost, but an agent that asks by the file would look for it here
+        aside = f" The name {source} was taken, so this place is called {name}. What was there is as it was."
+        if file is not None and (old := before(file, source)): answer["older"] = ask("bring", picture=old); aside = f" The place {old} holds just what Ashen once made of this picture, when it cut all but the darkest greys to white. It is still there with all that was put right in it, and none of that is in {name}. `older` goes on with it."
     if near is not None and not new:
         if isinstance(near, str):
             if near not in things: raise Problem("near", "Choose "+", ".join(things)+", or [x, y, width] in pixels of the picture")
@@ -462,7 +501,7 @@ def advance(source, change=None, way="cli", ask=None, fresh=None, near=None):
     blind = [n for n, t in things.items() if t.head() is not None and not t.q.get("eyes")]
     if new:
         chart(place).save(sheet); found = "It found "+", ".join(things)+"." if things else "It found nothing that stands in front." if MAC else "This computer does not look for people, things or eyes by itself, as a Mac does, so draw round each one that stands in front."
-        return dict(step="1 of 3: check the view", do=f"Look at the sheet. Left is the picture with a ruler in pixels, right is how far away everything is. {found} Check four things and send what is wrong with `change`. 1. The blue line is eye level: lines that run away from you meet on it. 2. {"No floor was seen, so everything behind hangs like a backdrop. That is right for a sky, a skyline or a close picture. If there is a floor to stand on, send `floor`" if place.room.flat else "The green line is where the floor ends and the wall starts. Give it a point at each corner of the room. Outdoors put it where the ground ends. No floor to see? Send backdrop, the metres to what is behind"}. 3. Each thing that stands in front needs a colored edge. Add one that is missing by drawing round it, as in `add_thing`: five points or more round a shape, which the engine then fits by color, or just the four corners of anything flat such as a sign or a screen. null removes one, and \"name\" renames it. 4. The dot under each thing is where it touches the floor, its foot. For a house, a wall or a car send a line along its base instead, with a point at each corner.{f' It did not find the eyes of {blind[0]}. For a blink read the two corners of each eye off the close-up on the right and send them as in `blink`.' if blind else ''}{soft} When it is right, run `next`.",
+        return dict(step="1 of 3: check the view", do=f"Look at the sheet. Left is the picture with a ruler in pixels, right is how far away everything is.{aside} {found} Check four things and send what is wrong with `change`. 1. The blue line is eye level: lines that run away from you meet on it. 2. {"No floor was seen, so everything behind hangs like a backdrop. That is right for a sky, a skyline or a close picture. If there is a floor to stand on, send `floor`" if place.room.flat else "The green line is where the floor ends and the wall starts. Give it a point at each corner of the room. Outdoors put it where the ground ends. No floor to see? Send backdrop, the metres to what is behind"}. 3. Each thing that stands in front needs a colored edge. Add one that is missing by drawing round it, as in `add_thing`: five points or more round a shape, which the engine then fits by color, or just the four corners of anything flat such as a sign or a screen. null removes one, and \"name\" renames it. 4. The dot under each thing is where it touches the floor, its foot. For a house, a wall or a car send a line along its base instead, with a point at each corner.{f' It did not find the eyes of {blind[0]}. For a blink read the two corners of each eye off the close-up on the right and send them as in `blink`.' if blind else ''}{soft} When it is right, run `next`.",
                     change=say(set=example), add_thing=say(set={"chair": [[round(w*.6), round(h*.6)], [round(w*.75), round(h*.6)], [round(w*.78), round(h*.72)], [round(w*.75), round(h*.85)], [round(w*.6), round(h*.85)]]}), closer=say(near=[round(w/2), round(h/2), round(w/4)]), **({"blink": say(set={blind[0]: {"does": ["breathe", "look", "blink"], "eyes": [[[round(things[blind[0]].head()[0][0]+d*things[blind[0]].head()[1]), round(things[blind[0]].head()[0][1])] for d in e] for e in ((-.5, -.2), (.2, .5))]}})} if blind else {}), **({"rename": say(set={first: {"name": "anna" if first.startswith("person") else "lamp"}})} if first else {}), other_kind=f"Only one person, animal or thing matters and it should walk about? Run this again with {'--kind' if way == 'cli' else 'kind'} person, animal or thing", next=say(), ready=False, **answer)
     wrong = checks(place)
     if wrong:
