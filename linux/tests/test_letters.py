@@ -306,6 +306,8 @@ class Lines(Fonts):
         self.forget()
         with patch.object(self.letters, "_shaper", return_value=None):
             np.testing.assert_allclose(self.cut("HOX", spacing=.1).positions, want, atol=2e-3)
+            with self.assertRaisesRegex(ValueError, "joins and orders"):
+                self.letters.carved(self.letters.face("Tiny Test")).place("\u0633\u0644")
 
     def test_nothing_typed_is_a_speck(self):
         for text in ("", " ", "\n"):
@@ -471,6 +473,8 @@ class Files(Fonts):
         with patch.object(np, "linspace", side_effect=AssertionError("made room first")):
             with self.assertRaisesRegex(ValueError, "too large"):
                 self.solid.flatten([((0, 0), [(big, 0, big, big)])], 1)
+            with self.assertRaisesRegex(ValueError, "too large"):
+                self.solid.flatten([((0, 0), [(big, 0), (big, big)])], 1)
         with patch.object(self.solid, "MOST", 500), patch.object(np, "linspace", side_effect=np.linspace) as made:
             with self.assertRaisesRegex(ValueError, "too many corners"):
                 self.solid.flatten(long, 1)

@@ -129,9 +129,13 @@ def pieces(words, own, spacing, fit=None):
     return parts
 
 
+def joins(text):
+    """Whether letters of a text join and change order."""
+    return any(unicodedata.bidirectional(c) in ("R", "AL") or unicodedata.category(c) == "Mc" for c in text)
+
+
 def joined(text):
-    """Refuse a script whose letters join and change order if nothing here can do that."""
-    if not features.check("raqm") and any(unicodedata.bidirectional(c) in ("R", "AL") or unicodedata.category(c) == "Mc" for c in text):
+    if not features.check("raqm") and joins(text):
         raise ValueError("This script joins and orders its letters, which needs FriBidi on this computer: sudo apt install libfribidi0")
 
 
@@ -244,6 +248,8 @@ class Font:
                     return out, x/64/self.em
             finally:
                 lib.raqm_destroy(line)
+        if joins(words):
+            raise ValueError("This script joins and orders its letters, and the Pillow on this computer does not say how. Show it with a picture instead")
         known, font = self.letters(), opened(self.which, self.em)
         return ([(known.get(ord(c), 0), k, (font.getlength(words[:k+1])-font.getlength(c))/self.em, 0) for k, c in enumerate(words)],
                 font.getlength(words)/self.em)
