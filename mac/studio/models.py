@@ -4,7 +4,8 @@
 on the floor and draws a sheet of it from four sides and in each of its clips.
 What it made lives in takes/models/NAME and opens in a moment after that.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: models open wherever something draws them."""
+Modified 2026-12-25 by qxp1X, unofficial Linux work: models open wherever something draws them,
+and a file made to do harm ends in words."""
 from hashlib import sha256
 import json
 import os
@@ -18,7 +19,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from . import model as model_, paint
-from .found import Broken, beside
+from .found import Broken, Unfit, beside, budget, careful
 from .render import TAKES
 from .schema import Problem
 
@@ -79,6 +80,8 @@ def checked(own):
         raise Problem("set.height", "Give a height in metres from 0.001 to 10000")
     if "pictures" in own and not (isinstance(own["pictures"], str) and Path(own["pictures"]).expanduser().is_dir()):
         raise Problem("set.pictures", "Give the path of the folder the pictures are in")
+    if not isinstance(own.get("materials", {}), dict):
+        raise Problem("set.materials", "Give an object with one entry for each material")
     for name, looks in own.get("materials", {}).items():
         if not isinstance(looks, dict) or (extra := set(looks)-LOOKS):
             raise Problem(f"set.materials.{name}", "Use "+", ".join(sorted(LOOKS)))
@@ -160,21 +163,24 @@ def take_in(path, change=None, height=None, name=None):
     if saved and saved["format"] == FORMAT and saved["source"]["mark"] == mark and saved["own"] == own and not change \
             and all(stamp(Path(p)) == m for p, m in saved["source"].get("beside", {}).items()):
         return name, saved
+    fresh = None
     try:
-        beside.asked.clear()
-        data = path.read_bytes()
-        meta, arrays, paints = model_.read(data, path, {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own)
-        plain = model_.Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*len(paints))
-        place, size = stand(plain, own)
-        if size.max() == 0:
-            raise Broken("There is no surface to see in this file: it has no size")
-        HOME.mkdir(parents=True, exist_ok=True)
-        fresh = Path(tempfile.mkdtemp(prefix=".new-", dir=HOME))
-        kept = [paint.store(fresh, k, *paint.pack(q, tile)) for k, (q, tile) in enumerate(paints)]
-    except Broken as e:
-        raise Problem("model", str(e)) from None
-    except ValueError as e:
-        raise Problem("set", str(e)) from None
+        with budget:
+            beside.asked.clear()
+            if mark[0] > budget.room:
+                raise Broken(f"This file has {mark[0]/1e9:.1f} GB, more than this computer should hold. Make it simpler where it was made")
+            data = path.read_bytes()
+            with np.errstate(all="ignore"):
+                meta, arrays, paints = model_.read(data, path, {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own)
+            plain, place, size = settled(meta, arrays, paints, own)
+            HOME.mkdir(parents=True, exist_ok=True)
+            fresh = Path(tempfile.mkdtemp(prefix=".new-", dir=HOME))
+            store = careful(lambda k, q, tile: paint.store(fresh, k, *paint.pack(q, tile)))
+            kept = [store(k, q, tile) for k, (q, tile) in enumerate(paints)]
+    except (Broken, ValueError) as e:
+        if fresh is not None:
+            shutil.rmtree(fresh)                      # only what was begun here
+        raise Problem("set" if isinstance(e, Unfit) else "model", str(e)) from None
     for q, _ in paints:                           # pictures that would not open
         meta["notes"] += [n for n in dict.fromkeys(f"{q['name']}: {n}" for n in q["notes"]) if n not in meta["notes"]]
     np.savez(fresh/"arrays.npz", **arrays)
@@ -189,6 +195,24 @@ def take_in(path, change=None, height=None, name=None):
         shutil.rmtree(here)                       # only what this function made
     os.replace(fresh, here)
     return name, saved
+
+
+@careful
+def settled(meta, arrays, paints, own):
+    """A model without its pictures, and where it stands. Its numbers can be fine one by one and
+    still throw it out of the world, in its own pose or in a clip."""
+    with np.errstate(all="ignore"):
+        plain = model_.Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*len(paints))
+        place, size = stand(plain, own)
+        if size.max() == 0:
+            raise Broken("There is no surface to see in this file: it has no size")
+        poses = [(0, "none")]+[(share*c.length, [{"clip": i}]) for i, c in enumerate(plain.clips) for share in (0, .5, .999)]
+        for t, clip in poses:
+            budget.spend()
+            p = plain.points(t, clip, 2000)
+            if not (np.isfinite(size).all() and np.abs(p).max() < 1e12):
+                raise Broken("The file is damaged: a point is nowhere" if clip == "none" else f"The file is damaged: its clip {plain.clips[clip[0]['clip']].name} throws it out of the world")
+    return plain, place, size
 
 
 def bounds(made, clip=None, times=(0,)):

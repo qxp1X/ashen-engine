@@ -4,7 +4,8 @@
 tree of nodes, skins, face shapes and clips. It keeps them as plain arrays, so a
 model opens in a moment the second time. `Model.at` then gives its pose at a time.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: Moved.whole() bends every point without a GPU.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: Moved.whole() bends every point without a GPU,
+and files made to do harm end in words sooner.
 """
 from pathlib import Path
 import re
@@ -13,7 +14,7 @@ import numpy as np
 
 from ashen_core import Mesh
 from . import fbx, gltf, paint, plain
-from .found import BATCH, Broken, batches, spans, together, turn
+from .found import BATCH, DEEP, MANY as PARTS, TRIANGLES, Broken, Unfit, batches, budget, careful, spans, together, turn
 
 READERS = {".fbx": fbx.read, ".glb": gltf.read, ".gltf": gltf.read, ".obj": plain.obj, ".stl": plain.stl, ".ply": plain.ply}
 ORDERS = ("XYZ", "XZY", "YZX", "YXZ", "ZXY", "ZYX")
@@ -30,8 +31,13 @@ def clip_ears(q):
     p = np.delete(q, drop, 1)*([1, 1] if n[drop]*(-1 if drop == 1 else 1) > 0 else [-1, 1])
     left, out = list(range(len(q))), []
     side = lambda a, b, c: (p[b, 0]-p[a, 0])*(p[c, 1]-p[a, 1])-(p[b, 1]-p[a, 1])*(p[c, 0]-p[a, 0])
+    tries = 40*len(q)+400                              # a tangle of thousands of corners has no ears and would take hours
     while len(left) > 3:
+        if tries < 0:
+            return out+[(left[0], left[k], left[k+1]) for k in range(1, len(left)-1)]
+        budget.spend()
         for k in range(len(left)):
+            tries -= 1
             a, b, c = left[k-1], left[k], left[(k+1) % len(left)]
             if side(a, b, c) > 0 and not any(side(a, b, o) >= 0 and side(b, c, o) >= 0 and side(c, a, o) >= 0 for o in left if o not in (a, b, c)):
                 break
@@ -275,6 +281,8 @@ class Tree:
             if (deeper == depth).all():
                 break
             depth = deeper
+            if depth.max() > DEEP:
+                raise Broken(f"More than {DEEP:,} nodes of this file hang below each other")
         self.levels = [np.flatnonzero(depth == d) for d in range(depth.max(initial=-1)+1)]
         self.Pre, self.Post = turn(self.pre, "XYZ"), turn(self.post, "XYZ").transpose(0, 2, 1)
 
@@ -452,16 +460,14 @@ def hidden(names, above, dim, levels):
         for found in named.values():
             for _, i in sorted(found)[1:]:
                 out[i] = "detail"
-    for i in range(len(names)):                         # what hangs from a spare level goes with it
-        k = i
-        while k >= 0:
-            if out.get(k) == "detail":
-                out[i] = "detail"
-                break
-            k = int(above[k])
+    under = [i for i, why in out.items() if why == "detail"]
+    while under:                                        # what hangs from a spare level goes with it
+        under = [k for i in under for k in children.get(i, ()) if out.get(k) != "detail"]
+        out.update(dict.fromkeys(under, "detail"))
     return out
 
 
+@careful
 def read(data, path, own=None):
     """Everything a model file shows, as a dictionary to keep as JSON and one of arrays.
     `own` holds what the user set: turn, height, materials."""
@@ -484,7 +490,7 @@ def read(data, path, own=None):
     shelf, used, paints, slots, colored = paint.Shelf(path, own.get("pictures"), file.closed), {}, [], {}, {}
     materials, called = own.get("materials", {}), set(file.materials.values()) or {"plain"}
     if unknown := [k for k in materials if k not in called | {"*"}]:
-        raise ValueError(f"No material called {unknown[0]}. Here: "+", ".join(sorted(called)))
+        raise Unfit(f"No material called {unknown[0]}. Here: "+", ".join(sorted(called)))
 
     def material(key):
         if key not in used:
@@ -492,7 +498,7 @@ def read(data, path, own=None):
             used[key] = paint.gather(name, file.look(key, shelf), shelf, len(file.materials) <= 1, {**materials.get("*", {}), **materials.get("plain" if name is None else name, {})})
         return used[key]
 
-    parts, arrays, size, polygons, taken, again = [], {}, 0, 0, set(), {}
+    parts, arrays, size, polygons, taken, again, total = [], {}, 0, 0, set(), {}, 0
     for id_, one in enumerate(file.drawn):
         where = [i for i in one.nodes if i not in unseen]
         form = one.form() if where else None
@@ -502,15 +508,19 @@ def read(data, path, own=None):
         skin, looks = form.skin, form.looks
         solid = skin is None and not looks and not stirred[where].any()
         once = len(where) == 1
-        first = next(iter(shape.sheets), "")
+        first, halves = next(iter(shape.sheets), ""), {}
         for node in where:
+            budget.spend()
             polygons += shape.polygons
             keys = one.wears(node) or [None]
             table = [material(k) for k in keys]
-            slot = np.where((shape.slots >= 0) & (shape.slots < len(table)), shape.slots, 0).astype("i4")
-            order = np.argsort(slot, kind="stable")
-            found, begin = np.unique(slot[order], return_index=True)
-            for s, keep in zip(found, np.split(order, begin[1:])):
+            if len(table) not in halves:                # the same for every copy with as many materials
+                slot = np.where((shape.slots >= 0) & (shape.slots < len(table)), shape.slots, 0).astype("i4")
+                order = np.argsort(slot, kind="stable")
+                found, begin = np.unique(slot[order], return_index=True)
+                halves[len(table)] = found, np.split(order, begin[1:])
+            found, halved = halves[len(table)]
+            for s, keep in zip(found, halved):
                 q = table[s]
                 sheet = q["sheet"] if q["sheet"] in shape.sheets else first
                 squares = {}
@@ -522,6 +532,9 @@ def read(data, path, own=None):
                     number = 1001+np.floor(mid[:, 0]).astype(int)+10*np.floor(mid[:, 1]).astype(int)
                     pieces = [(int(k), keep[number == k]) for k in np.unique(number)]
                 for tile, tri in pieces:
+                    budget.spend()
+                    if len(parts) >= PARTS:
+                        raise Broken(f"This file shows more than {PARTS:,} parts. Join some of them where it was made")
                     ink = own.get("vertex_colors", q["exact"] or "base" not in q["pictures"])
                     kind = (keys[s], tile)
                     if kind not in slots:
@@ -529,7 +542,11 @@ def read(data, path, own=None):
                         paints.append((q, tile))
                     known = (id_, int(s) if len(table) > 1 else 0, tile, sheet, bool(ink))
                     if known not in colored or solid and once:
+                        total += len(tri)
+                        if total > TRIANGLES:
+                            raise Broken(f"This model has more than {TRIANGLES:,} triangles, the most that can be drawn here. Make it simpler where it was made")
                         p, n, wrap, corners, origin = shape.cut(tri, sheet, q["scale"], ink)
+                        budget.spend(p.nbytes+n.nbytes+wrap.nbytes+corners.nbytes+(0 if skin is None else len(p)*skin[0][:1].nbytes))
                         k = colored[known] = size
                         size += 1
                         if solid and once:                  # it never moves, so it is kept where it stands

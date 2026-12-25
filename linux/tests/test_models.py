@@ -458,6 +458,262 @@ class Files(Bench):
         self.assertGreater(self.draw(self.stage(stl, name="wall.stl"))[48, 48].min(), 100)
 
 
+CHILD = """
+import json, os, re, resource, signal, sys, time
+sys.path[:0] = json.loads(sys.argv[1])
+import numpy as np
+from pathlib import Path
+from studio import models
+from studio.schema import Problem
+
+def late(*_):
+    raise SystemExit("too late")
+signal.signal(signal.SIGALRM, late)
+models.HOME = Path(sys.argv[2])/"models"
+peak = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss >> 10
+for path in sorted(Path(sys.argv[2]).glob(sys.argv[3])):
+    before, start = peak(), time.monotonic()
+    signal.alarm(60)
+    try:
+        name, _ = models.take_in(path)
+        made = models.load(name)
+        said = "drawn "+str(all(np.isfinite(made.points(t)).all() for t in (0, .5)))
+    except Problem as e:
+        said = "told "+str(e)
+    except BaseException as e:
+        said = "BROKE "+repr(e)[:300]
+    signal.alarm(0)
+    print(json.dumps([path.name, said, round(time.monotonic()-start, 2), peak()-before]), flush=True)
+"""
+
+
+def changed(data, *path, to=None, drop=False):
+    """A .glb file with one place of its text changed."""
+    size = struct.unpack_from("<I", data, 12)[0]
+    root = json.loads(data[20:20+size])
+    *way, last = path
+    one = root
+    for k in way:
+        one = one[k]
+    if drop:
+        del one[last]
+    else:
+        one[last] = to
+    return pack(json.dumps(root).encode(), data[28+size:])
+
+
+class Hostile(Bench):
+    """Files made to do harm. Each ends in words or in a model, soon and without much memory."""
+
+    SECONDS, MEGABYTES = 20, 900
+
+    def told(self, pattern="*.gl*"):
+        """What becomes of the files in the folder, one after another in a process of its own."""
+        import subprocess
+        import sys
+        ways = [p for p in sys.path if p.startswith(str(ROOT))]
+        done = subprocess.run([sys.executable, "-I", "-B", "-c", CHILD, json.dumps(ways), str(self.folder), pattern], capture_output=True, text=True, timeout=600)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        out = {}
+        for name, said, seconds, megabytes in map(json.loads, done.stdout.splitlines()):
+            with self.subTest(name):
+                self.assertNotIn("BROKE", said)
+                self.assertNotIn("False", said)
+                self.assertLess(seconds, self.SECONDS)
+                self.assertLess(megabytes, self.MEGABYTES)
+            out[name] = said
+        return out
+
+    def test_a_table_of_crooked_files(self):
+        good, lean = self.covered(pictures={"baseColorTexture": quarters()}).data(), bar().data()
+        head = 20+struct.unpack_from("<I", good, 12)[0]
+        many = 1 << 40
+        view, accessor, node = ("bufferViews", 0), ("accessors", 0), ("nodes", 0)
+        key = ("animations", 0, "channels", 0)
+        cases = {
+            "empty": (b"", "not a glTF file"), "only_a_name": (b"glTF", "damaged"), "cut_in_the_header": (good[:15], "not a glTF file|damaged"),
+            "cut_in_the_text": (good[:head//2], "not complete"), "cut_before_the_numbers": (good[:head], "not complete"), "cut_in_the_numbers": (good[:-900], "not complete"),
+            "short_but_says_so": (struct.pack("<4sII", b"glTF", 2, head)+good[12:head], "numbers are missing"),
+            "a_block_past_the_end": (good[:12]+struct.pack("<I", 1 << 31)+good[16:], "past its end"), "text_that_is_none": (pack(b"{]", b""), "not a glTF file"),
+            "a_list_instead": (pack(b"[1]", b""), "not a glTF file"), "deep_text": (pack(b"["*200000, b""), "not a glTF file"),
+            "a_million_brackets": (pack(b'{"asset":{"version":"2.0"},"x":['+b"[],"*13_000_000+b"[]]}", b""), "more than this computer"),
+            "a_view_past_the_end": (changed(good, *view, "byteOffset", to=many), "end too early"), "a_view_of_terabytes": (changed(good, *view, "byteLength", to=many), "end too early"),
+            "a_place_before_the_start": (changed(good, *view, "byteOffset", to=-4), "no whole number"), "a_place_in_halves": (changed(good, *view, "byteOffset", to=1.5), "no whole number"),
+            "a_narrow_stride": (changed(good, "bufferViews", 1, "byteStride", to=1), "past its end"), "a_wide_stride": (changed(good, "bufferViews", 1, "byteStride", to=many), "past its end"),
+            "too_many_rows": (changed(good, *accessor, "count", to=many), "past its end"), "rows_out_of_nothing": (changed(changed(good, *accessor, "bufferView", drop=True), *accessor, "count", to=many), "cannot be"),
+            "fewer_rows_than_none": (changed(good, *accessor, "count", to=-1), "no whole number"), "an_unknown_kind": (changed(good, *accessor, "componentType", to=7), "unknown kind"),
+            "corners_of_other_points": (changed(good, "accessors", 3, "bufferView", to=0), "damaged"),
+            "a_sparse_change_past_the_end": (changed(good, *accessor, "sparse", to=dict(count=1, indices=dict(bufferView=0, componentType=5125, byteOffset=8), values=dict(bufferView=0))), "past its end"),
+            "sparse_changes_without_end": (changed(good, *accessor, "sparse", to=dict(count=many, indices=dict(bufferView=0, componentType=5123), values=dict(bufferView=0))), "past its end"),
+            "a_node_under_itself": (changed(good, *node, "children", to=[0]), "stands? on itself"), "a_node_that_is_not_there": (changed(good, *node, "children", to=[99]), "not there"),
+            "a_mesh_that_is_not_there": (changed(good, *node, "mesh", to=5), "damaged"), "a_material_that_is_not_there": (changed(good, "meshes", 0, "primitives", 0, "material", to=9), "not there"),
+            "a_material_that_is_a_list": (changed(good, "meshes", 0, "primitives", 0, "material", to=[1]), "damaged"),
+            "not_a_number": (changed(good, *node, "translation", to=[float("nan"), 0, 0]), "not made of numbers"), "no_end": (changed(good, *node, "scale", to=[float("inf"), 1, 1]), "not made of numbers"),
+            "out_of_the_world": (changed(good, *node, "translation", to=[1e300, 0, 0]), "nowhere"), "no_turn_at_all": (changed(good, *node, "rotation", to=[0, 0, 0, 0]), "drawn"),
+            "a_bone_that_is_not_there": (changed(lean, "skins", 0, "joints", to=[1, 77]), "not there"), "too_few_bones": (changed(lean, "skins", 0, "joints", to=[1]), "not there"),
+            "a_clip_of_nothing": (changed(lean, *key, "target", "node", to=77), "not there"), "a_clip_without_keys": (changed(lean, *key, "sampler", to=3), "damaged"),
+            "a_picture_of_a_picture": (changed(good, "images", 0, "bufferView", to=0), "drawn"),
+            "a_note_instead_of_text": (changed(good, "images", 0, to={"uri": 7}), "damaged"),
+        }
+        wide = lambda n: b"\x89PNG\r\n\x1a\n"+self.chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0))+self.chunk(b"IDAT", __import__("zlib").compress(bytes(1000)))+self.chunk(b"IEND", b"")
+        import base64
+        for n in (30000, 1 << 30):                       # a gigabyte or an exabyte from a hundred bytes
+            cases[f"a_picture_{n}_wide"] = changed(good, "images", 0, to={"uri": "data:image/png;base64,"+base64.b64encode(wide(n)).decode()}), "drawn"
+        # One million points that ten thousand shapes use, one after another.
+        g = Glb()
+        p = np.zeros((100_000, 3), "f4")
+        p[:, 0], p[::3, 1], p[1::3, 2] = np.arange(100_000), 1, 1
+        at, tri = g.rows(p), g.rows(np.arange(99_999), "<u4")
+        for k in range(3000):
+            g.node(mesh=g.add("meshes", primitives=[dict(attributes=dict(POSITION=at, NORMAL=at), indices=tri)]))
+        cases["one_list_for_all"] = g.data(), "triangles|more than this computer"
+        g = self.covered()
+        g.root["nodes"] = [dict(mesh=0, children=[k+1]) for k in range(30_000)]+[dict(mesh=0)]
+        cases["a_tower_of_nodes"] = g.data(), "too many others"
+        g = self.covered()
+        g.root["nodes"] += [dict(children=[k+2]) for k in range(150_000)]
+        g.root["nodes"][-1]["children"] = [1]
+        cases["a_ring_beside_the_scene"] = g.data(), "stands? on itself"
+        g = self.covered()
+        g.root["meshes"][0]["primitives"] *= 300
+        g.root["nodes"] = [dict(mesh=0)]*2000
+        g.root["scenes"][0]["nodes"] = list(range(2000))
+        cases["parts_without_end"] = g.data(), "more than 65,536 parts"
+        g = bar()
+        g.root["animations"] = [dict(g.root["animations"][0], channels=g.root["animations"][0]["channels"]*2000)]*3000
+        cases["clips_without_end"] = g.data(), "more than|too long"
+        g = self.covered()
+        g.root["meshes"][0]["primitives"][0]["targets"] = [{"POSITION": 0}]*1000
+        g.root["nodes"] = [dict(mesh=0)]*1000
+        cases["face_shapes_without_end"] = g.data(), "face shapes"
+        self.assertGreater(len(cases), 40)
+        for name, (data, _) in cases.items():
+            self.file(data, name+".glb")
+        said = self.told()
+        self.assertEqual(set(said), {name+".glb" for name in cases})
+        for name, (_, words) in cases.items():
+            with self.subTest(name):
+                self.assertRegex(said[name+".glb"], words)
+
+    @staticmethod
+    def chunk(kind, data):
+        from zlib import crc32
+        return struct.pack(">I", len(data))+kind+data+struct.pack(">I", crc32(kind+data))
+
+    def test_hundreds_of_files_with_wrong_bytes(self):
+        """Any byte of a file with bones, a clip and a picture, and the end of it at any place."""
+        g = bar()
+        g.root["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] = g.picture(quarters())
+        good, rng = g.data(), np.random.default_rng(12)
+        text = 20+struct.unpack_from("<I", good, 12)[0]
+        for k in range(400):
+            bad = bytearray(good)
+            for at in rng.integers(0, text if k % 2 else len(good), rng.integers(1, 5)):
+                bad[at] = rng.integers(0, 256)
+            self.file(bytes(bad), f"flip{k:03}.glb")
+        for k, at in enumerate(rng.integers(0, len(good), 60)):
+            self.file(good[:at], f"stop{k:03}.glb")
+        said = self.told()
+        self.assertEqual(len(said), 460)
+        self.assertFalse([name for name, words in said.items() if name.startswith("stop") and not words.startswith("told")])
+        self.assertGreater(sum(words.startswith("told") for words in said.values()), 150)
+
+    def test_it_reads_nothing_outside_its_own_folder(self):
+        """Not by dots, not by a whole path, a link or an address."""
+        g = self.covered(pictures={"baseColorTexture": quarters()})
+        g.data()
+        inner = self.folder/"inner"
+        inner.mkdir()
+        (self.folder/"secret.bin").write_bytes(bytes(g.bin))
+        (self.folder/"secret.png").write_bytes(png(quarters()))
+        (inner/"link.bin").symlink_to(self.folder/"secret.bin")
+        (inner/"link.png").symlink_to(self.folder/"secret.png")
+        (inner/"textures").symlink_to(self.folder)
+        from studio import models
+        from studio.schema import Problem
+        real, opened = Path.read_bytes, []
+        ways = "../secret", "%2e%2e/secret", "..\\secret", str(self.folder/"secret"), "file://"+str(self.folder/"secret"), "http://127.0.0.1:9/secret", "//127.0.0.1/secret", "link", "textures/secret", "a/../../secret", "secret"
+        with patch.object(Path, "read_bytes", lambda p: (opened.append(p.resolve()), real(p))[1]):
+            for k, way in enumerate(ways):
+                root = json.loads(json.dumps(g.root))
+                root["buffers"][0]["uri"] = way+".bin"
+                (inner/f"numbers{k}.gltf").write_text(json.dumps(root))
+                with self.subTest(way), self.assertRaisesRegex(Problem, "outside its own folder|not beside it"):
+                    models.take_in(inner/f"numbers{k}.gltf")
+                root["buffers"][0]["uri"], root["images"] = "own.bin", [{"uri": way+".png"}]
+                (inner/"own.bin").write_bytes(bytes(g.bin))
+                (inner/f"picture{k}.gltf").write_text(json.dumps(root))
+                with self.subTest(way):
+                    meta = models.take_in(inner/f"picture{k}.gltf")[1]["meta"]
+                    self.assertEqual([use for _, use, _ in meta["lost"]], ["base"])
+        self.assertFalse([p for p in opened if p.name.startswith("secret")])
+
+    def test_an_fbx_or_obj_file_gets_no_picture_from_elsewhere(self):
+        (self.folder/"private").mkdir()
+        (self.folder/"private/me.png").write_bytes(png(quarters()))
+        (self.folder/"textures").mkdir()
+        (self.folder/"textures/skin.png").write_bytes(png(quarters()))
+        (self.folder/"source").mkdir()
+        from studio.paint import Shelf
+        for closed in (True, False):
+            shelf = Shelf(self.folder/"source/thing.fbx", closed=closed)
+            for way in ("../private/me.png", str(self.folder/"private/me.png"), "..\\private\\me.png"):
+                self.assertIsNone(shelf.find([way]))
+            self.assertEqual(shelf.find(["C:\\work\\skin.png"]) is None, closed)     # beside its folder, where stores put them
+            self.assertIsNotNone(shelf.find([str(self.folder/"private/me.png")], chosen=True))
+
+    def test_fbx_files_with_wrong_numbers(self):
+        """A small one as text and in binary, cut and changed, and arrays that unpack to far more than they are."""
+        import zlib
+        corners, points = [0, 1, 2, -4], [-1, 0, 0, 1, 0, 0, 1, 2, 0, -1, 2, 0]
+
+        def entry(at, name, values=b"", count=0, inside=()):
+            body, start = b"", at+13+len(name)+len(values)
+            for make in inside:
+                body += make(start+len(body))
+            body += bytes(13) if inside else b""
+            return struct.pack("<IIIB", start+len(body), count, len(values), len(name))+name+values+body
+        node = lambda name, values=(), inside=(): lambda at: entry(at, name, b"".join(values), len(values), inside)
+        long, text = lambda v: b"L"+struct.pack("<q", v), lambda v: b"S"+struct.pack("<I", len(v))+v
+        def array(code, kind, a, packed=False, count=None):
+            raw = np.array(a, kind).tobytes()
+            raw = zlib.compress(raw) if packed else raw
+            return code+struct.pack("<III", len(a) if count is None else count, packed, len(raw))+raw
+
+        def fbx(P=None, I=None, links=((1, 2), (2, 0))):
+            out = b"Kaydara FBX Binary  \0\x1a\0"+struct.pack("<I", 7400)
+            for make in (node(b"FBXHeaderExtension", (), (node(b"FBXVersion", (b"I"+struct.pack("<i", 7400),)),)),
+                         node(b"Objects", (), (node(b"Geometry", (long(1), text(b"wall\0\1Geometry"), text(b"Mesh")), (
+                             node(b"Vertices", (P or array(b"d", "<f8", points, True),)), node(b"PolygonVertexIndex", (I or array(b"i", "<i4", corners),)))),
+                                               node(b"Model", (long(2), text(b"wall\0\1Model"), text(b"Mesh"))))),
+                         node(b"Connections", (), tuple(node(b"C", (text(b"OO"), long(a), long(b))) for a, b in links))):
+                out += make(len(out))
+            return out+bytes(13)
+        good = fbx()
+        zeros = zlib.compress(bytes(1 << 26))
+        bomb = lambda count: b"d"+struct.pack("<III", count, 1, len(zeros))+zeros
+        files = {"good": good, "bomb": fbx(P=bomb(1 << 27)), "larger_bomb": fbx(P=bomb((1 << 32)-1)), "short_array": fbx(P=array(b"d", "<f8", points, True, 13)), "outside": fbx(I=array(b"i", "<i4", [0, 1, 9, -4])),
+                 "before": fbx(I=array(b"i", "<i4", [0, 1, 2, -(1 << 31)])), "itself": fbx(links=((1, 2), (2, 2))), "no_links": fbx(links=()), "not_packed": fbx(P=b"d"+struct.pack("<III", 12, 1, 9)+b"nonsense!"),
+                 "deep": b"; FBX 7.4.0 project file\nFBXHeaderExtension: {\nFBXVersion: 7400\n}\n"+b"a: {"*100000, "text": b"; FBX 7.4.0 project file\nFBXHeaderExtension: {\nFBXVersion: 7400\n}\nObjects: { Geometry: 1, \"a\", \"Mesh\" { Vertices: *99999999999 { a: 1,2",
+                 "numbers": b"; FBX 7.4.0 project file\nFBXHeaderExtension: {\nFBXVersion: 7400\n}\nObjects: {\nx: "+b"1,"*3_000_000+b"1\n}\n",
+                 # One polygon that winds through itself. It has no ears to cut and took hours.
+                 "tangle": fbx(P=array(b"d", "<f8", np.column_stack((np.random.default_rng(1).normal(size=(6000, 2)), np.zeros(6000))).ravel(), True), I=array(b"i", "<i4", [*range(5999), -6000], True))}
+        rng = np.random.default_rng(5)
+        for k in range(120):
+            bad = bytearray(good)
+            for at in rng.integers(27, len(good), rng.integers(1, 4)):
+                bad[at] = rng.integers(0, 256)
+            files[f"flip{k:03}"] = bytes(bad)
+        for name, data in files.items():
+            self.file(data, name+".fbx")
+        said = self.told("*.fbx")
+        self.assertEqual(len(said), len(files))
+        for name, words in dict(good="drawn", bomb="unpacked", larger_bomb="larger than 8 GB", short_array="too early", outside="not there", before="not there", itself="stand on each other",
+                                no_links="no surface", not_packed="unpacked", deep="bracket", text="does not end|damaged", tangle="drawn").items():
+            with self.subTest(name):
+                self.assertRegex(said[name+".fbx"], words)
+
+
 class Bring(Bench):
     """The whole way of `agent bring`, from a file to a sheet, a scene and a film of it."""
 

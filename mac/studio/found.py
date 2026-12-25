@@ -2,21 +2,68 @@
 
 fbx.py, gltf.py and plain.py each read their own kind of file and hand over a
 `Found`. model.py cuts it into parts, bends them and plays its clips.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: what a file may ask for at most.
 """
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import wraps
 import os
+import struct
+import sys
+from time import monotonic
 from urllib.parse import unquote
 
 import numpy as np
 
 # A scan can have tens of millions of corners, so the long lists are 32-bit and go through in batches.
 BATCH = 1 << 20
+DEEP, MANY = 2048, 1 << 16                          # nodes that hang below each other, and parts, clips or shapes of one model
+MAC = sys.platform == "darwin"
+# A renderer without shared meshes draws 8 million triangles at most, so a larger model is of no use to it.
+TRIANGLES = 1 << 27 if MAC else 8_000_000
+SECONDS = 600                                       # for reading one file. Twenty million triangles as text take 20
 
 
 class Broken(ValueError):
     pass
+
+
+class Unfit(ValueError):
+    """What the user set does not go with the file."""
+
+
+class Budget:
+    """What one file may cost. A few bytes can stand for gigabytes: an array that unpacks to a thousand times
+    its size, or one list of numbers that ten thousand shapes use. So what is kept is added up while a
+    file is read, `with budget:`. At any other time everything may cost what it likes."""
+
+    def __init__(self):
+        try:
+            whole = os.sysconf("SC_PAGE_SIZE")*os.sysconf("SC_PHYS_PAGES")
+        except (ValueError, OSError):
+            whole = 1 << 33
+        self.room = whole//2 if MAC else min(max(whole//12, 3 << 28), 3 << 29)
+        self.dots = 1 << 35 if MAC else 1 << 31        # of all pictures, also of one that many materials use
+        self.__exit__()
+
+    def __enter__(self):
+        self.left, self.light, self.until = self.room, self.dots, monotonic()+SECONDS
+
+    def __exit__(self, *_):
+        self.left = self.light = self.until = float("inf")
+
+    def spend(self, size=0, dots=0):
+        """Count something before it is made."""
+        self.left -= size
+        self.light -= dots
+        if self.left < 0 or self.light < 0:
+            raise Broken("The file unpacks to more than this computer should hold. Make it simpler, or its pictures smaller, where it was made")
+        if monotonic() > self.until:
+            raise Broken("The file takes too long to read. Make it simpler where it was made")
+
+
+budget = Budget()
 
 
 def careful(work):
@@ -25,12 +72,12 @@ def careful(work):
     def inner(*args, **more):
         try:
             return work(*args, **more)
-        except Broken:
+        except (Broken, Unfit):
             raise
-        except (KeyError, IndexError, TypeError, AttributeError, ValueError, OverflowError, RecursionError, OSError):
+        except (KeyError, IndexError, TypeError, AttributeError, ValueError, ArithmeticError, RecursionError, OSError, struct.error):
             raise Broken("The file is damaged or not complete") from None
         except MemoryError:
-            raise Broken("The file asks for more memory than this Mac has") from None
+            raise Broken("The file asks for more memory than this computer has") from None
     return inner
 
 
@@ -177,14 +224,15 @@ def clip(name, whole, stem, taken, begin, end, layers, rows):
     if [n.split("|")[-1] for n in whole].count(tail) == 1:
         name = tail
     name = name.strip() or "clip"
+    name = name[:200]
     if name.lower() in ("mixamo.com", "take 001", "") and len(whole) == 1:
         name = stem
     moving = [k[0] for _, _, k in rows if len(k[0]) > 1]
     if end <= begin:
         begin, end = (min(t[0] for t in moving), max(t[-1] for t in moving)) if moving else (0., 0.)
     keys = [np.concatenate([r[2][j] for r in rows]) for j in range(6)]
-    plain, k = name, 1
-    while any(name == c["name"] for c in taken):
+    plain, k, there = name, 1, {c["name"] for c in taken}
+    while name in there:
         name, k = f"{plain} {k+1}", k+1
     return dict(name=name, begin=begin, end=end, layers=layers, channel=np.array([r[0] for r in rows]), layer=np.array([r[1] for r in rows]),
                 start=spans([len(r[2][0]) for r in rows]), t=keys[0], v=keys[1], mode=keys[2], slopes=np.stack(keys[3:5], 1), heavy=keys[5].reshape(-1, 2))
