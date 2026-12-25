@@ -1,6 +1,7 @@
 """Isolated launcher for Linux checkouts. Run via ./run.sh (or linux/run.sh).
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: doctor names the kind of device.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: doctor names the kind of device, and a question
+is answered without asking for FFmpeg.
 """
 import importlib.util
 from pathlib import Path
@@ -70,7 +71,7 @@ def main(args):
         sys.path[1:1] = [str(LINUX / "lib"), str(PACK)]
     # Shared Mac modules such as frame_rates come last, so linux/ wins on names both have.
     sys.path.append(str(MAC))
-    if command in ("agent", "shot", "doctor", "setup", "test"):
+    if command in ("agent", "shot", "doctor", "setup", "test") and rest[:1] != ["describe"]:
         import encode
         try:
             encode.ffmpeg()  # Puts the pinned FFmpeg on PATH for soundtracks.

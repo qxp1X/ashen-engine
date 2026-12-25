@@ -1,6 +1,7 @@
 """Local CLI and MCP tools share one operation table and error format.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: a backend can sculpt, and pictures to match come from the command line."""
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a backend can sculpt, and pictures to match come from the command line.
+A backend may answer questions itself."""
 import argparse
 import base64
 from hashlib import sha256
@@ -386,7 +387,7 @@ def tool_result(name, args, *, backend=None):
         if not isinstance(name, str) or not name.startswith("ashen_"):
             raise Problem("name", "Use tools/list to discover Ashen tools")
         action = name[6:]
-        result = run(action, args, backend=backend, way="mcp")
+        result = backend.tool(action, args) if action in getattr(backend, "tools", ()) else run(action, args, backend=backend, way="mcp")
         content = [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}]
         shown = result.get("file" if action in ("preview", "board") else "look") if action in ("preview", "board", "bring", "sculpt", "film", "watch") else None
         if shown:
@@ -427,7 +428,8 @@ def serve(*, backend=None):
                     reply["error"] = {"code": -32600, "message": "Initialize the session first"}
                 elif method == "tools/list":
                     reply["result"] = {"tools": [{"name": "ashen_"+k, "description": v[0],
-                                                  "inputSchema": inputs(k, backend=backend)} for k,v in ACTIONS.items()]}
+                                                  "inputSchema": inputs(k, backend=backend)} for k,v in ACTIONS.items()]
+                                                + [{"name": "ashen_"+k, "description": v[0], "inputSchema": v[1]} for k,v in getattr(backend, "tools", {}).items()]}
                 elif method == "tools/call" and isinstance(params, dict):
                     reply["result"] = tool_result(params.get("name"), params.get("arguments", {}), backend=backend)
                 else:
@@ -452,7 +454,7 @@ def direct_request(argv, *, backend=None):
                 raise Problem("name",missing(argv[1][2:]))
             return method(argv[1][2:])
         if len(argv) not in (2,3) or (argv[1] not in ACTIONS and argv[1] not in SECTIONS):
-            return ask(" ".join(argv[1:]))
+            return getattr(backend, "ask", ask)(" ".join(argv[1:]))
         name = argv[1]
         fields = SECTIONS[name] if name in SECTIONS else inputs(name, backend=backend)
         if len(argv) == 3:
@@ -492,6 +494,9 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         except Exception as exc:
             print(json.dumps(failure(exc),separators=(",", ":")))
             return 1
+        if "asked" in result and hasattr(backend, "spoken") and sys.stdout.isatty():
+            print(backend.spoken(result))
+            return 0
         print(json.dumps(result,separators=(",", ":")))
         return 0
     parser = Parser(prog=launcher + " " + ("shot" if script else "agent"))

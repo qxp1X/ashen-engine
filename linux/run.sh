@@ -24,6 +24,7 @@ Use ./run.sh full --help for the available camera and output options.
   ./run.sh shot examples/observatory.py       Preview a trusted Python shot
   ./run.sh shot examples/observatory.py render --size 4k --fps 60
   ./run.sh agent guide                       JSON scene and command guide
+  ./run.sh agent describe "how do I ..."     Ask in plain words
   ./run.sh agent preview start               Render a data-only scene
   ./run.sh agent serve                       Local MCP over stdio
   ASHEN_EDIT_LOG=takes/edits.jsonl ./run.sh agent preview start
