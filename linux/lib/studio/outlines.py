@@ -9,13 +9,14 @@ curve and 6 a cubic one.
 
 Added 2026-12-25 by qxp1X, unofficial Linux work.
 """
-from functools import cache
 import struct
 
 MOST = 20000             # points of one letter
 PARTS = 256              # pieces one letter is put together from
 DEEP = 8                 # letters within letters
 STEPS = 200000           # steps of the program that draws a CFF letter
+LARGEST = 32768          # numbers in such a program, and how far it may go
+FONTS = 256              # fonts within a CFF font
 
 
 class Broken(ValueError):
@@ -78,14 +79,16 @@ class Outlines:
             raise Broken(f"its table {name.strip()} is missing")
         return _part(self.data, *self.tables[name])
 
-    @cache
     def __call__(self, glyph):
         """The contours of a letter by its number in the font."""
         if not 0 <= glyph < self.count:
             raise Broken("it has no letter of that number")
-        return self._draw(glyph)
+        contours = self._draw(glyph)
+        far = 64*self.em
+        if not all(-far < v < far for start, pieces in contours for piece in (start, *pieces) for v in piece):
+            raise Broken("a letter reaches too far")
+        return contours
 
-    @cache
     def letters(self):
         """The numbers of the letters by their Unicode codes."""
         cmap = self.table("cmap")
@@ -434,13 +437,16 @@ class _Cff:
         self.programs, _ = self._index(int(top[17][0]))
         self.which = None
         if 1230 in top:                                                  # one of many, for the scripts of East Asia
-            fonts = [self._dict(d) for d in self._index(int(top.get(1236, [0])[0]))[0]]
+            some = self._index(int(top.get(1236, [0])[0]))[0]
+            if not 0 < len(some) <= FONTS:
+                raise Broken("it has too many fonts within")
+            fonts = [self._dict(d) for d in some]
             self.which = self._select(int(top.get(1237, [0])[0]), len(fonts))
         else:
             fonts = [top]
-        self.own = [self._own(font) for font in fonts]
-        whole = self._matrix(top) if 1230 in top else 1
-        self.scale = [(self._matrix(f) or (.001 if not whole else 1))*(whole or 1)*em for f in fonts]
+        self.fonts, self.shared = fonts, {}
+        whole = self._matrix(top) if 1230 in top else None
+        self.scale = [em*(own*whole if own and whole else own or whole or .001) for own in map(self._matrix, fonts)]
 
     @staticmethod
     def _matrix(font):
@@ -497,6 +503,8 @@ class _Cff:
                     stack.append(float(word))
                 except ValueError:
                     raise Broken("a number in it cannot be read") from None
+                if not abs(stack[-1]) < 2**31:
+                    raise Broken("a number in it is too large")
             elif 32 <= b <= 246:
                 stack.append(b-139)
             elif 247 <= b <= 254:
@@ -510,9 +518,11 @@ class _Cff:
         """The pieces of programs that the letters of one font share."""
         if len(font.get(18, ())) != 2:
             return []
-        size, at = (int(v) for v in font[18])
-        own = self._dict(_part(self.data, at, size))
-        return self._index(at+int(own[19][0]))[0] if 19 in own else []
+        size, at = place = tuple(int(v) for v in font[18])
+        if place not in self.shared:                                     # read once, and when a letter asks
+            own = self._dict(_part(self.data, at, size))
+            self.shared[place] = self._index(at+int(own[19][0]))[0] if 19 in own else []
+        return self.shared[place]
 
     def _select(self, at, fonts):
         n, kind = len(self.programs), _read("B", self.data, at)[0]
@@ -540,19 +550,24 @@ class _Cff:
         stack, hints, steps, kept = [], 0, 0, {}
         calls, first, done = [(self.programs[glyph], 0)], True, False
 
-        def move(dx, dy):
+        def step(dx, dy):
             nonlocal x, y
             x, y = x+dx, y+dy
+            if not (abs(x) <= LARGEST and abs(y) <= LARGEST):
+                raise Broken("a letter reaches too far")
+
+        def move(dx, dy):
+            step(dx, dy)
             contours.append(((x*scale, y*scale), []))
 
         def draw(*d):
-            nonlocal x, y, points
+            nonlocal points
             points += 1
             if not contours or points > MOST:
                 raise Broken("a letter begins nowhere or has too many points")
             out = []
             for dx, dy in zip(d[::2], d[1::2]):
-                x, y = x+dx, y+dy
+                step(dx, dy)
                 out += x*scale, y*scale
             contours[-1][1].append(tuple(out))
 
@@ -640,7 +655,7 @@ class _Cff:
                         flat = not flat
                     s.clear()
                 elif b in (10, 29):
-                    some = self.own[font] if b == 10 else self.common
+                    some = self._own(self.fonts[font]) if b == 10 else self.common
                     if not s or len(calls) >= 10:
                         raise Broken("the program of a letter runs in circles")
                     k = int(s.pop())+(107 if len(some) < 1240 else 1131 if len(some) < 33900 else 32768)
@@ -677,6 +692,8 @@ class _Cff:
                         s.clear()
                     else:
                         self._sum(b, s, kept)
+                        if s and not abs(s[-1]) <= LARGEST:
+                            raise Broken("a number in it is too large")
                 else:
                     raise Broken("the program of a letter has a step nobody knows")
         return [c for c in contours if c[1]]

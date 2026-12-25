@@ -19,9 +19,10 @@ FINE = 1024                     # whole numbers in a thousandth of it
 CHORD = .3                      # how far a straight piece may leave its curve, in thousandths
 BEND = pi/15                    # and how far one may turn from the last
 SMOOTH = .98                    # a corner this slight is part of a curve
-MOST = 20000                    # corners of letters that touch
+MOST = 10000                    # corners of letters that touch
 WIDEST = 1 << 20                # and how far they reach, in thousandths
 NOTCH = -.875                   # how sharp a notch gets its corner cut, as the cosine of the turn
+LARGE = "A letter of this font is too large or has too many corners"
 TINY = 2                        # whole numbers below which a side is gone
 
 
@@ -53,8 +54,10 @@ def twice(p):
 
 def flatten(contours, scale):
     """Contours in the units of a font as loops of corners. `scale` makes them thousandths."""
-    out = []
+    out, many = [], 0
     for start, pieces in contours:
+        if not all(abs(v)*scale <= WIDEST for piece in (start, *pieces) for v in piece):
+            raise ValueError(LARGE)
         at = np.array(start, float)
         P, come, go = [at[None]], [], []
         for piece in pieces:
@@ -72,6 +75,9 @@ def flatten(contours, scale):
                 power = len(q)-1
                 second = np.sqrt((np.diff(q, 2, axis=0)**2).sum(1)).max()*scale*power*(power-1)
                 n = max(1, ceil(sqrt(second/(8*CHORD))), ceil(turn/BEND))
+            many += n
+            if many > MOST:                                              # known before there is room for them
+                raise ValueError(LARGE)
             if n == 1:
                 P.append(q[-1:])
                 go.append(ways[:1])
@@ -101,8 +107,6 @@ def flatten(contours, scale):
         loop = tidy(np.rint(P*scale*FINE).astype("i8"), np.roll(come, 1, 0), go)
         if loop:
             out.append(loop)
-    if sum(len(l.p) for l in out) > MOST or out and max(np.abs(l.p).max() for l in out) > WIDEST*FINE:
-        raise ValueError("A letter of this font is too large or has too many corners")
     return out
 
 
@@ -143,8 +147,9 @@ def crosses(loops):
     if ((cross(d, fold) == 0) & ((d*fold).sum(1) < 0)).any():
         return True
     low, high = np.minimum(A, B), np.maximum(A, B)
-    for k in range(0, n, 512):
-        near = ((low[k:k+512, None] <= high) & (low <= high[k:k+512, None])).all(-1)
+    some = max(1, 2**20//n)                                              # sides at a time, for a million pairs
+    for k in range(0, n, some):
+        near = ((low[k:k+some, None] <= high) & (low <= high[k:k+some, None])).all(-1)
         i, j = np.nonzero(near)
         i += k
         keep = (i < j) & (after[i] != j) & (after[j] != i)
@@ -165,6 +170,16 @@ def around(points, loop):
     return (up & (side > 0)).sum(1)-(down & (side < 0)).sum(1)
 
 
+def within(loops):
+    """How often the others run around each of some loops that do not meet."""
+    first = np.array([l.p[0] for l in loops])
+    count = np.zeros(len(loops), "i8")
+    for k, l in enumerate(loops):
+        others = np.arange(len(loops)) != k
+        count[others] += around(first[others], l)
+    return count.tolist()
+
+
 def clean(loops):
     """What is inside, with the inside on the left of every loop. A spot is inside if the outline runs around it at all,
     as it is when a title is drawn. That also joins pieces that overlap, as in the letters of variable fonts."""
@@ -175,13 +190,8 @@ def clean(loops):
         for l in loops:
             net.loop(l.p, 1)
         return net.outline(lambda n: n != 0, loops)
-    first = np.array([l.p[0] for l in loops])
-    count = np.zeros(len(loops), "i8")
-    for k, l in enumerate(loops):
-        others = np.arange(len(loops)) != k
-        count[others] += around(first[others], l)
     out = []
-    for l, n in zip(loops, count.tolist()):
+    for l, n in zip(loops, within(loops)):
         turn = 1 if twice(l.p) > 0 else -1
         if (n != 0) != (n+turn != 0):                                    # else both sides of it are the same
             out.append(l if (n == 0) == (turn > 0) else l.back())
@@ -198,7 +208,7 @@ class Net:
     each than around its right. Where two lines cross, both get a corner there."""
 
     def __init__(self):
-        far = 8*WIDEST*FINE
+        far = 16*WIDEST*FINE
         self.p = [(-far, -far), (far, -far), (0, far)]
         self.E = {(0, 1): 2, (1, 2): 0, (2, 0): 1}
         self.at, self.held, self.known = [1, 2, 0], {}, {}
@@ -491,6 +501,18 @@ def moved(loop, way, far):
 def shrunk(loops, far):
     """The outline moved in by any distance. Every side lays a strip that wide on the letter, and what no strip covers is
     left. The line below runs around each spot once, less once for every strip on it."""
+    easy = []
+    for l, way in map(notched, loops):                                   # corner by corner is ten times faster
+        p = moved(l, way, far)
+        if p is None:
+            break
+        one = tidy(p, l.come, l.go)
+        if one is None or (twice(one.p) > 0) != (twice(l.p) > 0):
+            break
+        easy.append(one)
+    else:
+        if not crosses(easy) and within(easy) == within(loops):
+            return easy
     net = Net()
     for l in loops:
         p = l.p.astype(float)
@@ -670,14 +692,16 @@ def woven(loops, ins, y, net):
         size = sqrt(slope@slope)
         for i, (x, z), hi in zip(tri, q, h):
             lean = pi/2*level.get(i, 0)/steps
-            way = np.zeros(2)
+            own, way = ways.get(i, ()), np.zeros(2)
             if size > 1e-9:
                 way = slope/size
-                near = max(ways.get(i, ()), key=lambda w: w@way, default=way)
+                near = max(own, key=lambda w: w@way, default=way)
                 if near@way > .5:
                     way = near
+            elif own:                                                    # level, between two sides of a ring: go on as they do
+                way = unit(sum(own))
             n = np.array([way[0]*np.cos(lean), -np.sin(lean), way[1]*np.cos(lean)])
-            if size <= 1e-9 or not n.any():
+            if n@n < 1e-6:
                 n = np.array([0., -1, 0])
             P.append((x, hi, z))
             N.append(n/sqrt(n@n))
@@ -690,7 +714,8 @@ def woven(loops, ins, y, net):
 
 def cut(letters, depth, bevel):
     """Letters that belong together as one solid. `letters` are (clean outlines, place) of each."""
-    whole = [Loop(l.p+np.rint(np.multiply(place, CAP*FINE)).astype("i8"), l.come, l.go) for loops, place in letters for l in loops]
-    if sum(len(l.p) for l in whole) > MOST or max(np.abs(l.p).max() for l in whole) > WIDEST*FINE:
+    many = sum(len(l.p) for loops, _ in letters for l in loops)
+    if many > MOST or max(abs(v) for _, place in letters for v in place)*CAP > WIDEST:
         raise ValueError(f"These letters touch and reach too far or have more than {MOST} corners together. Set them further apart or break the line")
+    whole = [Loop(l.p+np.rint(np.multiply(place, CAP*FINE)).astype("i8"), l.come, l.go) for loops, place in letters for l in loops]
     return carve(whole if len(letters) == 1 else clean(whole), depth, bevel)

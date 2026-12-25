@@ -219,6 +219,7 @@ class Font:
                 style = [s.decode() for s in font.get_variation_names()].index(style)
         self.read = outlines.Outlines(self.data, index, style)
         self.em, self.face = self.read.em, None
+        self.place, self.letters = lru_cache(maxsize=1024)(self._place), cache(self.read.letters)
         if _shaper():
             lib, library = _shaper()
             face = ct.c_void_p()
@@ -227,8 +228,7 @@ class Font:
                     and not lib.FT_Set_Pixel_Sizes(face, ct.c_uint(0), ct.c_uint(self.em))):
                 self.face = face
 
-    @lru_cache(maxsize=1024)
-    def place(self, words):
+    def _place(self, words):
         """The glyphs of some words as (number, first letter it stands for, x, y), and how long they are, in ems."""
         if self.face:
             lib, _ = _shaper()
@@ -244,7 +244,7 @@ class Font:
                     return out, x/64/self.em
             finally:
                 lib.raqm_destroy(line)
-        known, font = self.read.letters(), opened(self.which, self.em)
+        known, font = self.letters(), opened(self.which, self.em)
         return ([(known.get(ord(c), 0), k, (font.getlength(words[:k+1])-font.getlength(c))/self.em, 0) for k, c in enumerate(words)],
                 font.getlength(words)/self.em)
 
@@ -277,9 +277,10 @@ def ink(which, glyph, size):
     """The clean outlines of a glyph and the box around them. `size` is the size of the font for capitals 1 high."""
     font = carved(which)
     try:
-        loops = solid_letters.clean(solid_letters.flatten(font.read(glyph), size*solid_letters.CAP/font.em))
-    except outlines.Broken as e:
-        raise ValueError(f"The font file {Path(which[0]).name if which else 'of Pillow'} is damaged: {e}") from None
+        contours = font.read(glyph)
+    except ValueError as e:
+        raise ValueError(f"A letter cannot be cut from the font file {Path(which[0]).name if which else 'of Pillow'}: {e}. Try another font") from None
+    loops = solid_letters.clean(solid_letters.flatten(contours, size*solid_letters.CAP/font.em))
     if not loops:
         return loops, None
     p = np.concatenate([l.p for l in loops])/(solid_letters.CAP*solid_letters.FINE)
