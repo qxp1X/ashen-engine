@@ -77,18 +77,36 @@ def looked_at(folder, usual):
 
 
 def whole(file):
-    """A PNG is the only kind with checksums, and decoding skips them: a wrong byte would show as a slightly wrong picture."""
+    """Look over a picture before it becomes a place, and say how many dots that place will have.
+
+    A PNG is the only kind with checksums, and decoding skips them: a wrong byte would show as a slightly wrong picture.
+    """
     from .figures import WHOLE, begun
-    if Path(file).suffix.lower() != ".png":
-        return
+    from .places import MOST as LONGEST
     try:
         with begun(file, ("PNG", "JPEG", "MPO", "WEBP")) as image:
-            if image.size[0]*image.size[1] <= WHOLE:
+            (w, h), png = image.size, image.format == "PNG"
+            if png and w*h <= WHOLE:
                 image.verify()
+            return w*h*min(1, LONGEST/max(w, h))**2
     except Image.DecompressionBombError:  # one that is too large is refused by its size, before it is read
-        pass
+        return 0
     except Exception:
         raise Problem("film", f"{spoken(Path(file).name)} is damaged or not a picture. Put a good copy in its place, or take it out of the folder") from None
+
+
+def rounds(files, room):
+    """The pictures in groups, each as many as this many bytes hold while they become places. One of 1920 by 1080 dots
+    takes 1.1 GB, one of 2000 by 2000 2.2 GB."""
+    groups, taken = [], 0
+    for file in files:
+        takes = 200_000_000+500*whole(file)
+        if not groups or taken+takes > room:
+            groups.append([])
+            taken = 0
+        groups[-1].append(file)
+        taken += takes
+    return groups
 
 
 def called(items):
@@ -127,13 +145,9 @@ def extend(film):
         return by_name(dict(doc, shots=items), change)
 
     def few_at_once(files):
-        """A picture takes about a gigabyte while it becomes a place."""
         from .native import budget
-        files, n = list(files), max(1, budget()//(1200 << 20))
-        for file in files:
-            whole(file)
-        for k in range(0, len(files), n):
-            awake(files[k:k+n])
+        for some in rounds(files, budget()):
+            awake(some)
 
     def go_on(name, change=None, final=False, near=None, wait=None, stop=False, way="cli"):
         news = {}

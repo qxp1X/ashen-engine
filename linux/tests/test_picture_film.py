@@ -149,7 +149,17 @@ class Folder(Bench):
         self.assertTrue(any(wrong(at) for at in range(data.index(b"IDAT")+6, len(data)-16)))
         self.assertIn("2 it's.png is damaged", self.problem(self.own.whole, file))
         file.write_bytes(data)
-        self.own.whole(file)
+        self.assertEqual(self.own.whole(file), 320*180)
+
+    def test_as_many_become_places_at_once_as_memory_holds(self):
+        for n in range(3):
+            self.save(f"{n}.png", checks(RED, (1920, 1080)))
+        self.save("3.png", checks(RED, (2000, 2000)))
+        self.save("4.jpg", checks(RED, (4000, 4000)))                           # which is kept at half its size
+        groups = lambda room: [[p.name for p in some] for some in self.own.rounds(sorted(self.photos.iterdir()), room)]
+        self.assertEqual(groups(2_700_000_000), [["0.png", "1.png"], ["2.png"], ["3.png"], ["4.jpg"]])
+        self.assertEqual(groups(1), [["0.png"], ["1.png"], ["2.png"], ["3.png"], ["4.jpg"]])
+        self.assertEqual(self.own.rounds([], 1), [])
 
     def test_a_folder_without_a_picture_to_use_stays_as_it_was(self):
         (self.photos/"a.heic").write_bytes(b"x")
