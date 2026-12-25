@@ -65,7 +65,7 @@ def unpacked(raw, size):
 def turned(found, kind):
     """Numbers in another kind, counted as they are made. In the same kind they stay the one array they are."""
     if found.dtype != kind:
-        budget.spend(len(found)*np.dtype(kind).itemsize)
+        budget.lend(len(found)*np.dtype(kind).itemsize)
     return found.astype(kind, copy=False)
 
 
@@ -578,6 +578,8 @@ def spread(node, data, index, corners, points, faces, width):
     values = node.numbers(data, "f4" if data != "Materials" else "i4")
     if values is None or len(values) < width:
         return None
+    n = len(corners)
+    budget.need((4*width+24)*n)                         # the places below, and the rows twice where some are missing
     how = str(node.value("MappingInformationType", "")).lower()
     if how == "bypolygonvertex":
         at = corners
@@ -594,9 +596,9 @@ def spread(node, data, index, corners, points, faces, width):
         if table is not None and len(table):
             at = table if at is corners and len(table) == len(at) else np.where(at < len(table), table[np.minimum(at, len(table)-1)], -1)
     values = values[:len(values)//width*width].reshape(-1, width)
-    budget.need((4*width+16)*len(at))
     if at is corners and len(values) >= len(at):
         return values[:len(at)]
+    budget.lend(4*width*n)                              # a row of its own for every corner, kept until the surface is cut
     if len(values) and at.min(initial=0) >= 0 and at.max(initial=0) < len(values):
         return values[at]
     good = (at >= 0) & (at < len(values))
@@ -839,6 +841,7 @@ def form(file, geo, at, channels):
     if P is None or index is None or len(P) < 9 or len(index) < 3:
         return None
     budget.need(40*len(index)+len(P))                    # the lists below, one number of each for every corner
+    budget.lend(16*len(index))                          # and four of them stay
     P = P[:len(P)//3*3].reshape(-1, 3)
     ends = index < 0
     points = np.where(ends, ~index, index)

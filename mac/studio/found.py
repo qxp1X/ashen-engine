@@ -48,11 +48,11 @@ class Budget:
         self.__exit__()
 
     def __enter__(self):
-        self.left, self.light, self.until, self.begin = self.room, self.dots, monotonic()+SECONDS, self.taken()
+        self.left, self.light, self.until, self.begin, self.lent = self.room, self.dots, monotonic()+SECONDS, self.taken(), 0
 
     def __exit__(self, *_):
         self.left = self.light = self.until = float("inf")
-        self.begin = None
+        self.begin, self.lent = None, 0
 
     @staticmethod
     def taken():
@@ -62,6 +62,15 @@ class Budget:
                 return int(f.read().split()[1])*os.sysconf("SC_PAGE_SIZE")
         except (OSError, ValueError, IndexError):
             return None
+
+    def lend(self, size):
+        """Count what is only there while one surface is unpacked."""
+        self.spend(size)
+        self.lent += size
+
+    def back(self):
+        """That surface is gone."""
+        self.left, self.lent = self.left+self.lent, 0
 
     def need(self, size, counted=False):
         """Look before a step that takes this much, at least for a moment. What is there already counts too.

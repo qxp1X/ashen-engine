@@ -488,6 +488,7 @@ def restore(here, saved):
 
     # The largest are halved until all of them fit, and that is settled before any is opened.
     sizes, halved = [measured(job) for job in jobs], [0]*len(jobs)
+    large = max((w*h for w, h in sizes), default=0) > 1 << 24        # as they lie there, before any is halved
     while sum(4*w*h for w, h in sizes) > ROOM:
         big = max(w*h for w, h in sizes)
         halved = [n+(w*h == big) for n, (w, h) in zip(halved, sizes)]
@@ -495,14 +496,12 @@ def restore(here, saved):
 
     def one(job, times):
         with Image.open(here/job[2]) as im:
-            if times:
-                im = im.convert("RGBA")
-                for _ in range(times):
-                    im = im.reduce(2)
+            for _ in range(times):
+                im = im.reduce(2)
             return rows(im, lambda some: np.asarray(some.convert("RGBA")), 4)
 
     # While one is opened it is there twice, so on Linux those past 4096 by 4096 come one after another.
-    with ThreadPoolExecutor(HANDS if MAC or max((w*h for w, h in sizes), default=0) <= 1 << 24 else 1) as pool:
+    with ThreadPoolExecutor(HANDS if MAC or not large else 1) as pool:
         read = list(pool.map(one, jobs, halved))
     table = [[None]*4 for _ in saved]
     for (i, j, _), a in zip(jobs, read):

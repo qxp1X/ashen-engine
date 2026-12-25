@@ -480,12 +480,18 @@ def array(code, kind, a, packed=False, count=None):
     return code+struct.pack("<III", len(a) if count is None else count, packed, len(raw))+raw
 
 
-def fbx(P=None, I=None, links=((1, 2), (2, 0))):
+def fbx(P=None, I=None, links=None, layers=0, copies=1):
+    """A wall, or some walls. Each layer lays one place of a picture on all of its corners."""
     out = b"Kaydara FBX Binary  \0\x1a\0"+struct.pack("<I", 7400)
-    for make in (node(b"FBXHeaderExtension", (), (node(b"FBXVersion", (b"I"+struct.pack("<i", 7400),)),)),
-                 node(b"Objects", (), (node(b"Geometry", (long(1), text(b"wall\0\1Geometry"), text(b"Mesh")), (
-                     node(b"Vertices", (P or array(b"d", "<f8", POINTS, True),)), node(b"PolygonVertexIndex", (I or array(b"i", "<i4", CORNERS),)))),
-                                       node(b"Model", (long(2), text(b"wall\0\1Model"), text(b"Mesh"))))),
+    whole = lambda k: b"I"+struct.pack("<i", k)
+    sheets = [node(b"LayerElementUV", (whole(k),), (node(b"Name", (text(b"sheet%d" % k),)), node(b"MappingInformationType", (text(b"AllSame"),)),
+                                                    node(b"ReferenceInformationType", (text(b"Direct"),)), node(b"UV", (array(b"d", "<f8", [.5, .5]),)))) for k in range(layers)]
+    walls = [make for k in range(1, 2*copies, 2) for make in (
+        node(b"Geometry", (long(k), text(b"wall\0\1Geometry"), text(b"Mesh")), (
+            node(b"Vertices", (P or array(b"d", "<f8", POINTS, True),)), node(b"PolygonVertexIndex", (I or array(b"i", "<i4", CORNERS),)), *sheets)),
+        node(b"Model", (long(k+1), text(b"wall\0\1Model"), text(b"Mesh"))))]
+    links = [pair for k in range(1, 2*copies, 2) for pair in ((k, k+1), (k+1, 0))] if links is None else links
+    for make in (node(b"FBXHeaderExtension", (), (node(b"FBXVersion", (whole(7400),)),)), node(b"Objects", (), walls),
                  node(b"Connections", (), tuple(node(b"C", (text(b"OO"), long(a), long(b))) for a, b in links))):
         out += make(len(out))
     return out+bytes(13)
@@ -882,6 +888,34 @@ class Costs(Bench):
                 self.assertIn("more than this computer", said)
                 self.assertGreater(megabytes, 380)            # it was unpacked, so there was something to measure
                 self.assertLess(megabytes, 540)
+
+    def test_every_layer_of_a_surface_counts_until_the_next_surface(self):
+        """Also where the system does not tell how much memory is taken. Forty layers of a few bytes are as large as the
+        limit here. Ten surfaces with four each are too, and never there together."""
+        from studio import models
+        from studio.found import Budget, budget
+        from studio.schema import Problem
+        corners = array(b"i", "<i4", np.tile(CORNERS, 10_000), True)
+        with patch.object(Budget, "taken", staticmethod(lambda: None)), patch.object(budget, "room", 12_000_000):
+            for name, more, fits in (("few", dict(layers=4), True), ("many", dict(layers=40), False), ("surfaces", dict(layers=4, copies=10), True)):
+                file = Path(self.file(fbx(I=corners, **more), name+".fbx"))
+                with self.subTest(name):
+                    if fits:
+                        self.assertEqual(models.take_in(file)[1]["report"]["triangles"], 20_000*more.get("copies", 1))
+                    else:
+                        with self.assertRaisesRegex(Problem, "more than this computer"):
+                            models.take_in(file)
+
+    def test_large_pictures_open_one_by_one_also_when_they_end_small(self):
+        """They are whole before they are halved."""
+        from studio import paint
+        Image.new("RGB", (4200, 4200), (9, 99, 199)).save(self.folder/"large.png", compress_level=1)
+        Image.new("RGB", (300, 300), (9, 99, 199)).save(self.folder/"small.png")
+        real, asked = paint.ThreadPoolExecutor, []
+        with patch.object(paint, "ROOM", 40_000_000), patch.object(paint, "ThreadPoolExecutor", lambda n: (asked.append(n), real(n))[1]):
+            large, small = (paint.restore(self.folder, [dict(pictures=[name, name, None, None], numbers=[0.]*16)])[0].pictures[0] for name in ("large.png", "small.png"))
+        self.assertEqual((large.shape, small.shape), ((2100, 2100, 4), (300, 300, 4)))
+        self.assertEqual((large[5, 5].tolist(), asked), ([9, 99, 199, 255], [1, paint.HANDS]))
 
     def test_many_corners_at_one_point_keep_to_the_time(self):
         """Every round over them takes long, and there are sixty."""

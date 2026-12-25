@@ -512,6 +512,8 @@ def read(data, path, own=None):
     parts, arrays, size, polygons, taken, again, total = [], {}, 0, 0, set(), {}, 0
     for id_, one in enumerate(file.drawn):
         where = [i for i in one.nodes if i not in unseen]
+        form = shape = None                                # the one before goes before the next is unpacked
+        budget.back()
         form = one.form() if where else None
         if form is not None:                               # what cutting it takes while it goes on
             budget.need(100*len(form.P) if form.points is None else 48*len(form.P)+80*len(form.points))
@@ -595,6 +597,8 @@ def read(data, path, own=None):
                     again[first_] = k_
                     taken.add(name)
                     parts.append(dict(name=name, mesh=k, node=int(node), paint=slots[kind], still=bool(solid and once), bent=bool(skin or looks)))
+    form = shape = None
+    budget.back()
     if not parts:
         raise Broken("There is no surface to see in this file"+(". It only has "+", ".join(file.skipped) if file.skipped else ""))
     parts = gathered(parts, arrays)
