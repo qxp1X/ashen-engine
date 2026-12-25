@@ -170,6 +170,11 @@ def grey(a):
     return out
 
 
+def slopes(a, axis):
+    """How much it climbs from dot to dot. A single one has nothing beside it to climb to."""
+    return np.gradient(a, axis=axis) if a.shape[axis] > 1 else np.zeros_like(a)
+
+
 def upside(a):
     """Whether green points down in a normal map. Bumps are heights, and heights cannot curl:
     going right then up must climb as much as going up then right, and only one sign lets it."""
@@ -179,8 +184,8 @@ def upside(a):
     n = a[::step, ::step, :3].astype("f4")/127.5-1
     z = np.maximum(n[..., 2], .2)
     p, q = -n[..., 0]/z, -n[..., 1]/z
-    along = np.gradient(p, axis=0)*-1                 # rows go down and green goes up
-    across = np.gradient(q, axis=1)
+    along = slopes(p, 0)*-1                 # rows go down and green goes up
+    across = slopes(q, 1)
     near = (np.abs(along) < .5) & (np.abs(across) < .5)
     return float((along*across)[near].sum()) < 0
 
@@ -465,7 +470,7 @@ def _normal(q, load):
         for some in strips(*h.shape):
             y = max(some.start-1, 0)                    # a slope needs the rows beside it
             near = h[y:some.stop+1].astype("f4")/255
-            dx, dy = np.gradient(near, axis=1)*h.shape[1]*.01, -np.gradient(near, axis=0)*h.shape[0]*.01
+            dx, dy = slopes(near, 1)*h.shape[1]*.01, -slopes(near, 0)*h.shape[0]*.01
             out[some] = straightened(np.dstack((-dx, -dy, np.ones_like(near))))[some.start-y:some.stop-y]
         return out, False
     flip = q["flip"] == "directx" if q["flip"] else upside(normal)

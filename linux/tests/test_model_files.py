@@ -969,6 +969,22 @@ class Costs(Bench):
             np.testing.assert_array_equal(a, kept)
             np.testing.assert_array_equal(bleed(a.copy(), True), plain(a))
 
+    def test_a_picture_one_dot_wide_or_high_is_flat_that_way(self):
+        """As heights and as a normal map, also when only every fourth dot of a long one is looked at."""
+        from studio import paint
+        def normal(a):
+            return paint._normal(dict(heights=True, flip=None, bumps=1., pictures={}), lambda use: a)[0]
+        rng = np.random.default_rng(4)
+        for size in ((1, 40), (40, 1), (1, 1), (130, 1)):
+            made = normal(rng.integers(0, 256, (*size, 1), dtype="u1"))
+            with self.subTest(size=size):
+                self.assertEqual(made.shape, (*size, 3))
+                for k, along in ((0, size[1]), (1, size[0])):           # red leans along a row, green along a column
+                    self.assertEqual((made[..., k] == 128).all(), along == 1)
+        for size in ((1, 40), (40, 1), (5000, 2)):
+            colours = np.tile(np.array([128, 128, 255], "u1"), (*size, 1))
+            np.testing.assert_array_equal(normal(colours.copy()), colours)
+
     def test_the_bumps_of_a_gltf_file_are_never_heights(self):
         """glTF links normal maps and nothing else, also one that leans so far that it looks grey. A picture the user names may hold heights."""
         from studio import models
