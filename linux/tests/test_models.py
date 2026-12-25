@@ -459,13 +459,16 @@ class Files(Bench):
 
 
 CHILD = """
+import resource
+resource.setrlimit(resource.RLIMIT_AS, (2_500_000_000,)*2)              # whatever goes wrong, the machine stays well
 import json, os, re, resource, signal, sys, time
 sys.path[:0] = json.loads(sys.argv[1])
 import numpy as np
 from pathlib import Path
-from studio import models
+from studio import found, models
 from studio.schema import Problem
 
+found.budget.room = 1 << 29                                             # the same on every machine
 def late(*_):
     raise SystemExit("too late")
 signal.signal(signal.SIGALRM, late)
@@ -483,6 +486,7 @@ for path in sorted(Path(sys.argv[2]).glob(sys.argv[3])):
     except BaseException as e:
         said = "BROKE "+repr(e)[:300]
     signal.alarm(0)
+    path.unlink()
     print(json.dumps([path.name, said, round(time.monotonic()-start, 2), peak()-before]), flush=True)
 """
 
@@ -505,7 +509,12 @@ def changed(data, *path, to=None, drop=False):
 class Hostile(Bench):
     """Files made to do harm. Each ends in words or in a model, soon and without much memory."""
 
-    SECONDS, MEGABYTES = 20, 900
+    SECONDS, MEGABYTES = 20, 700
+
+    def file(self, glb, name="thing.glb"):
+        path = super().file(glb, name)
+        self.assertLess(Path(path).stat().st_size, 20_000_000)   # it only has to ask for much
+        return path
 
     def told(self, pattern="*.gl*"):
         """What becomes of the files in the folder, one after another in a process of its own."""
@@ -536,7 +545,7 @@ class Hostile(Bench):
             "short_but_says_so": (struct.pack("<4sII", b"glTF", 2, head)+good[12:head], "numbers are missing"),
             "a_block_past_the_end": (good[:12]+struct.pack("<I", 1 << 31)+good[16:], "past its end"), "text_that_is_none": (pack(b"{]", b""), "not a glTF file"),
             "a_list_instead": (pack(b"[1]", b""), "not a glTF file"), "deep_text": (pack(b"["*200000, b""), "not a glTF file"),
-            "a_million_brackets": (pack(b'{"asset":{"version":"2.0"},"x":['+b"[],"*13_000_000+b"[]]}", b""), "more than this computer"),
+            "a_million_brackets": (pack(b'{"asset":{"version":"2.0"},"x":['+b"[],"*4_500_000+b"[]]}", b""), "more than this computer"),
             "a_view_past_the_end": (changed(good, *view, "byteOffset", to=many), "end too early"), "a_view_of_terabytes": (changed(good, *view, "byteLength", to=many), "end too early"),
             "a_place_before_the_start": (changed(good, *view, "byteOffset", to=-4), "no whole number"), "a_place_in_halves": (changed(good, *view, "byteOffset", to=1.5), "no whole number"),
             "a_narrow_stride": (changed(good, "bufferViews", 1, "byteStride", to=1), "past its end"), "a_wide_stride": (changed(good, "bufferViews", 1, "byteStride", to=many), "past its end"),
@@ -579,9 +588,15 @@ class Hostile(Bench):
         g.root["nodes"] = [dict(mesh=0)]*2000
         g.root["scenes"][0]["nodes"] = list(range(2000))
         cases["parts_without_end"] = g.data(), "more than 65,536 parts"
+        g = bar()                                        # keys that are nowhere in the file, for one bone again and again
+        g.root["accessors"] += [dict(componentType=5126, type=kind, count=1 << 20) for kind in ("SCALAR", "VEC4")]
+        n = len(g.root["accessors"])
+        g.root["animations"][0]["samplers"][0].update(input=n-2, output=n-1)
+        g.root["animations"][0]["channels"] *= 1000
+        cases["keys_without_end"] = g.data(), "more than this computer"
         g = bar()
-        g.root["animations"] = [dict(g.root["animations"][0], channels=g.root["animations"][0]["channels"]*2000)]*3000
-        cases["clips_without_end"] = g.data(), "more than|too long"
+        g.root["animations"] *= 5000
+        cases["clips_without_end"] = g.data(), "more than 4,096 clips"
         g = self.covered()
         g.root["meshes"][0]["primitives"][0]["targets"] = [{"POSITION": 0}]*1000
         g.root["nodes"] = [dict(mesh=0)]*1000
