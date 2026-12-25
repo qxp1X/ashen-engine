@@ -11,6 +11,7 @@ drawn on, as [across, up], and the engine finds the surface there.
 
 Modified 2026-12-25 by qxp1X, unofficial Linux work: Linux builds Clay.cpp itself and looks at what it is asked first."""
 import ctypes as ct
+import re
 import shutil
 import tempfile
 from functools import cache
@@ -106,8 +107,14 @@ def spread(strokes):
 KEPT = kept() if kept else Path(tempfile.gettempdir())/"ashen-clay"                         # sculpted parts that have not changed are read back from here
 
 
+def shelf(name):
+    """The file for a part. Its name comes from somebody's sculpture and could be a path, so it never becomes one."""
+    return "part-"+hashlib.sha256(name.encode("utf-8", "surrogatepass")).hexdigest()[:32]
+
+
 def keep(folder, arrays):
     """Write arrays whole or not at all, and drop the oldest once they fill more than four gigabytes."""
+    if not all(re.fullmatch(r"[a-z0-9-]{1,40}", k) for k in arrays): raise ValueError("Files are named by the engine. Use shelf(name) for a part")
     if store: return store(KEPT, folder, arrays)
     try:
         KEPT.mkdir(exist_ok=True); new = Path(tempfile.mkdtemp(dir=KEPT, prefix="new-"))

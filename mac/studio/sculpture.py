@@ -26,7 +26,7 @@ from scipy.spatial import cKDTree
 
 from . import bones as bones_, clay as clay_, human, match as match_, rig, strands, whole as whole_
 from .bones import BIND, Bent, Binding, lumps, outer, smooth, told
-from .clay import DETAIL, KEPT, LOOKS, READ, VERBS, VIEWS, Clay, coat, keep, normals, pieces, sane
+from .clay import DETAIL, KEPT, LOOKS, READ, VERBS, VIEWS, Clay, coat, keep, normals, pieces, sane, shelf
 from .figures import font
 from .schema import Problem
 from .sculpt import Figure, indices
@@ -128,12 +128,12 @@ def tinted(doc, made, shape, views, known=()):
         if not Path(q["picture"]).expanduser().is_file(): raise Problem(f"set.match.{k}.picture", f"No picture at {q['picture']}")
     pick = {n for q in todo.values() for n in (q["paint"] if isinstance(q["paint"], list) else [n for n in made if n in doc["parts"] and "eye" not in doc["parts"][n] and doc["parts"][n].get("grow") != "lashes" and doc["parts"][n].get("from") != "teeth" and n != "glasses"])}
     told = json.dumps([doc["match"], doc["parts"], doc.get("measures"), doc.get("spots"), sorted(pick), list(known), [Path(q["picture"]).expanduser().stat().st_mtime_ns for q in todo.values()], {n: len(q[0]) for n, q in made.items()}, CODE, Path(match_.__file__).stat().st_mtime_ns]); kept = KEPT/hashlib.sha1(("tint"+told).encode()).hexdigest()[:20]; lead = main(doc, made)
-    try: got = {n: np.load(kept/f"{n}.npy") for n in json.loads(np.load(kept/"text.npy").tobytes().decode())}
+    try: got = {n: np.load(kept/f"{shelf(n)}.npy") for n in json.loads(np.load(kept/"text.npy").tobytes().decode())}
     except (OSError, ValueError, EOFError):
         images = {k: (np.asarray(ImageOps.exif_transpose(Image.open(Path(q["picture"]).expanduser())).convert("RGB"), "f4")/255)**2.2 for k, q in todo.items()}; home = places(doc, made, human.settled({**human.MEASURES, **doc.get("measures", {})})); at = np.array([home[k] for q in todo.values() for k in q["points"] if k in home]); at = shape(at)
         got = match_.colours(images, views, {n: (made[n][0], made[n][1], made[n][2][:, :3], float(made[n][2][0, 5])) for n in made if n in pick or n == lead}, shape, {k: np.array(list(q["points"].values()), float) for k, q in todo.items()}, (at.min(0)+at.max(0))/2, match_.spread(at), lead, [n for n in made if doc["parts"].get(n, {}).get("grow") == "brows"], known, before={n: pushed(q, match_.Mover(shape), whole=doc["parts"].get(n, {}).get("whole"))[0] for n, q in made.items() if n == "glasses" and n not in pick}); got = {n: c for n, c in got.items() if n in pick}
         if person(doc) and lead in got: size = human.settled({**human.MEASURES, **doc.get("measures", {})})["nose"]; far = np.linalg.norm((np.abs(made[lead][0]*[1, 0, 0])+made[lead][0]*[0, 1, 1]-[.54*size, -10.3, human.EYES-3.95])/[.27, .48, .31], axis=1); got[lead] = got[lead]*(1-.9*(1-smooth(.8, 1.3, far)))[:, None].astype("f4")      # no picture lights the inside of a nose
-        keep(kept, {**got, "text": np.frombuffer(json.dumps(list(got)).encode(), "u1")})
+        keep(kept, {**{shelf(n): c for n, c in got.items()}, "text": np.frombuffer(json.dumps(list(got)).encode(), "u1")})
     out = dict(made)
     for n, c in got.items(): s = made[n][2].copy(); s[:, :3] = c; out[n] = (*made[n][:2], s, *made[n][3:])
     return out
@@ -468,8 +468,8 @@ class Sculpture:
 
     def bonded(self, key):
         kept = KEPT/hashlib.sha1((key+"bones").encode()).hexdigest()[:20]
-        try: return {n: np.load(kept/f"{n}.npy") for n in self.made}
-        except (OSError, ValueError, EOFError): got = bound(self.doc, self.made); keep(kept, got); return got
+        try: return {n: np.load(kept/f"{shelf(n)}.npy") for n in self.made}
+        except (OSError, ValueError, EOFError): got = bound(self.doc, self.made); keep(kept, {shelf(n): b for n, b in got.items()}); return got
 
     def tied(self):
         """The bones of every point, worked out once and kept."""
@@ -666,10 +666,22 @@ def matching(name, sculpture, tile=700):
 def names(): return sorted({p.parent.name for home in (HOME, SHIPPED) for p in home.glob("*/sculpture.json")})
 
 
+def called(name):
+    """Names of parts are the same few letters wherever a sculpture comes from."""
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", name): raise Problem("set", f"Name parts with small letters, numbers, - and _, not {name[:60]!r}")
+
+
+def checked(doc):
+    """A sculpture read from a file, with the shape of one that was put together with set."""
+    if not isinstance(doc, dict) or not isinstance(doc.get("parts"), dict) or not doc["parts"] or not all(isinstance(p, dict) for p in doc["parts"].values()): raise Problem("sculpture", "This file holds no sculpture. It needs parts, each an object of settings and named strokes")
+    for n in doc["parts"]: called(n)
+    return doc
+
+
 def read(name):
     if not re.fullmatch(NAME, name): raise Problem("sculpture", "Name sculptures with small letters, numbers, - and _")
     for home in (HOME, SHIPPED):
-        if (home/name/"sculpture.json").is_file(): return json.loads((home/name/"sculpture.json").read_text())
+        if (home/name/"sculpture.json").is_file(): return checked(json.loads((home/name/"sculpture.json").read_text()))
     raise Problem("sculpture", f"No sculpture called {name}. Make one with ./run.sh agent sculpt {name}. Here now: "+(", ".join(names()) or "none"))
 
 
@@ -710,7 +722,7 @@ def merge(doc, change):
                 old = doc.get(n, {}); doc[n] = {k: {a: b for a, b in {**(old.get(k) or {}), **v}.items() if b is not None} for k, v in {**old, **(q or {})}.items() if v is not None} if q else {}; pushes(doc); continue
             if not isinstance(q, dict): raise Problem("set.measures", "Give an object such as {\"jaw\": 0.9}")
             doc["measures"] = {k: v for k, v in {**doc.get("measures", {}), **q}.items() if v is not None}; continue
-        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", n): raise Problem("set", f"Name parts with small letters, numbers, - and _, not {n!r}")
+        called(n)
         if q is None: doc["parts"].pop(n, None); continue
         if not isinstance(q, dict): raise Problem(f"set.{n}", "A part is an object of settings and named strokes")
         part = doc["parts"].setdefault(n, {})

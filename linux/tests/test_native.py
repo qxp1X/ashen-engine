@@ -299,6 +299,46 @@ class Native(unittest.TestCase):
         self.assertFalse((root/"one").exists())
         self.assertTrue((root/"more7/p.npy").exists())
 
+    def test_a_name_of_a_part_never_becomes_a_path(self):
+        """The bones of a part are kept on disk under its name, which comes from a file somebody else may have written."""
+        top = Path(self.folder.name)/"names"
+        root = top/"a/b/clay"
+        root.mkdir(parents=True)
+        names = ("../../x", str(top/"absolute"), "nul\0name", "l"*300, ".", "..", "Skin", "skin", "text")
+        made = sculpture.Sculpture.__new__(sculpture.Sculpture)
+        made.doc, made.made = {}, {n: None for n in names}
+        with patch.object(clay, "KEPT", root), patch.object(sculpture, "KEPT", root), \
+                patch.object(sculpture, "bound", return_value={n: np.full(9, k) for k, n in enumerate(names)}) as bound:
+            first, again = made.bonded("one"), made.bonded("one")
+        bound.assert_called_once()  # the second time all of it was read back
+        self.assertEqual(set(again), set(names))
+        for n in names:
+            np.testing.assert_array_equal(again[n], first[n])
+        files = [p for p in top.rglob("*") if p.is_file()]
+        self.assertTrue(files)
+        for p in files:
+            self.assertIn(root, p.parents)
+            self.assertRegex(p.name, r"^([a-z0-9-]{1,40}\.npy|[0-9a-f]{32})$")
+        self.assertEqual(len({clay.shelf(n) for n in names}), len(names))
+        for n in names[:7]:  # all but the two that are plain letters
+            with self.subTest(n[:20]), self.assertRaises(ValueError):
+                clay.keep(root/"never", {n: np.ones(3)})
+        self.assertFalse((root/"never").exists())
+
+    def test_a_file_gets_the_same_look_as_a_change(self):
+        home = Path(self.folder.name)/"sculptures"
+        with patch.object(sculpture, "HOME", home):
+            for text, why in ((json.dumps({"parts": {"../../x": {"b": BALL}}}), "Name parts with small letters"), (json.dumps({"parts": {"Skin": {"b": BALL}}}), "Name parts with small letters"),
+                              ('{"parts": []}', "holds no sculpture"), ('{"parts": {"a": 3}}', "holds no sculpture"), ("[]", "holds no sculpture")):
+                (home/"odd").mkdir(parents=True, exist_ok=True)
+                (home/"odd/sculpture.json").write_text(text)
+                with self.subTest(text), self.assertRaisesRegex(Problem, why):
+                    sculpture.read("odd")
+            with self.assertRaisesRegex(Problem, "Name parts with small letters"):
+                sculpture.merge(sculpture.BLANK, {"../../x": {"b": BALL}})
+        for name in ("dragon", "traveler"):
+            self.assertTrue(sculpture.read(name)["parts"])
+
     # ---- from the command to the picture -----------------------------------------------------------
     def test_agent_sculpt_and_a_still_of_it(self):
         from PIL import Image
