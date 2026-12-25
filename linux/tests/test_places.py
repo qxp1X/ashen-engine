@@ -214,6 +214,38 @@ class Places(Bench):
         self.assertEqual(list(json.loads((places.HOME/"view/reading.json").read_text())["things"]), ["post"])
         self.assertEqual(sorted(p.name for p in places.HOME.iterdir()), ["view", "view-2"])
 
+    def test_a_place_from_before_sixteen_bits_were_read_is_named(self):
+        """It is told when the dots say so. Of any other picture of that name nothing is said but that the name was taken."""
+        from studio import places
+        deep = np.asarray(view().convert("L")).astype("u2")*257
+        deep[:4] = np.arange(320)                                               # the darkest are all that was ever kept
+        file = self.folder/"scan.png"
+        Image.fromarray(deep).save(file)
+        (places.HOME/"scan").mkdir(parents=True)
+        with Image.open(file) as im:
+            im.convert("RGBA").convert("RGB").save(places.HOME/"scan/picture.png")
+        with Image.open(places.HOME/"scan/picture.png") as im:
+            self.assertEqual(im.getpixel((5, 100)), (255, 255, 255))
+        (places.HOME/"scan/reading.json").write_text(json.dumps({"horizon": 101, "fov": 60, "eye": 1.6, "floor": [[0, 110], [320, 110]], "far": 60, "things": {"post": {"outline": POST}}}))
+        was = (places.HOME/"scan/reading.json").read_bytes()
+        seen = self.run_("bring", picture=str(file), kind="place")
+        self.assertEqual((seen["place"], seen["older"], seen["things"]), ("scan-2", "./run.sh agent bring scan", {}))
+        self.assertIn("The place scan holds just what Ashen once made of this picture", seen["do"])
+        self.assertEqual((places.HOME/"scan/reading.json").read_bytes(), was)
+        with patch.object(places, "views", lambda name, place: Image.new("RGB", (8, 8))):
+            again = self.run_("bring", picture=str(file))                       # said once, when the place is made
+            old = self.run_("bring", picture="scan")
+        self.assertEqual((again["place"], "older" in again), ("scan-2", False))
+        self.assertEqual((old["place"], old["view"]["horizon"], list(old["things"])), ("scan", 101, ["post"]))
+        for name, im in (("grey", Image.fromarray(deep[::-1].copy())), ("colour", view())):
+            with self.subTest(name):
+                im.save(file)
+                seen = self.run_("bring", picture=str(file), kind="place")
+                self.assertNotIn("older", seen)
+                self.assertIn("The name scan was taken, so this place is called "+seen["place"], seen["do"])
+        view().save(self.folder/"alone.png")
+        self.assertNotIn("taken", self.run_("bring", picture=str(self.folder/"alone.png"), kind="place")["do"])
+
     def test_a_picture_is_found_again_past_a_gap_and_beside_what_is_no_place(self):
         from studio import places
         ims = [view().rotate(k) for k in range(4)]

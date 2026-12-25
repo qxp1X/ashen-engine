@@ -377,9 +377,10 @@ def begun(path, formats):
         warnings.simplefilter("ignore", Image.DecompressionBombWarning); Image.init(); return Image.open(path, formats=[k for k in formats if k in Image.OPEN])      # MPO comes through JPEG and has no name of its own there
 
 
-def opened(path, sent=False):
+def opened(path, sent=False, cut=False):
     """The picture in a file, upright. What its first bytes say about its size is judged before its dots are read.
-    A path that was `sent` by a client opens nothing but the three kinds the guide names. No message holds more than the file's name."""
+    A path that was `sent` by a client opens nothing but the three kinds the guide names. No message holds more than the file's name.
+    With `cut`, 16 bits of grey come as they once did, with all above 255 white."""
     if sent and path.suffix.lower() not in FILES: raise Problem("picture", "Pass the path of a PNG, JPEG or WebP picture")
     try:
         with begun(path, ("PNG", "JPEG", "MPO", "WEBP") if sent else OPENS) as im:
@@ -387,7 +388,7 @@ def opened(path, sent=False):
             if w*h > WHOLE: k = next((k for k in (2, 4) if w*h <= WHOLE*k*k), 8); im.draft("RGB", (w//k, h//k))        # a JPEG can be opened at a part of its size
             if im.size[0]*im.size[1] <= WHOLE:
                 im = ImageOps.exif_transpose(im)
-                if im.mode.startswith("I;16") or im.mode == "I": im = Image.fromarray(eight_bit(im)[..., 0])
+                if not cut and (im.mode.startswith("I;16") or im.mode == "I"): im = Image.fromarray(eight_bit(im)[..., 0])
                 im = im.convert("RGBA")
                 if not MAC and im.size[0]*im.size[1] > 1 << 24: im.thumbnail((4096, 4096), Image.LANCZOS)      # what follows takes a hundred bytes a dot
                 return im
@@ -459,7 +460,7 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
     if kind == "place" or not kind and (known[0] > known[1] if any(known) and not fresh else not any(known) and name in places.names() if not fresh else known[0] > known[1] or not any(known) and not places.plain(np.asarray(whole, float)/255)):
         if not fresh and not (places.HOME/name/"picture.png").is_file() and name not in places.names() and (here/"picture.png").is_file(): fresh, whole = True, Image.open(here/"picture.png")
         if height: raise Problem("height", "A place takes its scale from set eye, the metres from the floor to the camera")
-        return places.advance(name, change, way, ask, whole if fresh else None, near)
+        return places.advance(name, change, way, ask, whole if fresh else None, near, path if path.is_file() else None)
     if near is not None: raise Problem("near", "Only a place and a sculpture have a closer look")
     if not fresh and not (here/"reading.json").is_file(): shipped = folder(name); here.mkdir(parents=True, exist_ok=True); [(here/k).write_bytes((shipped/k).read_bytes()) for k in ("picture.png", "reading.json")]
     if fresh:
