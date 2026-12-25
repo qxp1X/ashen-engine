@@ -133,8 +133,8 @@ class Case(unittest.TestCase):
         def late(*_):
             raise TimeoutError(f"this test still hangs after {LIMIT} seconds")
         self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, late))
-        self.addCleanup(signal.alarm, 0)
-        signal.alarm(LIMIT)
+        self.addCleanup(signal.setitimer, signal.ITIMER_REAL, 0)
+        signal.setitimer(signal.ITIMER_REAL, LIMIT, 15)  # again and again, for the next part of a test may hang too
 
     def tearDown(self):
         self.assertIs(ordered_v1.save_png, SAVE)
