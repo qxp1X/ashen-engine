@@ -136,7 +136,7 @@ def touch():
     try:
         return Compiled(build())
     except (OSError, RuntimeError) as exc:
-        return Plain(str(exc))
+        return Plain(str(exc).replace("Cloth, hair and sculptures need", "Hidden parts with their texture, cloth, hair and sculptures need"))
 
 
 def notice(rgb):

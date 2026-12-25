@@ -93,15 +93,19 @@ def digest(*parts):
 
 
 @cache
-def source(read=READ[1:]):
-    return digest(platform.machine(), platform.libc_ver(), *FLAGS, *(hashlib.sha256(p.read_bytes()).hexdigest() for p in read))
+def source(read=None):
+    return digest(platform.machine(), platform.libc_ver(), *FLAGS, *(hashlib.sha256(p.read_bytes()).hexdigest() for p in read or READ[1:]))
 
 
-def named(command, name="ashen", read=READ[1:]):
+def known(read):
+    return source(read) if read else source()
+
+
+def named(command, name="ashen", read=None):
     """The library that this compiler makes of these sources."""
     tool = Path(shutil.which(command[0])).resolve()
     s = tool.stat()
-    return f"{name}-{source(read)}-{digest(*command, tool, s.st_size, s.st_mtime_ns)}.so"
+    return f"{name}-{known(read)}-{digest(*command, tool, s.st_size, s.st_mtime_ns)}.so"
 
 
 def compile(command, target, made=MADE):
@@ -121,12 +125,12 @@ def compile(command, target, made=MADE):
         Path(new).unlink(missing_ok=True)
 
 
-def build(name="ashen", made=MADE, read=READ[1:]):
+def build(name="ashen", made=MADE, read=None):
     """The path of the library, compiled if it is not there yet. Processes that ask at once wait for the first.
     painting.py builds another one from the files it has `made` and `read`."""
     folder, found = home("native"), compilers()
     if not found:                                                       # a library that was built while there was a compiler still fits
-        for path in sorted(folder.glob(f"{name}-{source(read)}-*.so")):
+        for path in sorted(folder.glob(f"{name}-{known(read)}-*.so")):
             if private(path):
                 return path
         raise RuntimeError(MISSING)
