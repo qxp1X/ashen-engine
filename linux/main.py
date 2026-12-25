@@ -2,6 +2,7 @@
 
 Modified 2026-12-24 by qxp1X, unofficial Linux work: doctor names the kind of device, previews can be
 logged, and flicker measures a movie.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a question is answered without loading what draws.
 """
 import importlib.util
 from pathlib import Path
@@ -71,7 +72,11 @@ def main(args):
         sys.path[1:1] = [str(LINUX / "lib"), str(PACK)]
     # Shared Mac modules such as frame_rates come last, so linux/ wins on names both have.
     sys.path.append(str(MAC))
-    if command in ("agent", "shot", "doctor", "setup", "test"):
+    asked = command == "agent" and rest[:1] == ["describe"]
+    if asked:
+        from studio.help import light
+        light()
+    elif command in ("agent", "shot", "doctor", "setup", "test"):
         import encode
         try:
             encode.ffmpeg()  # Puts the pinned FFmpeg on PATH for soundtracks.
