@@ -309,6 +309,17 @@ class Lines(Fonts):
             with self.assertRaisesRegex(ValueError, "joins and orders"):
                 self.letters.carved(self.letters.face("Tiny Test")).place("\u0633\u0644")
 
+    def test_a_computer_without_fonts(self):
+        """The one Pillow carries is cut, and its line is as long as the title too."""
+        L = self.letters
+        with patch.object(L, "FOLDERS", ()):
+            self.forget()
+            self.assertIsNone(L.face(L.FONT))
+            font = L.carved(None)
+            for text in ("Hello & AVA", "ASHEN"):
+                self.closed(L.solid(text))
+                self.assertAlmostEqual(font.place(text)[1]*font.em, L.opened(None, font.em).getlength(text), delta=.51)
+
     def test_nothing_typed_is_a_speck(self):
         for text in ("", " ", "\n"):
             self.assertLess(np.abs(self.cut(text).positions).max(), 1e-5)

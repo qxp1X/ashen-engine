@@ -224,7 +224,7 @@ class Font:
         self.read = outlines.Outlines(self.data, index, style)
         self.em, self.face = self.read.em, None
         self.place, self.letters = lru_cache(maxsize=1024)(self._place), cache(self.read.letters)
-        if _shaper():
+        if _shaper() and font.layout_engine == ImageFont.Layout.RAQM:    # Pillow lays its own font out the simple way
             lib, library = _shaper()
             face = ct.c_void_p()
             if (not lib.FT_New_Memory_Face(library, self.data, len(self.data), index, ct.byref(face))
