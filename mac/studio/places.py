@@ -348,9 +348,10 @@ def shot(name, camera=None, seconds=None, aspect=None):
     """The scene of a place for a film. Working out the path takes a moment, so it is kept."""
     from hashlib import sha1
     here = folder(name); here = here if here.parent == HOME else (load(name), HOME/name)[1]; reading = kept(here); q = {**(camera or {}), **({"aspect": aspect} if aspect else {})}
-    key = sha1(json.dumps([stamp(reading), sha1(Path(__file__).read_bytes()).hexdigest(), q, seconds], sort_keys=True).encode()).hexdigest()[:16]; file = here/"shots.json"; known = json.loads(file.read_text()) if file.is_file() else {}
+    of = lambda reading: sha1(json.dumps([stamp(reading), sha1(Path(__file__).read_bytes()).hexdigest(), q, seconds], sort_keys=True).encode()).hexdigest()[:16]
+    key = of(reading); file = here/"shots.json"; known = json.loads(file.read_text()) if file.is_file() else {}
     if key not in known:
-        path = film(name, ready(here), q, seconds)
+        place = ready(here); key = of(place.reading); path = film(name, place, q, seconds)      # the reading may be another by now: opening waits for whoever paints
         with alone(): known = json.loads(file.read_text()) if file.is_file() else {}; known = {**dict(list(known.items())[-40:]), key: path}; new = here/".shots.json"; new.write_text(json.dumps(known)); new.replace(file)      # another may have kept one meanwhile
     return known[key]
 

@@ -536,6 +536,26 @@ class Places(Bench):
                 self.until(second, "done")
                 self.assertEqual(len(json.loads(file.read_text())), had+len(set(long)))
 
+    def test_a_path_is_kept_for_the_reading_it_was_made_from(self):
+        """Opening a place can wait for another process, and meanwhile someone puts the place right."""
+        from studio import places
+        self.bring()
+        right, usual, undo = places.shot("view", seconds=5), places.ready, []
+        (places.HOME/"view/shots.json").unlink()
+        def late(here):
+            if not undo:
+                undo.append(self.change(horizon=60, eye=3.0))
+            return usual(here)
+        with patch.object(places, "ready", late):
+            other = places.shot("view", seconds=5)
+        self.assertNotEqual(other["camera"], right["camera"])
+        with patch.object(places, "film", side_effect=AssertionError("kept already")):
+            self.assertEqual(places.shot("view", seconds=5), other)
+        undo[0]()
+        self.assertEqual(places.shot("view", seconds=5), right)
+        with patch.object(places, "film", side_effect=AssertionError("kept already")):
+            self.assertEqual(places.shot("view", seconds=5), right)
+
     def test_a_painter_that_fails_lets_go(self):
         from studio import places
         self.bring()
