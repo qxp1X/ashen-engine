@@ -29,7 +29,7 @@ import moderngl as gl
 import numpy as np
 
 from gl import create_standalone_context, describe
-from studio.flatten import flatten
+from studio.flatten import bent, flatten
 from .scene import Camera, Scene, unit, vector, view_matrix
 
 # How the sun's maps follow the camera is worked out in one place, for the Mac and here.
@@ -144,6 +144,20 @@ def _metal_in(paint):
     return paint.metal
 
 
+def _frozen(items):
+    """What a scene with models is made of, so that one that stands still is packed once for all frames.
+    None if a mesh could be changed in place, which only its author would know."""
+    out = []
+    for item in items:
+        mesh = item.mesh
+        if any(a.flags.writeable for a in vars(mesh).values() if isinstance(a, np.ndarray)):
+            return None
+        where = (item.records.tobytes(), item.count) if hasattr(item, "records") else \
+                (np.asarray(item.position, float).tobytes(), np.asarray(item.transform, float).tobytes(), item.material)
+        out.append((id(mesh), item.casts_shadow, *where))
+    return out
+
+
 def capabilities():
     """Query the same OpenGL context used for rendering without allocating targets."""
     context = create_standalone_context(require=410)
@@ -199,7 +213,7 @@ class Renderer:
         self._resources.callback(self._uploads.close)
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
         self._turns = (None,)                            # how many lamps, and which of them share the maps
-        self._paints, self._wraps, self._white = {}, None, None
+        self._paints, self._wraps, self._white, self._still = {}, None, None, None
         if source is None:
             source = SOURCE.read_bytes()
         self.shader_sha256 = sha256(source.encode() if isinstance(source, str) else source).hexdigest()
@@ -425,7 +439,12 @@ class Renderer:
         key = stamp, shadows
         if stamp is not None and self._geometry_key == key:
             return self._packed
-        vertices = flatten(scene, False, self._local, optics=True)[0]
+        whole = bent(scene)
+        now = _frozen(whole.objects) if any(getattr(getattr(item.mesh, "paint", None), "modelled", False) for item in whole.objects) else None
+        if now is not None and self._still is not None and self._still[0] == (shadows, now):
+            self._geometry_key, self._packed = key, self._still[2]
+            return self._packed
+        vertices = flatten(whole, False, self._local, optics=True)[0]
         items = [(item, getattr(item, "count", 1)) for item in scene.objects]
         each = [len(getattr(item.mesh, "corners", None) if getattr(item.mesh, "corners", None) is not None else item.mesh.positions) for item, _ in items]
         # A part is one object, or one copy in a swarm.
@@ -440,14 +459,14 @@ class Renderer:
         if any(paints):
             # Where the pictures lie does not change with the pose, so the next frame uses the same rows again.
             worn = [rest if paint else None for rest, paint in zip(rests, paints)]
-            now = [(id(rest), n, count) for rest, n, (_, count) in zip(worn, each, items)]
-            if self._wraps is None or self._wraps[0] != now:
+            layout = [(id(rest), n, count) for rest, n, (_, count) in zip(worn, each, items)]
+            if self._wraps is None or self._wraps[0] != layout:
                 extra = np.zeros((len(vertices), 3), "f4")
                 for start, size, k in zip(starts, sizes, owner):
                     if paints[k]:
                         mesh = rests[k]
                         extra[start:start+size] = mesh.wrap[mesh.corners] if mesh.corners is not None else mesh.wrap
-                self._wraps = now, worn, extra
+                self._wraps = layout, worn, extra
             extra = self._wraps[2]
         painted = np.array([bool(paints[k]) for k in owner], bool)
         glass = (clear > 0) & ~painted
@@ -464,6 +483,7 @@ class Renderer:
                                    paint=np.where(painted, owner, -1), paints=paints, spheres=spheres, sun=sun,
                                    shades=casts & (clear < .5))
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
+        self._still = None if now is None else ((shadows, now), [item.mesh for item in whole.objects], geometry)
         return geometry
 
     def _sample(self, scene, camera, shadows, i, frame_time, geometry):

@@ -84,5 +84,7 @@ def posed(mesh):
         size = np.sqrt((n*n).sum(1))
         if (lost := ~(size > 1e-12)).any():              # a shape can turn a normal into nothing
             n = np.where(lost[:, None], rest.normals, n)
+        for a in (p, n):
+            a.setflags(write=False)
         seen["pose"], seen["solid"] = now, Solid(p, n, rest.wrap, rest.corners, rest.paint)
     return seen["solid"]

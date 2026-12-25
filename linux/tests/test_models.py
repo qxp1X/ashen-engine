@@ -244,6 +244,220 @@ class Pictures(Bench):
         self.assertGreater(self.draw(s)[48, 48].min(), 120)
 
 
+def bar(turned=90, rings=9):
+    """An upright bar two metres tall on two bones. The upper one leans it to the right over a clip of one second."""
+    g = Glb()
+    y = np.linspace(0, 2, rings)
+    p, n, tri = [], [], []
+    for out, along in (((0, 0, 1), (1, 0, 0)), ((1, 0, 0), (0, 0, -1)), ((0, 0, -1), (-1, 0, 0)), ((-1, 0, 0), (0, 0, 1))):
+        at = 2*len(p)
+        for v in y:
+            p.append([np.array(out)*.15+np.array(along)*.15*s+(0, v, 0) for s in (-1, 1)])
+            n.append([out, out])
+        tri += [t for k in range(rings-1) for t in ((at+2*k, at+2*k+1, at+2*k+3), (at+2*k, at+2*k+3, at+2*k+2))]
+    p, n = np.concatenate(p), np.concatenate(n)
+    share = np.clip((p[:, 1]-.75)/.5, 0, 1)
+    joints, weights = np.zeros((len(p), 4)), np.zeros((len(p), 4))
+    joints[:, 1], weights[:, 0], weights[:, 1] = 1, 1-share, share
+    g.add("materials", name="Bar", pbrMetallicRoughness=dict(baseColorFactor=[.9, .9, .9, 1], metallicFactor=0, roughnessFactor=1))
+    g.node(mesh=g.mesh(p, n, p[:, :2], tri, 0, "<u2", has={"JOINTS_0": g.rows(joints, "u1"), "WEIGHTS_0": g.rows(weights)}), skin=0)
+    low, high = g.node(name="Low"), g.node(False, name="High", translation=[0, 1, 0])
+    g.root["nodes"][low]["children"] = [high]
+    bind = np.tile(np.eye(4), (2, 1, 1))
+    bind[1, 3, 1] = -1                                   # column by column, as the file has it
+    g.add("skins", joints=[low, high], inverseBindMatrices=g.rows(bind.reshape(2, 16)))
+    a = np.radians(turned)/2
+    g.add("animations", name="Lean", channels=[dict(sampler=0, target=dict(node=high, path="rotation"))],
+          samplers=[dict(input=g.rows([0., 1.]), output=g.rows([(0, 0, 0, 1), (0, 0, -np.sin(a), np.cos(a))]), interpolation="LINEAR")])
+    return g
+
+
+class Poses(Bench):
+    """What the Mac's GPU does to a mesh, done by the processor."""
+
+    def test_bones_carry_points_and_normals(self):
+        """Against the plain sum, one point at a time, with bones that turn, stretch and mirror. A normal stays upright on
+        its triangle: it is the cofactors of the sum that turn it."""
+        from studio.skinning import bend
+        rng = np.random.default_rng(3)
+        n = 40000                                        # more than one block
+        p, normal = rng.normal(size=(n, 3)).astype("f4"), rng.normal(size=(n, 3)).astype("f4")
+        normal /= np.linalg.norm(normal, axis=1, keepdims=True)
+        for ways, mirror in ((4, 1), (8, 1), (4, -1)):
+            bones = np.concatenate((np.eye(3)*(mirror, 1, 1)+rng.normal(size=(20, 3, 3))*.2, rng.normal(size=(20, 3, 1))), 2).astype("f4")
+            share = rng.integers(0, 3, (n, ways))*rng.integers(1, 9, (n, ways))
+            share[:, 0] += 1
+            share = np.floor(share/share.sum(1, keepdims=True)*65535).astype(int)
+            share[:, 0] += 65535-share.sum(1)
+            skin = np.concatenate((rng.integers(0, 20, (n, ways)), share), 1).astype("<u2")
+            P, N = bend(p, normal, skin, bones)
+            for i in (0, 1, 16383, 16384, n-1):
+                M = sum(skin[i, ways+k]/65535*bones[skin[i, k]].astype(float) for k in range(ways))
+                np.testing.assert_allclose(P[i], M[:, :3] @ p[i]+M[:, 3], atol=2e-5)
+                want = np.linalg.inv(M[:, :3]).T @ normal[i]
+                np.testing.assert_allclose(N[i], want/np.linalg.norm(want), atol=1e-3)
+
+    def test_a_clip_bends_the_bar_the_picture_and_its_shadow(self):
+        file = self.file(bar())
+        def look(t, **clip):
+            s = self.stage(sun=(0, -1, .45), eye=(0, -9, 1.2), t=t)
+            s.add("box", "#cccccc", (0, 1, -1), (4, .1, 4), roughness=1, shadow=False)     # a wall that shows the shadow
+            s.model(file, **clip)
+            return self.draw(s, size=(96, 96)), s
+        still, s = look(0)
+        bent, t = look(.999)
+        moved = np.abs(still-bent).max(2) > 25
+        self.assertGreater(moved.sum(), 150)
+        self.assertGreater(moved[:, 56:].sum(), 60)                                         # it leans to the right
+        at = t.scene.objects[-1]
+        np.testing.assert_allclose(at.joints["High"], (0, 0, 1), atol=1e-6)
+        top = at.mesh.whole()
+        np.testing.assert_allclose(top.positions[:, 0].max(), 1, atol=.02)                  # what was the top is a metre away
+        self.assertGreater(top.normals[top.positions[:, 0] > .9, 2].max(), .99)             # and the left side looks up
+        dark = lambda a: (a.max(2) < 135)
+        self.assertGreater((dark(bent) & ~dark(still)).sum(), 30)                           # the shadow went with it
+        np.testing.assert_array_equal(look(.999, clip="none")[0], look(0, clip="none")[0])
+
+    def test_the_shutter_sees_it_move(self):
+        file = self.file(bar())
+        def poses(*times):
+            for t in times:
+                s = self.stage(sun=(0, -1, .45), eye=(0, -9, 1.2), t=t)
+                s.model(file)
+                yield s.scene, s.view
+        from ashen_core import Renderer
+        with Renderer(96, 96, 256, 1, subframes=4, bloom=0) as r:
+            stills = [r.submit(poses(t, t, t, t), 0)().astype(int) for t in (.1, .9)]
+            both = r.submit(poses(.1, .1, .9, .9), 0)().astype(int)
+        for one in stills:
+            self.assertGreater((np.abs(one-both).max(2) > 15).sum(), 60)                    # half of each is there
+
+    def test_water_and_screen_space_light_show_the_bent_mesh(self):
+        file = self.file(bar(turned=60))
+        def look(t, **options):
+            s = self.stage(sun=(0, -1, .45), eye=(0, -16, 1.8), t=t)
+            s.water(-.02, 20)
+            s.model(file)
+            return self.draw(s, size=(96, 96), **options)
+        for options in ({}, dict(lighting="gi", gi_samples=1, subframes=2)):
+            with self.subTest(**options):
+                moved = np.abs(look(0, **options)-look(.9, **options)).max(2) > 12
+                self.assertGreater(moved[:55].sum(), 30)
+                self.assertGreater(moved[62:].sum(), 12)                                    # upside down in the water
+
+    def test_a_face_shape_moves_what_it_names(self):
+        g = self.covered()
+        part = g.root["meshes"][0]["primitives"][0]
+        part["targets"] = [{"POSITION": g.rows([(0, 0, 0), (0, 0, 0), (.6, 0, 0), (.6, 0, 0)])},
+                           {"POSITION": g.rows(np.zeros((4, 3))), "NORMAL": g.rows([(3, 0, 0)]*4)}]
+        g.root["meshes"][0]["extras"] = {"targetNames": ["Lean", "Turn"]}
+        file = self.file(g)
+        def solid(**amounts):
+            s = self.stage()
+            s.model(file, shapes=amounts)
+            return s.scene.objects[-1].mesh.whole()
+        rest = solid()
+        np.testing.assert_allclose(solid(Lean=.5).positions-rest.positions, [(0, 0, 0), (0, 0, 0), (.3, 0, 0), (.3, 0, 0)], atol=1e-6)
+        np.testing.assert_allclose(solid(Turn=1).normals[0], np.array([3, 0, 1])/1, atol=1e-5)
+        s = self.stage()
+        s.model(file, shapes={"Lean": 1})
+        self.assertGreater((np.abs(self.draw(s)-self.draw(self.stage(g))).max(2) > 25).sum(), 150)
+
+    def test_a_crowd_and_a_pose_by_hand(self):
+        from studio.flatten import flatten
+        file = self.file(bar())
+        s = self.stage()
+        s.model(file, [(-1, 0, 0), (1, 0, 0)], clip="none", pose={"High": (0, 90, 0)})
+        rows = flatten(s.scene, optics=True)[0]
+        self.assertEqual(len(rows), 2*3*64)
+        for half, x in zip(np.split(rows[:, :3], 2), (-1, 1)):
+            np.testing.assert_allclose(half[:, 0].max(), x+1, atol=.02)
+        self.assertGreater(self.draw(s)[40:60].std(), 5)
+
+    def test_what_stands_still_goes_up_once(self):
+        """Its pictures too. A frame that differs in nothing but the camera uses the same rows, one in which it moves does not."""
+        from ashen_core import Renderer
+        file = self.file(bar())
+        def pose(t, x=0, clip="none"):
+            s = self.stage(t=t, eye=(x, -6, 1))
+            s.model(file, clip=clip)
+            return s.scene, s.view
+        with Renderer(48, 48, 128, 1) as r:
+            r.render(*pose(0))
+            first, textures = r._loaded, list(r._paints.values())
+            one = r.render(*pose(.5, 1))
+            self.assertTrue(r._loaded is first)
+            r.render(*pose(.5, 1, "Lean"))
+            self.assertFalse(r._loaded is first)
+            self.assertEqual([id(t) for q in r._paints.values() for t in q], [id(t) for q in textures for t in q])
+        with Renderer(48, 48, 128, 1) as r:
+            np.testing.assert_array_equal(r.render(*pose(.5, 1)), one)
+
+
+class Files(Bench):
+    """The ways a glTF file may write the same thing."""
+
+    def rows_of(self, glb, name="thing.glb"):
+        from studio.flatten import flatten
+        from studio import models
+        return flatten(self.stage(glb, name=name).scene, optics=True)[0], models.load(Path(name).stem)
+
+    def test_sparse_numbers_interleaved_rows_and_short_indices(self):
+        plain, _ = self.rows_of(self.covered())
+        p, n, uv, tri = (np.array(a, "f4") for a in wall())
+        for kind in ("u1", "<u2", "<u4"):
+            g = Glb()
+            row = np.concatenate((p, n, uv), 1).astype("<f4")
+            view = g.view(row.tobytes(), byteStride=32)
+            at = lambda k, wide: g.add("accessors", bufferView=view, byteOffset=4*k, componentType=5126, count=4, type=WIDE[wide])
+            has = dict(POSITION=at(0, 3), NORMAL=at(3, 3), TEXCOORD_0=at(6, 2))
+            g.add("materials", name="Wall", pbrMetallicRoughness=dict(metallicFactor=0, roughnessFactor=1))
+            g.node(mesh=g.add("meshes", primitives=[dict(attributes=has, indices=g.rows(np.ravel(tri), kind), material=0)]))
+            np.testing.assert_array_equal(self.rows_of(g, f"mixed{kind.strip('<')}.glb")[0], plain)
+        g = self.covered()                              # all points at the origin but for two that the changes name
+        g.root["accessors"][0] = dict(componentType=5126, type="VEC3", count=4, sparse=dict(count=4, indices=dict(bufferView=g.view(np.arange(4, dtype="<u2").tobytes()), componentType=5123),
+                                      values=dict(bufferView=g.view(p.astype("<f4").tobytes()))))
+        np.testing.assert_array_equal(self.rows_of(g, "sparse.glb")[0], plain)
+
+    def test_a_gltf_file_with_its_parts_beside_it(self):
+        g = self.covered(pictures={"baseColorTexture": quarters()})
+        g.data()
+        plain, made = self.rows_of(g)
+        import base64
+        inside = json.loads(json.dumps(g.root))
+        inside["buffers"][0]["uri"] = "data:application/octet-stream;base64,"+base64.b64encode(bytes(g.bin)).decode()
+        rows, there = self.rows_of(json.dumps(inside).encode(), "inside.gltf")
+        np.testing.assert_array_equal(rows, plain)
+        np.testing.assert_array_equal(there.parts and next(iter(there.meshes.values())).paint.pictures[0], next(iter(made.meshes.values())).paint.pictures[0])
+        (self.folder/"parts").mkdir()
+        (self.folder/"parts/all of it.bin").write_bytes(bytes(g.bin))
+        (self.folder/"parts/wall.png").write_bytes(png(quarters()))
+        beside = json.loads(json.dumps(g.root))
+        beside["buffers"][0]["uri"], beside["images"] = "parts/all%20of%20it.bin", [{"uri": "parts/wall.png"}]
+        rows, there = self.rows_of(json.dumps(beside).encode(), "beside.gltf")
+        np.testing.assert_array_equal(rows, plain)
+        self.assertEqual(there.report["pictures"], {"Wall": {"base": "wall.png"}})
+
+    def test_the_other_kinds_of_file(self):
+        """The same wall as .obj with its .mtl and picture, .ply and .stl."""
+        (self.folder/"wall.png").write_bytes(png(quarters()))
+        (self.folder/"wall.mtl").write_text("newmtl Wall\nKd 1 1 1\nmap_Kd wall.png\n")
+        obj = "mtllib wall.mtl\nv -1 0 0\nv 1 0 0\nv 1 2 0\nv -1 2 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nusemtl Wall\nf 1/1 2/2 3/3 4/4\n"
+        look = self.draw(self.stage(obj.encode(), name="wall.obj"), surface="rgb = coreGamma(base);")
+        for at, color in zip((UPPER_LEFT, UPPER_RIGHT, LOWER_LEFT, LOWER_RIGHT), quarters()[::63, ::63].reshape(-1, 3)):
+            np.testing.assert_allclose(look[at], color, atol=8)
+        ply = "ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\n" \
+              "element face 1\nproperty list uchar int vertex_indices\nend_header\n-1 0 0 250 10 10\n1 0 0 250 10 10\n1 0 2 250 10 10\n-1 0 2 250 10 10\n4 0 1 2 3\n"
+        middle = self.draw(self.stage(ply.encode(), name="wall.ply"))[48, 48]
+        self.assertGreater(middle[0], middle[1]+80)
+        p, *_, tri = wall()
+        p = p[:, [0, 2, 1]]*1000                         # millimetres with Z up
+        stl = b"made by a test".ljust(80)+struct.pack("<I", 2)+b"".join(struct.pack("<12fH", 0, -1, 0, *p[list(t)].ravel(), 0) for t in tri)
+        rows, made = self.rows_of(stl, "wall.stl")
+        self.assertEqual(made.report["size_m"], [2.0, 0.0, 2.0])
+        self.assertGreater(self.draw(self.stage(stl, name="wall.stl"))[48, 48].min(), 100)
+
+
 class Bring(Bench):
     """The whole way of `agent bring`, from a file to a sheet, a scene and a film of it."""
 

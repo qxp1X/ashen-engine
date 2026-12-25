@@ -97,6 +97,15 @@ def _bent(item):
     return item
 
 
+def bent(scene):
+    """The scene with every model from a file in its pose, bent once for all that ask."""
+    if not any(getattr(getattr(item.mesh, "rest", None), "paint", None) for item in scene.objects):
+        return scene
+    scene = copy(scene)
+    scene.objects = [_bent(item) if getattr(getattr(item.mesh, "rest", None), "paint", None) else item for item in scene.objects]
+    return scene
+
+
 def flatten(scene, shadows=True, local=False, optics=False):
     """Return (vertices, casters).
 
