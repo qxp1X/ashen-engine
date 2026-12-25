@@ -61,6 +61,7 @@ The check of frames, times and size before a movie is published is nirzaf's ([#2
 - Sculptures, their hair and their skin in OpenGL. Hair and skin have programs of their own, which are built only when a scene has some: *Sculpt on Linux, with programs of their own for hair and skin*, *Keep the light of a window from leaking round a neck*, *Keep eight people sculpted on Linux instead of three* and *Pack a shared vertex of a figure once, a third faster*
 - Figures and places from one picture, with limits for sizes, numbers, masks and links: *Turn a picture into a place a camera flies through, or a figure that walks, on Linux* and *Say on Linux what to do instead of a figure from pictures of several sides*
 - Films of a folder that keep up with it, and shots of one scene told apart by name: *Make a film of a folder of pictures on Linux, keep it up with its folder and tell shots of one scene apart*, *Name a damaged PNG in a folder of pictures before it becomes a place* and *Let as many pictures become places at once as memory holds*
+- Fonts that are damaged or ask for too much: *Keep broken font files from stopping or flooding titles and solid text, and test Czech marks*
 
 ### Sound and tools
 
@@ -96,6 +97,7 @@ Compared with embw_l0x's commit `aa6501ec`:
 | `linux/lib/studio/film.py` | New. Adds the encoder to the names of film pieces and to the record, keeps what `auto` chose while a film is drawn, and takes in `picture_film.py` |
 | `linux/lib/studio/picture_film.py` | New. What a folder of pictures may hold, how a film keeps up with it, shots by name, memory |
 | `linux/lib/studio/painting.py`, `linux/native/picture.cpp` | New. Cuts two functions out of `mac/metal/Picture.mm`, builds them, and does the same in NumPy without a compiler |
+| `linux/lib/studio/letters.py`, `linux/lib/studio/type_mesh.py` | A broken font file is left out and stops no title. One letter may ask for so many points and no more |
 | `linux/lib/studio/native.py` | New. Builds the libraries once, checks what goes in, keeps finished parts |
 | `linux/native/` | Headers of our own for `simd` and `dispatch`, threads, limits and the calls around `Cloth.cpp` and `Clay.cpp`, which are unchanged. `simd/simd.h` takes the place of nirzaf's |
 | `linux/lib/studio/ask.py` | New. Answers questions on Linux, with the descriptions and examples of `mac/studio/ask.py` |
@@ -103,7 +105,7 @@ Compared with embw_l0x's commit `aa6501ec`:
 | `linux/lib/studio/edit_log.py` | New. Compares a preview with the one before and writes the log |
 | `linux/lib/studio/speech.py` | New. Speech engines, approved voices and messages |
 | `linux/lib/studio/opengl.py`, `linux/lib/studio/quality.py` | Take the encoder from `export.py` and answers from `ask.py` and `advice.py`, say that sculptures and pictures draw here, and draw lighter sheets of figures without a graphics card |
-| `linux/tests/` | New: `ffmpeg_stand_in.py`, `test_blends.py`, `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_figures.py`, `test_flicker.py`, `test_help.py`, `test_media.py`, `test_model_files.py`, `test_movie_writer.py`, `test_native.py`, `test_picture_film.py`, `test_pictures.py`, `test_places.py`, `test_png_writers.py`, `test_speech.py`, `test_stream.py`. Changed: `test_encode.py`, `test_linux.py` |
+| `linux/tests/` | New: `ffmpeg_stand_in.py`, `test_blends.py`, `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_figures.py`, `test_flicker.py`, `test_fonts.py`, `test_help.py`, `test_media.py`, `test_model_files.py`, `test_movie_writer.py`, `test_native.py`, `test_picture_film.py`, `test_pictures.py`, `test_places.py`, `test_png_writers.py`, `test_speech.py`, `test_stream.py`. Changed: `test_encode.py`, `test_linux.py` |
 | `mac/studio/found.py`, `gltf.py`, `fbx.py`, `plain.py`, `model.py`, `models.py` | Limits for damaged and hostile files, notes about what is left out, `transmissionTexture` and tangents on Linux |
 | `mac/studio/paint.py` | Pictures are measured before they are opened and packed one after another. TGA, TIFF, BMP and WebP open in a fresh process. An `.fbx` file no longer gets pictures from folders that are not its own. Glass from a picture |
 | `mac/studio/flatten.py`, `bones.py` | Bodies arrive bent. Shared vertices are packed once. The layers of a place |

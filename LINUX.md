@@ -298,6 +298,8 @@ Edit `objects.type.text` in [Solid letters](examples/solid-letters.json). Capita
 
 The launcher installs pinned HarfBuzz Python bindings and Shapely. Solid letters use outline fonts from the same folders as titles. Fonts and line widths can differ from the Mac. For mixed writing directions, install FriBidi (`sudo apt install libfribidi0` on Debian or Ubuntu). Each line takes its direction from the first strong character. Numbers keep their reading order and the objects returned by `s.text(..., letters=True)` stay in source order. Without FriBidi, use separate objects for different directions. Set `bevel` to zero to reduce triangle count or keep thin strokes sharp.
 
+A damaged font file is passed over. A font whose letters ask for more points than any letter needs ends with a message.
+
 ## Quality
 
 Shots and agent scenes take `--quality standard`, `film` or `high`. Film is the default.

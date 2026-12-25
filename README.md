@@ -68,7 +68,7 @@ The choice of the card and the NVIDIA encoding of this fork have been tried on o
 | [Sculptures](SCULPTING.md) with skin and hair | `./run.sh agent sculpt smaug --start dragon`. It needs a [C++ compiler](LINUX.md#cloth-sculptures-and-hair) once |
 | [Figures and places from one picture](PICTURES.md) | `./run.sh agent bring PICTURE`. You draw round people and things yourself. [What differs](LINUX.md#figures-and-places-from-pictures) |
 | Films from a [folder of pictures](LINUX.md#a-film-from-a-folder-of-pictures) on Linux, which keep up with the folder | `./run.sh agent film FOLDER` |
-| Limits for damaged and hostile [model files](LINUX.md#import-a-model), pictures and sculptures, more kinds of pictures, and glass from a picture | Always on |
+| Limits for damaged and hostile [model files](LINUX.md#import-a-model), pictures, sculptures and fonts, more kinds of pictures, and glass from a picture | Always on |
 | Pictures on panels and models without a graphics card | Always on |
 | Clips trimmed on a phone, read as a player shows them | Always on |
 | Spoken lines in English and Czech | `ASHEN_SPEECH=piper` or `espeak`. You [install the speech program](LINUX.md#spoken-lines) yourself |
