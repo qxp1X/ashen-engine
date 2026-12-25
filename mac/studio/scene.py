@@ -1,4 +1,7 @@
-"""Data-only shots. No evaluation of user code or paths."""
+"""Data-only shots. No evaluation of user code or paths.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a renderer that cannot focus on a subject says so.
+"""
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import lru_cache
@@ -130,8 +133,14 @@ def check_axes(data):
 
 
 class Shot:
+    follows = False                              # whether the lens finds the subject of a camera by itself
+
     def __init__(self, data, ready=None):
         check(data)
+        if not self.follows:
+            for path,view in (("camera",data["camera"]),*((f"views.{k}",v) for k,v in data.get("views",{}).items())):
+                if "subject" in view:
+                    raise Problem(f"$.{path}.subject","This renderer cannot focus on a subject. Give focus in metres, or draw the scene with the Linux OpenGL launcher")
         check_axes(data)
         for name,view in data.get("views",{}).items():
             prefix = f"views.{name}."
@@ -267,6 +276,7 @@ class Shot:
         view = self.interval(time)[0]
         camera = dict(p["camera"] if view=="camera" else p["views"][view])
         scene.focus_m = camera.pop("focus",None)
+        camera.pop("subject",None)
         breathing = camera.pop("breathing",0)
         if breathing:
             distance = scene.focus_m or np.linalg.norm(np.subtract(camera["eye"],camera["target"]))

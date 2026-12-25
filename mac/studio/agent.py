@@ -191,6 +191,12 @@ def merge(data, patch):
     return updated
 
 
+def offered(backend=None):
+    """The actions of a backend, each with what it does there. What it only refuses is not among them."""
+    needs = {"film": "films", "bring": "models", "sculpt": "sculpts"}
+    return {k: (getattr(backend, "says", {}).get(k, words), fields) for k, (words, fields) in ACTIONS.items() if not backend or k not in needs or getattr(backend, needs[k], False)}
+
+
 def inputs(action, script=False, local=False, *, backend=None):
     if action in ("guide", "schema", "capabilities"):
         return record({})
@@ -258,7 +264,7 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
         if "model" in params or what.lower().endswith(models.KINDS) or what in models.names():
             if params.get("kind"): raise Problem("kind", "Only pictures need a kind")
             return models.advance(what, params.get("set"), params.get("height"), way)
-        if backend and not backend.pictures: raise Problem("picture", "Bring pictures in with the Linux OpenGL launcher or on a Mac. This backend draws models from files but no figures or places made of a picture")
+        if backend and not backend.pictures: raise Problem("picture", "Bring pictures in with the Linux OpenGL launcher or on a Mac. This backend draws models from files but no figures made of a picture")
         from .figures import advance
         return advance(params["picture"], params.get("set"), params.get("kind"), params.get("height"), way, params.get("near"))
     if action == "sculpt":
@@ -382,7 +388,7 @@ def serve(*, backend=None):
                     reply["error"] = {"code": -32600, "message": "Initialize the session first"}
                 elif method == "tools/list":
                     reply["result"] = {"tools": [{"name": "ashen_"+k, "description": v[0],
-                                                  "inputSchema": inputs(k, backend=backend)} for k,v in ACTIONS.items()]}
+                                                  "inputSchema": inputs(k, backend=backend)} for k,v in offered(backend).items()]}
                 elif method == "tools/call" and isinstance(params, dict):
                     reply["result"] = tool_result(params.get("name"), params.get("arguments", {}), backend=backend)
                 else:
@@ -396,7 +402,7 @@ def direct_request(argv, *, backend=None):
     """One data-only request per process, with the same validation as MCP."""
     if argv[0] == "describe":
         if len(argv) == 1:
-            return {"actions": {name: entry[0] for name,entry in ACTIONS.items()},
+            return {"actions": {name: entry[0] for name,entry in offered(backend).items()},
                     "sections":list(SECTIONS),"examples":list(BUILTINS),
                     "example": {"action":"preview", "scene":"start"}}
         if len(argv) not in (2,3) or (argv[1] not in ACTIONS and argv[1] not in SECTIONS):
@@ -412,7 +418,7 @@ def direct_request(argv, *, backend=None):
             return {"path":"objects.ID.person", "schema":fields,"animatable":list(PERFORMANCE)}
         if name in SECTIONS:
             return {"section":name,"schema":fields}
-        return {"description":ACTIONS[name][0],
+        return {"description":offered(backend).get(name, ACTIONS[name])[0],
                 "schema":record({"action":choice(name), **fields["properties"]},
                                 "action", *fields["required"])}
     if len(argv) != 1:

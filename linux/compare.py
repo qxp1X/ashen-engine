@@ -2,6 +2,7 @@
 
 Wraps the Mac fork's compare.py (adapted from Ashen Bridge rc6 compare.py,
 copyright 2026 Nick, Apache-2.0) and accepts OpenGL receipts from linux/bridge.py.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: says why a take without PNGs cannot be compared.
 """
 import importlib.util
 import json
@@ -30,6 +31,8 @@ def read(folder, pins):
             or receipt["pins_sha256"] != PINS or not receipt["device"]
             or sorted(receipt["resources"]) != sorted(inputs())):
         raise ValueError(f"Unverified OpenGL render or mismatched settings in {folder}.")
+    if receipt.get("pngs") is False:
+        raise ValueError(f"{folder} was made with --no-pngs. The comparison shows PNGs, so render it without that option.")
     indices = frame_plan(receipt["mode"], receipt["fps"])
     rows = receipt["frames"]
     names = [f"F{i:03}.png" for i in indices]

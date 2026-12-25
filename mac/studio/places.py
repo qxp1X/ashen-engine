@@ -3,7 +3,9 @@
     ./run.sh agent bring street.jpg
 
 The same command does every step, and each answer has the same fields as a figure's: `look`, `do`, `next`, `change`
-and `ready`. The engine reads the camera, the floor and the things by itself. An agent only points at what it got wrong."""
+and `ready`. The engine reads the camera, the floor and the things by itself. An agent only points at what it got wrong.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a place stops with words where it cannot be drawn."""
 import json
 from pathlib import Path
 import re
@@ -13,6 +15,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 from scipy.ndimage import binary_opening, gaussian_filter as blur
 
+from .paint import MAC
 from .place import rounded, DOES, FINE, MOVES, Lens, Place, Room, _ready, notice, ready, stamp
 from .schema import Problem
 
@@ -216,6 +219,11 @@ def views(name, place):
 
 
 # ---- the one command --------------------------------------------------------------------------------------
+def drawn():
+    """Only the Mac's renderer draws a place right. Any other would stand a grey panel there without a word."""
+    if not MAC: raise Problem("place", "A whole scene as a place needs a Mac. If one person, animal or thing in the picture matters, bring it in with kind person, animal or thing and it becomes a figure. To show the picture itself use shape picture")
+
+
 def names(): return sorted({p.parent.name for home in (HOME, SHIPPED) for p in home.glob("*/reading.json")})
 
 
@@ -229,6 +237,7 @@ def folder(name):
 
 def load(name):
     """A place by its name, ready for a scene."""
+    drawn()
     here = folder(name)
     if here.parent == SHIPPED: mine = HOME/name; mine.mkdir(parents=True, exist_ok=True); [shutil.copyfile(p, mine/p.name) for p in here.iterdir() if p.is_file()]; here = mine
     return ready(here)
@@ -241,7 +250,7 @@ def keep(here, reading):
 
 def advance(source, change=None, way="cli", ask=None, fresh=None, near=None):
     """One step further with a picture as a place. `fresh` is the picture when it was just passed."""
-    name = source; here = HOME/name
+    drawn(); name = source; here = HOME/name
     if any(p.is_symlink() for p in (HOME, HOME.parent, here)): raise Problem("place", "Use a local, unlinked takes/places directory")
     if fresh is not None:
         im = fresh.convert("RGB"); im.thumbnail((MOST, MOST), Image.LANCZOS); here.mkdir(parents=True, exist_ok=True); old = here/"picture.png"
