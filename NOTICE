@@ -4,3 +4,15 @@ Copyright 2026 embw_l0x
 An independent adaptation of Ashen Engine, copyright 2026 Nick. Ashen Engine was created and directed by Nick, with AI-assisted development. His notices are in Ashen Core/NOTICE and Ashen Bridge/NOTICE, and his artwork has its own terms in the NOTICES.md beside each.
 
 The work of nirzaf (https://github.com/nirzaf) and qxp1X (https://github.com/qxp1X) on the Linux version is copyright of its authors.
+
+----------------------------------------------------------------------
+
+Additions of the unofficial fork qxp1X/ashen-engine for Linux and WSL2
+https://github.com/qxp1X/ashen-engine
+Copyright 2026 qxp1X
+
+Everything above this line is the notice of embw_l0x's version and is unchanged. This fork is based on that version at commit aa6501ec0b1c18a9a848bea27ff0da1689f4f11f. It is not affiliated with Nick, embw_l0x or nirzaf, and none of them endorses it.
+
+What qxp1X added is under the Apache License 2.0, without warranty. It covers only qxp1X's own work and does not change the terms of anybody else's. Files of others that this fork changed say "Modified ... by qxp1X" near the top. The additions are the choice of the graphics card, also through WSL2, movie encoding on NVIDIA cards, Bridge movies without PNGs, sculptures, figures, places and films from pictures on Linux, limits for files from elsewhere, spoken lines, the edit log and the measure of flicker. LINUX-PORT.md in the repository lists them with the files they changed.
+
+linux/lib/media.py contains work of nirzaf (M.F.M Fazrin) from pull requests 39 and 40 of https://github.com/embwl0x/ashen-engine, taken before they were merged there. It remains copyright of its author.
