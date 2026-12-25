@@ -67,6 +67,8 @@ def fitted(scene):
 def posed(mesh):
     """Apply shape deltas, then skin the vertices and inverse-transpose their normals."""
     out = copy(mesh.rest)
+    if hasattr(mesh, "alive"):
+        out.alive = mesh.alive  # a layer of a place keeps the light of its picture
     p, n = out.positions.copy(), out.normals.copy()
     for start, size, weight in mesh.amounts:
         changes = mesh.shapes[start:start+size]

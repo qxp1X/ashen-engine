@@ -1757,3 +1757,34 @@ Connections: {
         np.testing.assert_allclose(result.positions, [[1,2,0]])
         np.testing.assert_allclose(result.normals, np.array([[-1,2,0]])/np.sqrt(5), atol=1e-6)
         np.testing.assert_array_equal(rest.positions, [[1,0,0]])
+
+    def test_moving_place_keeps_the_light_of_its_picture(self):
+        """A place comes from a Mac, so this one is written by hand: a wall that sways."""
+        from ashen_core import deform
+        from studio import place, places
+        from studio.direct import Stage
+        from studio.flatten import flatten
+        here = self.folder/"places/wall"
+        here.mkdir(parents=True)
+        picture = Image.new("RGB", (16,9), (60,130,200))
+        for name in ("picture.png", "layer-wall.png"):
+            picture.save(here/name)
+        reading = dict(fov=40, horizon=4, eye=1, floor=[[0,8]], backdrop=4, things={})
+        (here/"reading.json").write_text(json.dumps(reading))
+        sway = np.zeros(4, place.LOOK)
+        sway["at"], sway["p"] = range(4), [.2,0,0]
+        np.savez(here/"built.npz", **{"wall.p": np.array([[-4,4,-2],[4,4,-2],[4,4,4],[-4,4,4]], "f4"),
+                 "wall.uv": np.array([[0,1],[1,1],[1,0],[0,0]], "f4"), "wall.f": np.array([0,1,2,0,2,3], "u4"), "wall.w": sway})
+        layer = dict(name="wall", part=None, waves=[[0,4,1.,0.]])
+        (here/"built.json").write_text(json.dumps({"margin": 0, "layers": [layer], "from": place.stamp(reading)}))
+        rows = []
+        with patch.object(places, "HOME", here.parent):
+            for life in (1, 0):                  # the still layer marks the mesh that both share, so it comes last
+                stage = Stage(1, 2)
+                stage.place("wall", life=life)
+                rows.append(flatten(deform.pose_scene(stage.scene), False, optics=True)[0])
+        alive, still = rows
+        np.testing.assert_allclose(alive[:, 0]-still[:, 0], .2*np.sin(1), atol=1e-6)
+        # Kind -8 tells the shader to show the picture as it is.
+        np.testing.assert_array_equal(still[:, 11], -8)
+        np.testing.assert_array_equal(alive[:, 11], -8)
