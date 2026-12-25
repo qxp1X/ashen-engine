@@ -206,4 +206,4 @@ What works well:
 
 ## Where they are kept
 
-Figures are saved in `takes/figures/NAME` and places in `takes/places/NAME`. Another picture with the same file name gets its own figure, such as `fox-2`. Bring in pictures you have the right to use.
+Figures are saved in `takes/figures/NAME` and places in `takes/places/NAME`. Another picture with the same file name gets its own figure or place, such as `fox-2`, and the answer names it. The same picture again goes on with the one it has. Bring in pictures you have the right to use.

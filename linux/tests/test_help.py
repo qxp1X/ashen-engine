@@ -591,6 +591,12 @@ class Errors(unittest.TestCase):
             done = launch("render", "start")
             self.assertEqual(done.returncode, 2)
             self.assertIn("./run.sh agent render start", done.stderr)
+            done = launch("preview", "start", "--at", "2")          # Bridge has a preview of its own
+            self.assertEqual(done.returncode, 2)
+            self.assertIn("./run.sh agent preview start --at 2", done.stderr)
+            for mistake in (("preview", "--fps", "7"), ("still", "start")):
+                done = launch(*mistake)
+                self.assertEqual((done.returncode, "run.sh agent" in done.stderr), (2, False), mistake)
 
 
 if __name__ == "__main__":

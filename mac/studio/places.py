@@ -6,7 +6,9 @@ The same command does every step, and each answer has the same fields as a figur
 and `ready`. The engine reads the camera, the floor and the things by itself. An agent only points at what it got wrong.
 
 Modified 2026-12-25 by qxp1X, unofficial Linux work: every number of a reading is looked at before anything is made
-of it, and where nothing finds people and things by itself the answer says so."""
+of it, where nothing finds people and things by itself the answer says so, and another picture of the same name
+gets a place of its own."""
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import re
@@ -16,7 +18,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 from scipy.ndimage import binary_opening, gaussian_filter as blur
 
-from .figures import number, opened, unlinked
+from .figures import begun, number, opened, unlinked
 from .paint import MAC
 from .place import rounded, streaks, DOES, FINE, MOVES, Lens, Place, Room, _ready, missing, notice, ready, stamp
 from .schema import Problem
@@ -226,21 +228,71 @@ def whole(file):
     im = opened(Path(file), not MAC).convert("RGB"); im.thumbnail((MOST, MOST), Image.LANCZOS); return im
 
 
+@contextmanager
+def alone():
+    """One process at a time gives a picture its name. Those of a film start together, and two pictures can be called alike."""
+    import fcntl, os
+    if any(p.is_symlink() for p in (HOME, HOME.parent)): raise Problem("place", "Use a local, unlinked takes/places directory")
+    HOME.mkdir(parents=True, exist_ok=True); lock = os.open(HOME, os.O_RDONLY)
+    try:
+        try: fcntl.flock(lock, fcntl.LOCK_EX)
+        except OSError: pass                                            # a disk without locks
+        yield
+    finally: os.close(lock)
+
+
+def own(im, name):
+    """The name under which a picture is kept: that of the place it has already, or a free one. Another picture of the same name keeps its place."""
+    def same(file):
+        try:
+            with begun(file, ("PNG",)) as one:
+                if one.size != im.size: return False
+            return np.asarray(opened(file, True).convert("RGB")).tobytes() == np.asarray(im).tobytes()
+        except Problem: raise
+        except Exception: return False
+    free = None
+    for n in (name, *(f"{name[:36]}-{k}" for k in range(2, 3+sum(1 for _ in HOME.iterdir())))):
+        unlinked(HOME/n); here = HOME/n if (HOME/n).is_dir() else SHIPPED/n
+        if not any((here/k).is_file() for k in ("picture.png", "reading.json")): free = free or n
+        elif same(here/"picture.png"): return n
+    return free
+
+
+def put(im, name):
+    """A picture in its place: the folder it got, and what was in there before. The one that ships with Ashen comes with all that is known of it."""
+    with alone():
+        name = own(im, name); here = HOME/name; old = {".", *(p.name for p in here.iterdir())} if here.is_dir() else set()
+        ours = [] if here.is_dir() or not (SHIPPED/name).is_dir() else [p for p in (SHIPPED/name).iterdir() if p.is_file()]
+        here.mkdir(exist_ok=True); [shutil.copyfile(p, here/p.name) for p in ours]
+        if not (here/"picture.png").is_file(): new = here/".picture.png"; im.save(new); new.replace(here/"picture.png")
+    return here, old
+
+
+@contextmanager
+def trial(here, old):
+    """While a place gets its first reading. If that is refused, what came with it goes, and what was there before stays."""
+    try: yield
+    except BaseException:
+        with alone():
+            if old is not None and not (here/"reading.json").is_file():
+                for p in here.iterdir(): p.name in old or p.unlink()
+                if "." not in old: here.rmdir()
+        raise
+
+
 def take(file):
     """The place of a picture that a film uses, read and put right by the engine alone. The one an agent worked on is kept."""
-    im = whole(file); base = re.sub(r"[^a-z0-9_-]+", "-", Path(file).stem.lower()).strip("-_")[:40].strip("-_") or "picture"; name, n = base, 1; same = lambda p: np.asarray(opened(p, True).convert("RGB")).tobytes() == np.asarray(im).tobytes()
-    if any(p.is_symlink() for p in (HOME, HOME.parent)): raise Problem("place", "Use a local, unlinked takes/places directory")
-    while unlinked(HOME/name) or (HOME/name/"picture.png").is_file() and not same(HOME/name/"picture.png"): n += 1; name = f"{base[:36]}-{n}"
-    here = HOME/name; here.mkdir(parents=True, exist_ok=True)
-    if not (here/"picture.png").is_file(): im.save(here/"picture.png")
+    im = whole(file); base = re.sub(r"[^a-z0-9_-]+", "-", Path(file).stem.lower()).strip("-_")[:40].strip("-_") or "picture"
+    here, old = put(im, base)
     if not (here/"reading.json").is_file():
-        rgb = np.asarray(im, float)/255; reading = draft(rgb, here); place = Place(reading, here)
-        for _ in range(3):
-            fix = {}; [fix.update(q) for _, q in checks(place)]
-            if not fix: break
-            place = Place(edit(reading, fix, im.size), here)
-        keep(here, reading)
-    kept(here); ready(here); return name
+        with trial(here, old):
+            rgb = np.asarray(im, float)/255; reading = draft(rgb, here); place = Place(reading, here)
+            for _ in range(3):
+                fix = {}; [fix.update(q) for _, q in checks(place)]
+                if not fix: break
+                place = Place(edit(reading, fix, im.size), here)
+            keep(here, reading)
+    kept(here); ready(here); return here.name
 
 
 def shot(name, camera=None, seconds=None, aspect=None):
@@ -378,18 +430,25 @@ def keep(here, reading):
     text = json.dumps({k: v for k, v in reading.items() if k != "things"}, separators=(", ", ": "))[:-1]+",\n \"things\": {\n"+",\n".join(f"  {json.dumps(n)}: {json.dumps(q)}" for n, q in reading["things"].items())+"\n }}\n"; new = here/".reading.json"; new.write_text(text); os.replace(new, here/"reading.json")
 
 
+def dots(im):
+    """The dots of a picture from 0 to 1, if there is something to see in it."""
+    rgb = np.asarray(im, float)/255
+    if min(rgb.shape[:2]) < 64 or np.ptp(blur(rgb[::4, ::4], (2, 2, 0)), axis=(0, 1)).max() < .04: raise Problem("picture", "There is nothing to see in this picture. Use one at least 600 pixels wide")
+    return rgb
+
+
 def advance(source, change=None, way="cli", ask=None, fresh=None, near=None):
     """One step further with a picture as a place. `fresh` is the picture when it was just passed."""
-    name = source; here = HOME/name
+    name = source; here = HOME/name; old = None
     if any(p.is_symlink() for p in (HOME, HOME.parent, here)): raise Problem("place", "Use a local, unlinked takes/places directory")
     unlinked(here)
     if fresh is not None:
-        im = fresh.convert("RGB"); im.thumbnail((MOST, MOST), Image.LANCZOS); here.mkdir(parents=True, exist_ok=True); old = here/"picture.png"
-        if not old.is_file() or np.asarray(Image.open(old).convert("RGB")).tobytes() != np.asarray(im).tobytes(): im.save(old); (here/"reading.json").unlink(missing_ok=True)
+        im = fresh.convert("RGB"); im.thumbnail((MOST, MOST), Image.LANCZOS); dots(im); here, old = put(im, name); name = here.name
     elif not (here/"reading.json").is_file(): shipped = folder(name); here.mkdir(parents=True, exist_ok=True); [shutil.copyfile(p, here/p.name) for p in shipped.iterdir() if p.is_file()]
-    rgb = np.asarray(opened(here/"picture.png", True).convert("RGB"), float)/255; h, w = rgb.shape[:2]; new = not (here/"reading.json").is_file(); say = lambda **q: ask("bring", picture=name, **q); sheet = here/"sheet.png"
-    if min(h, w) < 64 or np.ptp(blur(rgb[::4, ::4], (2, 2, 0)), axis=(0, 1)).max() < .04: raise Problem("picture", "There is nothing to see in this picture. Use one at least 600 pixels wide")
-    reading = draft(rgb, here) if new else json.loads((here/"reading.json").read_text()); reading = edit(reading, change or {}, (w, h)); sane(reading, (w, h)); place = Place(reading, here); keep(here, reading); things = place.things; first = next(iter(things), None)
+    rgb = dots(opened(here/"picture.png", True).convert("RGB")); h, w = rgb.shape[:2]; new = not (here/"reading.json").is_file(); say = lambda **q: ask("bring", picture=name, **q); sheet = here/"sheet.png"
+    with trial(here, old):
+        reading = draft(rgb, here) if new else json.loads((here/"reading.json").read_text()); reading = edit(reading, change or {}, (w, h)); sane(reading, (w, h)); place = Place(reading, here); keep(here, reading)
+    things = place.things; first = next(iter(things), None)
     soft = f" It is only {w} by {h} pixels, so it will look soft up close. A larger picture makes it sharper." if max(h, w) < 1000 else ""
     if missing(): soft += f" What was hidden is filled in with soft colors only. {missing()}"
     answer = dict(place=name, look=str(sheet), view={k: reading[k] for k in VIEW if k in reading}, things={n: dict(away=round(t.away, 2), **({} if t.cut else {"tall": round(t.tall, 2)}), foot=[round(v) for v in t.foot], does=t.q.get("does", [])) for n, t in things.items()})

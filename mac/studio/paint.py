@@ -116,9 +116,7 @@ def pixels(source, notes, name):
             budget.spend(dots=im.size[0]*im.size[1])
             budget.need(10*im.size[0]*im.size[1])           # the most that any use of it takes below
             if im.mode.startswith("I;16") or im.mode == "I":
-                im.load()
-                deep = max(np.asarray(im.crop((0, some.start, im.size[0], some.stop))).max() for some in strips(im.size[1], im.size[0])) > 255
-                out = rows(im, lambda some: np.clip(np.asarray(some).astype("f4")/(257 if deep else 1)+.5, 0, 255).astype("u1"), 1)
+                out = eight_bit(im)
                 if max(im.size) > MOST:
                     small = Image.fromarray(out[..., 0])
                     small.thumbnail((MOST, MOST), Image.BOX)
@@ -138,6 +136,13 @@ def pixels(source, notes, name):
     except Exception:
         notes.append(f"{name} could not be read and is left out")
         return None
+
+
+def eight_bit(im):
+    """An opened picture with one channel of 16 bits as rows of 8-bit L. Pillow's own way cuts everything above 255 to white."""
+    im.load()
+    deep = max(np.asarray(im.crop((0, some.start, im.size[0], some.stop))).max() for some in strips(im.size[1], im.size[0])) > 255
+    return rows(im, lambda some: np.clip(np.asarray(some).astype("f4")/(257 if deep else 1)+.5, 0, 255).astype("u1"), 1)
 
 
 def strips(n, wide):

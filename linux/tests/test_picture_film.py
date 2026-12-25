@@ -225,6 +225,35 @@ class Folder(Bench):
         self.assertEqual([Path(s["scene"]).name for q in ("Our-trip", "Our-trip-2") for s in self.listed(q)["shots"]], ["1.png", "2.png"])
 
 
+class Places(Bench):
+    def test_a_film_keeps_the_places_of_its_own_pictures(self):
+        """Whatever other picture of that name comes later: by bring, from a second folder, or in the file itself."""
+        from studio import agent, figures
+        from studio.opengl import OpenGLStudio
+        change = patch.object(figures, "HOME", self.folder/"figures")
+        change.start()
+        self.addCleanup(change.stop)
+        again = lambda file: (self.film.alive.__defaults__[0].clear(), self.film.alive(file))[1]     # as a new process asks
+        seen = lambda name: Image.open(self.places.HOME/name/"picture.png").convert("RGB").getpixel((5, 5))
+        mine = self.save("1.png", checks(RED))
+        self.assertEqual(again(mine), "1")
+        first, more = seen("1"), self.folder/"more"
+        more.mkdir()
+        checks(GREEN).save(more/"1.png")
+        bring = lambda **q: agent.run("bring", dict(q, kind="place"), backend=OpenGLStudio(), local=True)["place"]
+        self.assertEqual(bring(picture=str(more/"1.png"), set={"horizon": 77}), "1-2")
+        self.assertEqual((again(mine), seen("1"), again(more/"1.png")), ("1", first, "1-2"))         # a film takes what was put right by hand
+        self.assertEqual(json.loads((self.places.HOME/"1-2/reading.json").read_text())["horizon"], 77)
+        mine.write_bytes(self.save("other.png", checks(BLUE)).read_bytes())                          # the picture in the folder changed
+        self.assertEqual((again(mine), seen("1"), again(more/"1.png")), ("1-3", first, "1-2"))
+
+    def test_two_pictures_called_alike_do_not_become_places_at_once(self):
+        self.save("1.png", checks(RED))
+        self.save("1.webp", checks(RED), lossless=True)
+        self.save("2.png", checks(RED))
+        self.assertEqual([[p.name for p in some] for some in self.own.rounds(sorted(self.photos.iterdir()), 1 << 40)], [["1.png"], ["1.webp", "2.png"]])
+
+
 class ByName(Bench):
     """One shot of a film changed by the name that the answers show."""
 

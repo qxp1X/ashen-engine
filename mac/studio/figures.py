@@ -9,7 +9,7 @@ The engine drafts the joints, measures how wide each limb is and works out what 
 front. An agent only says where a joint is when the draft has it wrong.
 
 Modified 2026-12-25 by qxp1X, unofficial Linux work: a picture is measured before it is opened, points have to
-be near it, and the sheet is lighter where no graphics card draws it."""
+be near it, the sheet is lighter where no graphics card draws it, and 16 bits of grey are read as they look."""
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import json
@@ -24,7 +24,7 @@ from scipy.ndimage import binary_dilation, binary_erosion, binary_opening, dista
 from scipy.spatial import cKDTree
 
 from .bring import bring, cut_out, part_from
-from .paint import MAC, OPENS, WHOLE
+from .paint import MAC, OPENS, WHOLE, eight_bit
 from .schema import Problem
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -386,7 +386,9 @@ def opened(path, sent=False):
             w, h = im.size
             if w*h > WHOLE: k = next((k for k in (2, 4) if w*h <= WHOLE*k*k), 8); im.draft("RGB", (w//k, h//k))        # a JPEG can be opened at a part of its size
             if im.size[0]*im.size[1] <= WHOLE:
-                im = ImageOps.exif_transpose(im).convert("RGBA")
+                im = ImageOps.exif_transpose(im)
+                if im.mode.startswith("I;16") or im.mode == "I": im = Image.fromarray(eight_bit(im)[..., 0])
+                im = im.convert("RGBA")
                 if not MAC and im.size[0]*im.size[1] > 1 << 24: im.thumbnail((4096, 4096), Image.LANCZOS)      # what follows takes a hundred bytes a dot
                 return im
             many = f"{w:,} by {h:,}"

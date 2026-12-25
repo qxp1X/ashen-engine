@@ -97,11 +97,13 @@ def whole(file):
 
 def rounds(files, room):
     """The pictures in groups, each as many as this many bytes hold while they become places. One of 1920 by 1080 dots
-    takes 1.1 GB, one of 2000 by 2000 2.2 GB."""
+    takes 1.1 GB, one of 2000 by 2000 2.2 GB. Two that are called alike go one after the other: they may be the same picture
+    twice, and then they share a place."""
     groups, taken = [], 0
     for file in files:
         takes = 200_000_000+500*whole(file)
-        if not groups or taken+takes > room:
+        alike = groups and Path(file).stem.lower() in [Path(p).stem.lower() for p in groups[-1]]
+        if not groups or alike or taken+takes > room:
             groups.append([])
             taken = 0
         groups[-1].append(file)
