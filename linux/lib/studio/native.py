@@ -90,23 +90,23 @@ def digest(*parts):
 
 
 @cache
-def source():
-    return digest(platform.machine(), platform.libc_ver(), *FLAGS, *(hashlib.sha256(p.read_bytes()).hexdigest() for p in READ[1:]))
+def source(read=READ[1:]):
+    return digest(platform.machine(), platform.libc_ver(), *FLAGS, *(hashlib.sha256(p.read_bytes()).hexdigest() for p in read))
 
 
-def named(command):
+def named(command, name="ashen", read=READ[1:]):
     """The library that this compiler makes of these sources."""
     tool = Path(shutil.which(command[0])).resolve()
     s = tool.stat()
-    return f"ashen-{source()}-{digest(*command, tool, s.st_size, s.st_mtime_ns)}.so"
+    return f"{name}-{source(read)}-{digest(*command, tool, s.st_size, s.st_mtime_ns)}.so"
 
 
-def compile(command, target):
+def compile(command, target, made=MADE):
     """Write a library beside its place and move it there whole. Returns what went wrong, or nothing."""
     number, new = tempfile.mkstemp(dir=target.parent, prefix="new-", suffix=".so")
     os.close(number)
     try:
-        run = subprocess.run([*command, *FLAGS, f"-I{ROOT/'linux/native'}", *map(str, MADE), f"-Wl,--version-script={ROOT/'linux/native/exports.map'}", "-o", new],
+        run = subprocess.run([*command, *FLAGS, f"-I{ROOT/'linux/native'}", *map(str, made), f"-Wl,--version-script={ROOT/'linux/native/exports.map'}", "-o", new],
                              stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")
         if run.returncode:
             return run.stderr.strip()[-1500:] or f"it ended with {run.returncode}"
@@ -118,17 +118,18 @@ def compile(command, target):
         Path(new).unlink(missing_ok=True)
 
 
-def build():
-    """The path of the library, compiled if it is not there yet. Processes that ask at once wait for the first."""
+def build(name="ashen", made=MADE, read=READ[1:]):
+    """The path of the library, compiled if it is not there yet. Processes that ask at once wait for the first.
+    painting.py builds another one from the files it has `made` and `read`."""
     folder, found = home("native"), compilers()
     if not found:                                                       # a library that was built while there was a compiler still fits
-        for path in sorted(folder.glob(f"ashen-{source()}-*.so")):
+        for path in sorted(folder.glob(f"{name}-{source(read)}-*.so")):
             if private(path):
                 return path
         raise RuntimeError(MISSING)
     wrong = []
     for command in found:
-        path = folder/named(command)
+        path = folder/named(command, name, read)
         if private(path):
             return path
         with open(folder/"lock", "w") as lock:
@@ -138,7 +139,7 @@ def build():
                 pass
             if private(path):
                 return path
-            said = compile(command, path)
+            said = compile(command, path, made)
         if not said:
             return path
         wrong.append(f"{shlex.join(command)}: {said}")
