@@ -1,7 +1,7 @@
 """Local CLI and MCP tools share one operation table and error format.
 
 Modified 2026-12-25 by qxp1X, unofficial Linux work: a backend can sculpt, and pictures to match come from the command line.
-A backend may answer questions itself."""
+A backend may answer questions itself and add the next step to an error."""
 import argparse
 import base64
 from hashlib import sha256
@@ -369,7 +369,7 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
     return out
 
 
-def failure(exc):
+def failure(exc, backend=None):
     result = {"error": type(exc).__name__, "path": getattr(exc, "path", "$"), "message": str(exc)[:3000]}
     for frame in reversed(traceback.extract_tb(exc.__traceback__)):
         if frame.filename.endswith(".py") and Path(frame.filename).parent != Path(__file__).parent:
@@ -379,7 +379,7 @@ def failure(exc):
                 if used and used[1] in methods() and isinstance(exc,(TypeError,ValueError)):
                     result["use"] = {k:v for k,v in method(used[1]).items() if k in ("call","example")}
                 break
-    return result
+    return backend.advise(exc, result) if hasattr(backend, "advise") else result
 
 
 def tool_result(name, args, *, backend=None):
@@ -399,7 +399,7 @@ def tool_result(name, args, *, backend=None):
                                 "data": base64.b64encode(buf.getvalue()).decode()})
         return {"content": content, "isError": False}
     except Exception as exc:
-        return {"content": [{"type": "text", "text": json.dumps(failure(exc))}], "isError": True}
+        return {"content": [{"type": "text", "text": json.dumps(failure(exc, backend))}], "isError": True}
 
 
 def serve(*, backend=None):
@@ -492,7 +492,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         try:
             result = direct_request(argv, backend=backend)
         except Exception as exc:
-            print(json.dumps(failure(exc),separators=(",", ":")))
+            print(json.dumps(failure(exc, backend),separators=(",", ":")))
             return 1
         if "asked" in result and hasattr(backend, "spoken") and sys.stdout.isatty():
             print(backend.spoken(result))
@@ -620,5 +620,5 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         print(json.dumps(result, separators=(",", ":")))
         return 0
     except Exception as exc:
-        print(json.dumps(failure(exc)))
+        print(json.dumps(failure(exc, backend)))
         return 1

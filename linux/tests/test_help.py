@@ -1,4 +1,4 @@
-"""Checks for questions in plain words, ./run.sh agent describe "how do I ...".
+"""Checks for questions in plain words, ./run.sh agent describe "how do I ...", and for errors that name the next step.
 
 Every line that can be an answer is held to the program: it is read and checked, and nothing is drawn.
 
@@ -6,6 +6,7 @@ Added 2026-12-25 by qxp1X, unofficial Linux work.
 """
 import ast
 from contextlib import redirect_stderr, redirect_stdout
+from importlib import import_module
 import io
 import json
 from pathlib import Path
@@ -474,6 +475,118 @@ class Exact(unittest.TestCase):
         self.assertEqual(said(new[4]), json.loads(run(["describe", "render", "fps"])[1]))
         self.assertTrue(said(new[5])["call"].startswith("s.add("))
         self.assertTrue(new[6]["isError"] and new[9]["isError"] and old[3]["isError"])
+        self.assertEqual({k: v for k, v in said(new[8]).items() if k != "do"}, said(old[8]))
+        self.assertIn("fov was 400", said(new[8])["do"])
+
+
+class Errors(unittest.TestCase):
+    """The fields stay as they were, and `do` has the next step."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name).resolve()
+
+    def fails(self, *argv, script=False):
+        (status, new), (_, old) = (run(argv, script=script, on=on) for on in (ONE, Plain(ONE)))
+        new, old = json.loads(new), json.loads(old)
+        self.assertEqual(status, 1)
+        self.assertEqual({k: new[k] for k in old}, old)
+        self.assertEqual(list(new)[:3], ["error", "path", "message"])
+        return new
+
+    def shot(self, body, top=""):
+        file = self.folder/"mine.py"
+        file.write_text(f"{top}def build(s, t):\n    {body}\n")
+        return self.fails(file, "inspect", script=True)
+
+    def test_a_call_that_does_not_exist(self):
+        for body, near in (("s.lampp((0, 0, 1))", "Closest is s.lamp("), ("s.sphere((0, 0, 1))", 's.add("sphere"'), ("s.sun(power=3)", "s.light("), ("s.zzzz()", "It has camera")):
+            said = self.shot(body)
+            self.assertIn(near, said["message"])
+            self.assertIn(f"mine.py, line 2: {body}", said["where"])
+        self.assertIn('s.add("sphere"', asked("s.sphere")[1]["message"])
+
+    def test_mistakes_in_a_shot(self):
+        for body, said in (('s.add("spher")', "Did you mean sphere?"), ('s.add("person")', "Use s.person("), ("import no_such_module", "beside it"),
+                           ('s.add("box", name="a"); s.add("box", name="a")', "name of its own")):
+            self.assertIn(said, self.shot(body)["do"])
+        self.assertIn("line 1", self.shot("pass", "def broken(:\n")["where"])
+        said = self.shot("look(s)", "def look(s):\n    s.person(height=9)\n\n\n")
+        self.assertIn("mine.py, line 2: s.person(height=9)", said["where"], "also inside a helper")
+        self.assertIn("height was 9. It takes a number from 1.35 to 2.25", said["do"])
+        self.assertNotIn("do", self.shot("x = 1/0"), "a mistake in their own code keeps its reason")
+        (self.folder/"none.py").write_text("x = 1\n")
+        self.assertIn("def build(s, t)", self.fails(self.folder/"none.py", script=True)["do"])
+
+    def test_an_option_at_the_wrong_command(self):
+        for argv, said in ((["preview", "start", "--codec", "hevc"], "belongs to render"), (["preview", "start", "--codec", "hevc"], "./run.sh agent render start --codec hevc"),
+                           (["render", "start", "--encoder", "auto"], "ASHEN_ENCODER=auto"), (["render", "start", "--png-level", "1"], "Bridge"),
+                           (["render", "start", "--sampels", "1"], "--samples"), (["preview", "start", "--scale", "native"], "MetalFX"),
+                           (["preview", "start", "--focus", "auto"], '"focus":"auto"'), (["render", "start", "--fps", "25"], '"fps": 25'), (["frame", "start"], "--subject orb")):
+            self.assertIn(said, self.fails(*argv)["do"])
+        self.assertNotIn("Did you mean", self.fails("render", "start", "--frames", "10")["do"])
+
+    def test_the_bridge_options_are_real(self):
+        from studio import advice
+        code = (ROOT/"linux/bridge.py").read_text()
+        for option in advice.BRIDGE:
+            self.assertIn(f'"--{option}"', code)
+
+    def test_names_that_are_not_there(self):
+        for argv, said in ((["preview", "hallo"], "Did you mean halo"), (["preview", "examples/observatory.py"], "./run.sh shot"), (["frame", "start", "--subject", "orbb"], "Did you mean orb?"),
+                           (["frame", "person", "--subject", "hero.heaad"], "Did you mean hero.head"), (["watch", "lightkeper"], "Did you mean lightkeeper"),
+                           (["describe", "camera", "focuss"], "Did you mean focus"), (["preveiw", "start"], "Did you mean preview")):
+            self.assertIn(said, self.fails(*argv)["do"])
+        said = self.fails("validate", "reverse", "--patch", '{"cuts":[{"at":1,"view":"detial"}]}')["do"]
+        self.assertIn("Did you mean detail?", said)
+        self.assertIn("camera, detail", said)
+
+    def test_a_value_out_of_range(self):
+        for argv, *said in ((["validate", "start", "--patch", '{"camera":{"fov":400}}'], "400", "3 to 140"), (["preview", "start", "--size", "3k"], "1080x1350"),
+                            (["validate", "start", "--patch", '{"objects":{"orb":{"colour":"#ffffff"}}}'], "setting of the material"), (["preview", "start", "--subframes", "500"], "128"),
+                            (["preview", "start", "--at", "99", "--dry-run"], "at was 99", "duration")):
+            for one in said:
+                self.assertIn(one, self.fails(*argv)["do"])
+
+    def test_missing_and_unreadable_files(self):
+        (self.folder/"scene.json").write_text('{"token": "hunter2-hunter2",\n "duration": 2,,}')
+        said = self.fails("preview", self.folder/"scen.json")["do"]
+        self.assertIn(f"Did you mean {self.folder/'scene.json'}", said)
+        self.assertIn("relative path starts at", self.fails("preview", "not-here.json")["do"])
+        self.assertIn(".py file", self.fails(self.folder/"gone.py", script=True)["do"])
+        said = self.fails("preview", self.folder/"scene.json")
+        self.assertIn("line 2, column", said["do"])
+        self.assertNotIn("hunter2", json.dumps(said), "a broken file may hold secrets")
+        self.assertIn("--patch @FILE", self.fails("validate", "start", "--patch", '{"a":')["do"])
+        self.assertIn(f"{self.folder}/no.png", self.shot(f's.picture("{self.folder}/no.png")')["do"])
+        self.assertIn("A model is a .glb", self.fails("bring", self.folder/"no.glb")["do"])
+        self.assertIn("is a folder", self.fails("validate", "start", "--patch", f"@{self.folder}")["do"])
+
+    def test_only_on_a_mac(self):
+        for quality in ("cinema", "master"):
+            self.assertIn("Use --quality high here", self.fails("preview", "start", "--quality", quality)["do"])
+        self.assertIn("Use --codec hevc here", self.fails("render", "start", "--codec", "hdr")["do"])
+
+    def test_advice_that_fails_leaves_the_error(self):
+        advice = import_module("studio.advice")
+        with patch.object(advice.Case, "advice", side_effect=RuntimeError):
+            self.assertEqual(run(["preview", "hallo"], on=ONE), run(["preview", "hallo"], on=Plain(ONE)))
+
+    def test_the_launcher_points_to_shot_and_agent(self):
+        file = self.folder/"mine.py"
+        file.write_text("def build(s, t):\n    s.add('box')\n")
+        launch = lambda *a: subprocess.run([sys.executable, "-I", "-B", "linux/main.py", *map(str, a)], cwd=ROOT, capture_output=True, text=True, timeout=60)
+        done = launch("script", file)
+        self.assertEqual((done.returncode, done.stdout), (0, ""))
+        self.assertIn(f"./run.sh shot {file}", done.stderr)
+        file.write_text(file.read_text()+'\nif __name__ == "__main__":\n    print("drawn")\n')
+        done = launch("script", file)
+        self.assertEqual((done.stdout, done.stderr), ("drawn\n", ""))
+        if (ROOT/"Ashen Bridge/Bridge").is_dir():
+            done = launch("render", "start")
+            self.assertEqual(done.returncode, 2)
+            self.assertIn("./run.sh agent render start", done.stderr)
 
 
 if __name__ == "__main__":

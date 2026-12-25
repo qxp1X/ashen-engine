@@ -1,11 +1,11 @@
 """Connect headless OpenGL and FFmpeg to the shared Studio shot loop. quality.py holds the settings.
 
 Modified 2026-12-25 by qxp1X, unofficial Linux work: it draws sculptures, and export.py settles the movie encoder.
-ask.py answers questions.
+ask.py answers questions and advice.py adds the next step to errors.
 """
 from ashen_core.renderer import Renderer
 from encode import stream
-from . import ask
+from . import advice, ask
 from .export import Export
 from .headless import HeadlessStudio
 from .quality import CODECS, OPTIONS, feature_report
@@ -29,6 +29,9 @@ class OpenGLStudio(Export, HeadlessStudio):
     def tool(self, name, args):
         validate(args, self.tools[name][1], "arguments")
         return self.ask(args["question"].strip())
+
+    def advise(self, exc, result):
+        return advice.beside(exc, result, self)
 
     def capabilities(self):
         return dict(feature_report(), models=self.models)
