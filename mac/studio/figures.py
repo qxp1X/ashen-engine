@@ -9,7 +9,7 @@ The engine drafts the joints, measures how wide each limb is and works out what 
 front. An agent only says where a joint is when the draft has it wrong.
 
 Modified 2026-12-25 by qxp1X, unofficial Linux work: a picture is measured before it is opened, points have to
-be near it, and the sheet is lighter where no graphics card draws it."""
+be near it, the sheet is lighter where no graphics card draws it, and 16 bits of grey are read as they look."""
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import json

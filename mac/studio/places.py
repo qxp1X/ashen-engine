@@ -6,7 +6,8 @@ The same command does every step, and each answer has the same fields as a figur
 and `ready`. The engine reads the camera, the floor and the things by itself. An agent only points at what it got wrong.
 
 Modified 2026-12-25 by qxp1X, unofficial Linux work: every number of a reading is looked at before anything is made
-of it, and where nothing finds people and things by itself the answer says so."""
+of it, where nothing finds people and things by itself the answer says so, and another picture of the same name
+gets a place of its own."""
 from contextlib import contextmanager
 import json
 from pathlib import Path
