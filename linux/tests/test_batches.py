@@ -247,7 +247,7 @@ class OneGroup(unittest.TestCase):
             mesh = self.mesh(40, 180)
             mesh.corners = mesh.corners.astype(int)
             mesh.corners[7] = bad
-            for count in (1, 5):
+            for count in (1, 3):                    # a single object, and one group with nothing beside it
                 with self.subTest(corner=bad, count=count), self.assertRaisesRegex(IndexError, "does not have"):
                     self.packed(self.copies(mesh, count)[:count])
 

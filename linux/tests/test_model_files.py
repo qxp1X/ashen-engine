@@ -342,6 +342,10 @@ class Materials(Bench):
             with self.subTest(name):
                 self.assertLessEqual(self.apart(g, baked), 2)
 
+        # Whatever breaks in the comparison itself shows here and not as the failure that is expected below.
+        self.assertEqual(self.maps_against_baked(False, False)[1], [])
+        self.assertLessEqual(self.maps_against_baked(False, False)[0], 2)
+
     @unittest.expectedFailure                             # a map that lies another way than the first is left out until pull request 45 of embwl0x/ashen-engine is in
     def test_every_map_lies_its_own_way(self):
         """One map turned by its own KHR_texture_transform and one on the second set of places."""
