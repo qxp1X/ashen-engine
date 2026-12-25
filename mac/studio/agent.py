@@ -281,7 +281,7 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
         from .figures import advance
         return advance(params["picture"], params.get("set"), params.get("kind"), params.get("height"), way, params.get("near"))
     if action == "sculpt":
-        if backend: raise Problem("action", "Sculpt on a Mac. This backend does not draw sculptures yet")
+        if backend and not getattr(backend, "sculpts", False): raise Problem("action", "Sculpt on a Mac or with the Linux OpenGL launcher. This backend does not draw sculptures yet")
         from .sculpture import advance
         return advance(params["sculpture"], params.get("set"), params.get("start"), params.get("near"), params.get("move"), way)
     if action == "film":

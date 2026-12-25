@@ -470,6 +470,53 @@ class Native(unittest.TestCase):
         for name in ("dragon", "traveler"):
             self.assertTrue(sculpture.read(name)["parts"])
 
+    # ---- from the command to the picture -----------------------------------------------------------
+    def test_agent_sculpt_and_a_still_of_it(self):
+        from PIL import Image
+        from studio import agent, render
+        from studio.opengl import OpenGLStudio
+        takes = Path(self.folder.name)/"takes"
+        (takes/"scenes").mkdir(parents=True)
+        small = lambda shot, tile, at=0., lit=True: drawn(shot, 96, at, lit).resize((tile, tile))
+        drawn, seen = sculpture.draw, render.render
+        def little(shot, action, args, rev, **more):
+            return seen(shot, action, {**args, "size": "128x128", "subframes": 2}, rev, **more)
+        out = io.StringIO()
+        with patch.object(sculpture, "HOME", takes/"sculptures"), patch.object(sculpture, "draw", small), patch.object(render, "render", little), \
+                patch.object(render, "TAKES", takes), patch.object(agent, "TAKES", takes), patch.object(agent, "STORE", takes/"scenes"), redirect_stdout(out), redirect_stderr(io.StringIO()):
+            status = agent.main(["sculpt", "pear", "--set", json.dumps({"body": {"color": "#c02010", "low": BALL, "high": {"add": "ball", "at": [0, 0, 10], "size": 2.4, "soft": 2}}})], backend=OpenGLStudio())
+            said = json.loads(out.getvalue())
+            self.assertEqual(status, 0, said)
+            self.assertEqual(said["sculpture"], "pear")
+            self.assertTrue(said["ready"], said)
+            sheet = np.asarray(Image.open(said["look"]).convert("RGB")).astype(int)
+            self.assertEqual(sheet.shape, (1200, 1800, 3))
+            for row in range(2):
+                for column in range(3):  # five sides and the lit one, each with something red in the middle
+                    r, g, b = sheet[600*row+280:600*row+360, 600*column+280:600*column+360].reshape(-1, 3).mean(0)
+                    self.assertGreater(r, 1.6*max(g, b), (row, column))
+            made = sculpture.load("pear")
+            from ashen_core import Renderer
+            from studio.direct import Stage
+            pictures = []
+            for shown in (True, False):
+                s = Stage(0, 1)
+                s.camera((.5, -.5, .1), (0, 0, .06), 20)
+                s.light((-.5, -.6, .7), 2, fog=0)
+                if shown:
+                    s.sculpt("pear")
+                with Renderer(96, 96, samples=1) as r:
+                    pictures.append(np.asarray(r.render(s.scene, s.view))[..., :3].astype(int))
+            moved = np.abs(pictures[0]-pictures[1]).max(2) > 20
+            self.assertTrue(.03 < moved.mean() < .6, moved.mean())
+            self.assertGreater(made.triangles, 5000)
+
+    def test_a_backend_without_sculptures_says_where_they_are_made(self):
+        from studio import agent
+        from studio.headless import HeadlessStudio
+        with self.assertRaisesRegex(Problem, "Linux OpenGL launcher"):
+            agent.run("sculpt", {"sculpture": "pear"}, backend=HeadlessStudio(None, None))
+
 
 if __name__ == "__main__":
     unittest.main()

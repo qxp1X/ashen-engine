@@ -1,4 +1,7 @@
-"""Evaluate imported model poses before expanding the indexed mesh for OpenGL."""
+"""Evaluate imported model poses before expanding the indexed mesh for OpenGL.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: sculptures bend here too.
+"""
 from copy import copy
 
 import numpy as np
@@ -14,6 +17,7 @@ def _cofactors(linear):
 
 def pose_scene(scene):
     """Share local deformation within one pose, before applying each placement."""
+    from studio.flatten import bent
     from studio.model import Moved
     result = copy(scene)
     result.objects = []
@@ -31,7 +35,7 @@ def pose_scene(scene):
                 shared[key] = posed(mesh)
             item = copy(item)
             item.mesh = shared[key]
-        result.objects.append(item)
+        result.objects.append(bent(item))
     return result
 
 
