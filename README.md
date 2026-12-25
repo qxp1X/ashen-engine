@@ -4,7 +4,7 @@
 
 Ashen Engine renders short 3D films on your own computer, from JSON scenes or Python shots. On Linux it draws with OpenGL and needs no display and no graphics card.
 
-This fork is based on embw_l0x's version at commit [`aa6501ec`](https://github.com/embwl0x/ashen-engine/commit/aa6501ec0b1c18a9a848bea27ff0da1689f4f11f) of 25 December 2026. **Studio is embw_l0x's work, and the Linux renderer is nirzaf's and embw_l0x's.** Without the options of this fork, the built-in scenes give the same pictures as that version. Only the separate CUDA renderer draws a little differently. What is added here is mostly for the Windows graphics card under WSL2, movies on NVIDIA cards, sculptures and pictures on Linux. If you need none of [the additions](#what-this-fork-adds), use [embw_l0x's version](https://github.com/embwl0x/ashen-engine).
+This fork is based on embw_l0x's version at commit [`966a42e1`](https://github.com/embwl0x/ashen-engine/commit/966a42e167453561898fe1912ec7e7653e218917) of 25 December 2026. **Studio is embw_l0x's work, and the Linux renderer is nirzaf's and embw_l0x's.** Without the options of this fork, the built-in scenes give the same pictures as that version. Only the separate CUDA renderer draws a little differently. What is added here is mostly for the Windows graphics card under WSL2, movies on NVIDIA cards, sculptures and pictures on Linux. If you need none of [the additions](#what-this-fork-adds), use [embw_l0x's version](https://github.com/embwl0x/ashen-engine).
 
 [Linux and WSL2 guide](LINUX.md) · [Who made what](LINUX-PORT.md) · [All features](FEATURES.md) · [CUDA renderer](gpu/README.md) · [Mac version and downloads](https://github.com/embwl0x/ashen-engine)
 
@@ -70,6 +70,7 @@ The choice of the card and the NVIDIA encoding of this fork have been tried on o
 | Films from a [folder of pictures](LINUX.md#a-film-from-a-folder-of-pictures) on Linux, which keep up with the folder | `./run.sh agent film FOLDER` |
 | Limits for damaged and hostile [model files](LINUX.md#import-a-model), pictures, sculptures and fonts, more kinds of pictures, and glass from a picture | Always on |
 | Pictures on panels and models without a graphics card | Always on |
+| Copies of a shape in one glTF file (`EXT_mesh_gpu_instancing`), and many copies with cut-out or see-through pictures drawn together. nirzaf's work, ahead of embw_l0x's version | Always on. [What a file may ask for](LINUX.md#import-a-model) |
 | Clips trimmed on a phone, read as a player shows them | Always on |
 | Spoken lines in English and Czech | `ASHEN_SPEECH=piper` or `espeak`. You [install the speech program](LINUX.md#spoken-lines) yourself |
 | Measuring how much a finished movie flickers | `./run.sh flicker takes/NAME/film.mp4`. [More](LINUX.md#how-much-a-movie-flickers) |

@@ -1,6 +1,6 @@
 # About this Linux fork
 
-This is an unofficial community fork for Linux and WSL2, published at <https://github.com/qxp1X/ashen-engine>. It is based on [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine) at commit [`aa6501ec`](https://github.com/embwl0x/ashen-engine/commit/aa6501ec0b1c18a9a848bea27ff0da1689f4f11f). That is an independent fork of [Nick's Ashen Engine](https://github.com/nkieswetter/ashen-engine). None of them is affiliated with this fork or endorses it. Please report problems with it in [its own issues](https://github.com/qxp1X/ashen-engine/issues), not to them.
+This is an unofficial community fork for Linux and WSL2, published at <https://github.com/qxp1X/ashen-engine>. It is based on [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine) at commit [`966a42e1`](https://github.com/embwl0x/ashen-engine/commit/966a42e167453561898fe1912ec7e7653e218917). That is an independent fork of [Nick's Ashen Engine](https://github.com/nkieswetter/ashen-engine). None of them is affiliated with this fork or endorses it. Please report problems with it in [its own issues](https://github.com/qxp1X/ashen-engine/issues), not to them.
 
 [How to use it](LINUX.md)
 
@@ -15,14 +15,15 @@ This is an unofficial community fork for Linux and WSL2, published at <https://g
 
 ## What came from others ahead of their version
 
-Four commits of nirzaf were taken from open pull requests of embwl0x/ashen-engine, with their tests, before they were merged there:
+Three open pull requests of nirzaf to embwl0x/ashen-engine were merged here as they are, with nirzaf as the author of their commits, before they were merged there:
 
-| Pull request | Commits | What |
+| Pull request | Commit | What |
 | --- | --- | --- |
-| [39](https://github.com/embwl0x/ashen-engine/pull/39) | `778c928`, `9883151` | The index of a movie is read as a stream, and Matroska's times hold where frames are reordered. The index of a two hour movie at 60 frames a second takes 7 MiB instead of 299 |
-| [40](https://github.com/embwl0x/ashen-engine/pull/40) | `96b1190`, `3f03751` | A joined clip starts at its first picture, and HEVC clips with other settings keep their headers |
+| [46](https://github.com/embwl0x/ashen-engine/pull/46) | `ab4e7c5` | Copies of a shape in a glTF file (`EXT_mesh_gpu_instancing`), also under a moving parent |
+| [47](https://github.com/embwl0x/ashen-engine/pull/47) | `a0799a1` | Neighbouring copies with one cut-out or see-through material are one draw instead of one each. Gaps in the shadow stay gaps |
+| [48](https://github.com/embwl0x/ashen-engine/pull/48) | `fd40dde` | The parts of a model take over its placement instead of working it out again, and neighbouring copies are placed as a group |
 
-They are in `linux/lib/media.py` and its tests, with the handling of trimmed clips by this fork around them. The commits here name nirzaf as the author of the work.
+They are in `mac/studio/gltf.py`, `model.py`, `models.py`, `found.py`, `scene.py` and `flatten.py`, in `linux/lib/ashen_core/renderer.py` and in the tests. In `flatten.py` a group of copies comes first, then this fork's packing of shared vertices, then the single object. What this fork put on top of them is [below](#models-sculptures-and-pictures). Pull requests [39](https://github.com/embwl0x/ashen-engine/pull/39) and [40](https://github.com/embwl0x/ashen-engine/pull/40), taken ahead before, are part of embw_l0x's version now.
 
 Also not this fork's own ideas:
 
@@ -47,7 +48,6 @@ Each line below ends with the subject of its commit.
 - NVENC when asked, one encoder for all pieces of a film, drawing while FFmpeg works, a time limit for an FFmpeg that stands still: *Encode movies on an NVIDIA card when asked, and draw while FFmpeg works*
 - Bridge flights without PNGs, PNG threads and levels: *Encode a Bridge flight while it is drawn, without PNGs, and save PNGs beside the drawing*
 - Clips trimmed without encoding them again are read as a player shows them. Joining names a full disk and ends FFmpeg on Ctrl-C: *Read clips that were trimmed without encoding them again, and end FFmpeg on Ctrl-C while it joins*
-- nirzaf's work from pull requests 39 and 40: *Stream packet indexes and keep Matroska's times where frames are reordered* and *Start each joined clip at its first picture and keep the headers of HEVC clips*
 - Numbers for flicker in a finished movie, with limits for tests: *Measure how much a movie flickers*
 - A test that looks at blends and cuts of whole films: *Test blends and cuts of whole films, frame by frame*
 
@@ -57,6 +57,10 @@ The check of frames, times and size before a movie is published is nirzaf's ([#2
 
 - Limits for damaged and hostile model files, and more kinds of pictures: *Stop model files made to do harm before they cost time or memory, and open every kind of picture they name*
 - Glass from a picture, bumps that follow the tangents, notes about what is left out: *Let a picture say which part of a model is glass, turn bumps over where its tangents do, and name what is left out*
+- Limits for the copies in a glTF file, and one copy with a note where bones bend it: *Count all copies of a glTF file before the first is made*, *Open a skinned model with one of its copies where the file can do without the rest*, *Lay a face shape once for all copies of a mesh, and look at the time for each* and *Read glTF files of earlier imports again once, for their copies*
+- Tests that shared pictures, batched draws and grouped copies look as each does alone: *Test that shared pictures, batched draws and grouped copies look as each does alone*. A test that shows what pull request [45](https://github.com/embwl0x/ashen-engine/pull/45) will repair: *Show with a test that maps with places of their own are left out*
+- Grey pictures with 16 bits, read the same way everywhere: *Read 16 bits of grey as they look wherever a picture is used* and *Take only files for 8 bits written in 16, not dark frames from a program*
+- One place opened by several processes at once: *Let one process at a time paint the layers of a place*, *Keep the camera paths of two processes in one place* and *Keep a camera path under the reading it was made from*. `mac/studio/place.py` is part of the stamp of every painted place, so any change to that file has all of them painted again
 - Cloth and clay from the Mac's own C++ files in one library, with limits for memory, time and numbers: *Build cloth and clay on Linux as one library, with limits* and *Refuse strokes and garments that Clay.cpp cannot count, and files named over the wire*
 - Sculptures, their hair and their skin in OpenGL. Hair and skin have programs of their own, which are built only when a scene has some: *Sculpt on Linux, with programs of their own for hair and skin*, *Keep the light of a window from leaking round a neck*, *Keep eight people sculpted on Linux instead of three* and *Pack a shared vertex of a figure once, a third faster*
 - Figures and places from one picture, with limits for sizes, numbers, masks and links: *Turn a picture into a place a camera flies through, or a figure that walks, on Linux* and *Say on Linux what to do instead of a figure from pictures of several sides*
@@ -80,7 +84,7 @@ The version of this fork before 25 December 2026 had its own code for these. It 
 
 ## Files changed
 
-Compared with embw_l0x's commit `aa6501ec`:
+Compared with embw_l0x's commit `966a42e1`:
 
 | File | Change |
 | --- | --- |
@@ -94,7 +98,7 @@ Compared with embw_l0x's commit `aa6501ec`:
 | `run.sh`, `linux/run.sh` | Starting without the permission to execute, help text |
 | `linux/core.glsl` | Sections that only the programs for hair, skin and the layers of a place hold |
 | `linux/lib/ashen_core/renderer.py`, `linux/lib/ashen_core/deform.py` | Those programs, and where skin lies on the body at rest. In programs with pictures the triangle's number comes from the vertex shader, because llvmpipe of Mesa 26.0 reads the picture's places as nothing when asked for `gl_PrimitiveID` |
-| `linux/lib/media.py` | embw_l0x's and nirzaf's reader and join, with nirzaf's pull requests 39 and 40. Added: hidden frames of trimmed clips, the reason of a failed join without a file on the disk, Ctrl-C |
+| `linux/lib/media.py` | embw_l0x's and nirzaf's reader and join, with these on top: hidden frames of trimmed clips, the reason of a failed join without a file on the disk, Ctrl-C |
 | `linux/lib/studio/export.py` | New. Settles the encoder before the first frame |
 | `linux/lib/studio/film.py` | New. Adds the encoder to the names of film pieces and to the record, keeps what `auto` chose while a film is drawn, and takes in `picture_film.py` |
 | `linux/lib/studio/picture_film.py` | New. What a folder of pictures may hold, how a film keeps up with it, shots by name, memory |
@@ -108,11 +112,11 @@ Compared with embw_l0x's commit `aa6501ec`:
 | `linux/lib/studio/speech.py` | New. Speech engines, approved voices and messages |
 | `linux/lib/studio/opengl.py`, `linux/lib/studio/quality.py` | Take the encoder from `export.py` and answers from `ask.py` and `advice.py`, say that sculptures and pictures draw here, and draw lighter sheets of figures without a graphics card |
 | `gpu/backend.py`, `gpu/kernels.py`, `gpu/studio_backend.py`, `gpu/test_backend.py` | The changes to the CUDA renderer above, with tests |
-| `linux/tests/` | New: `ffmpeg_stand_in.py`, `test_blends.py`, `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_figures.py`, `test_flicker.py`, `test_fonts.py`, `test_help.py`, `test_media.py`, `test_model_files.py`, `test_picture.py`, `test_movie_writer.py`, `test_native.py`, `test_picture_film.py`, `test_pictures.py`, `test_places.py`, `test_png_writers.py`, `test_speech.py`, `test_stream.py`. Changed: `test_encode.py`, `test_linux.py` |
-| `mac/studio/found.py`, `gltf.py`, `fbx.py`, `plain.py`, `model.py`, `models.py` | Limits for damaged and hostile files, notes about what is left out, `transmissionTexture` and tangents on Linux |
+| `linux/tests/` | New: `ffmpeg_stand_in.py`, `test_blends.py`, `test_batches.py`, `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_figures.py`, `test_flicker.py`, `test_fonts.py`, `test_help.py`, `test_media.py`, `test_model_copies.py`, `test_model_files.py`, `test_picture.py`, `test_movie_writer.py`, `test_native.py`, `test_picture_film.py`, `test_pictures.py`, `test_places.py`, `test_png_writers.py`, `test_speech.py`, `test_stream.py`. Changed: `test_encode.py`, `test_linux.py` |
+| `mac/studio/found.py`, `gltf.py`, `fbx.py`, `plain.py`, `model.py`, `models.py` | Limits for damaged and hostile files, notes about what is left out, `transmissionTexture` and tangents on Linux. nirzaf's pull request 46 with limits |
 | `mac/studio/paint.py` | Pictures are measured before they are opened and packed one after another. TGA, TIFF, BMP and WebP open in a fresh process. An `.fbx` file no longer gets pictures from folders that are not its own. Glass from a picture |
-| `mac/studio/flatten.py`, `bones.py` | Bodies arrive bent. Shared vertices are packed once. The layers of a place |
-| `mac/studio/cloth.py`, `clay.py`, `sculpture.py`, `whole.py`, `strands.py` | Take the library from Linux where there is one. Names of parts never name files, also on the Mac. Fewer and wider strands on Linux |
+| `mac/studio/flatten.py`, `bones.py`, `scene.py` | Bodies arrive bent. Shared vertices are packed once. The layers of a place. nirzaf's pull request 48 |
+| `mac/studio/cloth.py`, `clay.py`, `sculpture.py`, `whole.py`, `strands.py`, `eyes.py`, `around.py`, `pictures.py` | Take the library from Linux where there is one. Names of parts never name files, also on the Mac. Fewer and wider strands on Linux. 16 bits of grey |
 | `mac/studio/bring.py`, `figures.py`, `place.py`, `places.py`, `sides.py`, `film.py` | Limits, also on the Mac, and words where a Mac is needed |
 | `mac/studio/speech.py` | New. The macOS `say` call, moved from the next two files |
 | `mac/studio/dialogue.py`, `mac/studio/sound.py` | Ask `speech.py` for the voice |
@@ -120,6 +124,7 @@ Compared with embw_l0x's commit `aa6501ec`:
 | `.github/workflows/checks.yml` | More time for the Linux jobs |
 | `tools/package-linux.sh` | Takes `LINUX-PORT.md` along |
 | `NOTICE` | The notice of this fork below that of embw_l0x, which is unchanged |
+| `QUALITY.md`, `linux/tests/test_flatten.py`, `linux/tests/test_models.py` | What nirzaf's pull requests 46, 47 and 48 bring. One test marks the extension as required, since a file that can do without it opens here |
 | `README.md`, `LINUX.md`, `LINUX-PORT.md` | The guides of this fork. `LINUX.md` is built on that of embw_l0x and nirzaf |
 | `AGENTS.md`, `CONTRIBUTING.md`, `FEATURES.md`, `FILMS.md`, `MODELS.md`, `PICTURES.md`, `SCULPTING.md`, `STUDIO.md`, `llms.txt`, `gpu/README.md`, `docs/engine/linux/README.md` | What is different on Linux and in this fork |
 

@@ -200,6 +200,10 @@ What a file may ask for is limited, so that a damaged or hostile one ends with a
 - pictures of up to 67 million pixels. A larger JPEG opens at a half, a quarter or an eighth of its size. Any other kind is left out with a note
 - nothing outside the model's own folder, and folders such as `textures` next to it for `.fbx`. Name any other folder with `--set '{"pictures": "/path"}'`
 
+Copies in a glTF file (`EXT_mesh_gpu_instancing`) share one mesh, follow the node they belong to and count toward the 65,536 parts. A file that asks for more ends with a message before the first copy is made. A mesh that bones bend cannot be repeated this way. If the file can do without the extension, one copy opens and `notes` says so, otherwise the import stops. Bring in the file again if an earlier import showed only one copy.
+
+Copies of one part that stand next to each other in the scene and share a material are drawn in one go, also when their pictures have holes (`MASK`) or are see-through (`BLEND`). The picture stays the same.
+
 `notes` in the answer names what was left out. Clear coat, sheen, index of refraction and specular color of glTF are not drawn. Neither is a second set of texture places.
 
 ## Cloth, sculptures and hair
@@ -265,6 +269,9 @@ This works as in [FILMS.md](FILMS.md): every picture becomes a place with a came
 - **Two folders of the same name** have a film each, the second is called `trip-2`.
 - **Two shots of one scene** are called `halo` and `halo 2`, and `set` finds either by that name.
 - As many pictures become places at once as memory holds.
+- **Two processes on one place** do not get in each other's way. The first one paints its layers, the second waits and uses them.
+
+Grey pictures with 16 bits keep their tones in figures, places, sculptures and on panels.
 
 A picture fills the frame, so a wide film shows only a part of an upright picture. For mostly upright pictures set `{"aspect": "portrait"}`.
 
@@ -449,7 +456,7 @@ For one Windows GPU under WSL2 see the times of [Bridge](#bridge).
 
 ## If you used an earlier version of this fork
 
-Since 25 December 2026 this fork stands on embw_l0x's version `aa6501ec`. Where embw_l0x or nirzaf had solved the same thing, their solution took the place of ours. Default pictures are now the same as in that version, so they differ a little from those of the older fork.
+Since 25 December 2026 this fork stands on embw_l0x's version, now at `966a42e1`. Where embw_l0x or nirzaf had solved the same thing, their solution took the place of ours. Default pictures are now the same as in that version, so they differ a little from those of the older fork.
 
 | Before | Now |
 | --- | --- |
