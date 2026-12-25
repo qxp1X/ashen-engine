@@ -816,9 +816,30 @@ class Costs(Bench):
             finally:
                 tracemalloc.stop()
             with self.subTest(line[:30]):
-                self.assertLess(peak, max(asked)/plain.HANDS)
-                self.assertLess(max(asked)/plain.HANDS, most*peak)   # nor much more, or large models would not open
+                self.assertLess(peak, max(asked))
+                self.assertLess(max(asked), most*peak)   # nor much more, or large models would not open
         self.assertLess(plain.HANDS*85*plain.PIECE, 3 << 26)         # a quarter of what the smallest computer gives
+
+    def test_a_text_is_counted_for_the_pieces_that_are_read_at_once(self):
+        """Eight hands cost nothing where there is one piece. A Mac with 8 GB refused an ordinary file for that."""
+        from studio import plain
+        from studio.found import budget
+        text = b"v 0 0 0\nv 1 0 0\nv 0 1 0\n"+b"f 1 2 3\n"*300
+        ply = b"ply\nformat ascii 1.0\nelement vertex 300\nproperty float x\nproperty float y\nproperty float z\nelement face 100\nproperty list uchar int vertex_indices\nend_header\n"
+        ply += b"".join(b"%d %d 0\n" % (k, k*k % 7) for k in range(300))+b"".join(b"3 %d %d %d\n" % (3*k, 3*k+1, 3*k+2) for k in range(100))
+        stl = b"solid a\n"+b"facet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\n"*50+b"endsolid a\n"
+
+        def most(read, data, hands, piece, cpus=16):
+            asked = []
+            with patch.object(plain, "HANDS", hands), patch.object(plain, "PIECE", piece), patch("os.cpu_count", return_value=cpus), \
+                    patch.object(type(budget), "need", lambda _, size, counted=False: asked.append(size)):
+                read(data, self.folder/"a.txt")
+            return max(asked)
+        for read, data in ((plain.obj, text), (plain.ply, ply), (plain.stl, stl)):
+            with self.subTest(read.__name__):
+                self.assertEqual(most(read, data, 8, 1 << 24), most(read, data, 1, 1 << 24))
+                self.assertEqual(most(read, data, 8, 200), 8*most(read, data, 1, 200))
+                self.assertEqual(most(read, data, 8, 200, cpus=2), 2*most(read, data, 1, 200))
 
     def test_a_long_text_is_the_same_in_pieces_and_stops_at_the_most_triangles(self):
         from studio import model, plain
