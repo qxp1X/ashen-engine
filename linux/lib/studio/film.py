@@ -6,6 +6,9 @@ ASHEN_ENCODER may change between two runs, and one film would be joined from pie
 While one shot blends into the next, one process has a renderer for each. OpenGL draws and cleans up in whatever context
 is current, which is the one made last. So each renderer of a blend gets its own back before it does anything.
 
+A look can name the subject that stays sharp: for the whole film, or for one shot, which wins. focus.py does the rest.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: the subject of a look.
 Added 2026-12-24 by qxp1X, unofficial Linux work. The module below takes the place of this one in studio.film.
 """
 from functools import cache
@@ -16,13 +19,15 @@ from pathlib import Path
 import sys
 
 import encode
-from .schema import Problem
+from . import focus
+from .schema import CAMERA, Problem
 
 _spec = importlib.util.spec_from_file_location(__name__, Path(__file__).resolve().parents[3] / "mac/studio/film.py")
 _film = importlib.util.module_from_spec(_spec)
 sys.modules[__name__] = _film
 _spec.loader.exec_module(_film)
 _python, _finish, _plan_key = _film.python, _film.finish, _film.plan_key
+_film.LOOK["subject"] = CAMERA["subject"]
 SETTLED = "ASHEN_FILM_ENCODER"  # what the first process of a film came to. The ones it starts take it as it is
 AUTO = "ASHEN_FILM_AUTO"  # set if auto came to it, not the user
 _last, _auto = None, False
@@ -100,9 +105,41 @@ class _InItsContext:
         return work
 
 
+class Film(_film.Film):
+    def source(self, item, path):
+        """The subject of a look becomes part of the scene. A scene with a focus of its own only gives way to its shot."""
+        one = super().source(item, path)
+        subject = one["look"].pop("subject", None)
+        if one["kind"] == "scene":
+            if subject:
+                one["data"] = focus.asked(one["data"], subject, gently="subject" not in item.get("look", {}))
+            focus.check(one["data"], path)
+        elif "subject" in item.get("look", {}):
+            raise Problem(path + ".look.subject", "Only JSON scenes take a subject. Give a Python shot s.camera(..., focus=metres)")
+        return one
+
+    def draw(self, one):
+        found = super().draw(one)
+        if "data" in one and any("subject" in view for _, view in focus.views(one["data"])):
+            found["counted"] = "subframes" in one["look"]  # a number of the user is kept
+        return found
+
+
 class _Drawn(_film._Drawn):
     def __init__(self, draw, job, open_):
+        follow = None
+        if "counted" in draw:
+            from .scene import Shot
+            look, start = dict(draw["look"]), draw["from"]
+            follow = Shot(draw["data"]).follow
+            if look.get("subframes", 4) > 1:
+                follow.prepare(look, job["size"], aperture=look.get("aperture"), focus=look.get("focus"),
+                               counted=draw["counted"], window=(start, start+draw["seconds"]))
+                draw = dict(draw, look=look)
         super().__init__(draw, job, open_)
+        if follow:
+            self.draw.shot.follow = follow
+            print("lens", follow.report(), file=sys.stderr)
         if not self.movie and len(job["draws"]) > 1:
             self.draw.renderer = _InItsContext(self.draw.renderer)
 
@@ -140,4 +177,5 @@ def finish(film, *work):
     return dict(_finish(film, *work), encoder=settle(film))
 
 
-_film.Piece, _film._Drawn, _film.python, _film.finish, _film.plan_key = Piece, _Drawn, python, finish, plan_key
+_film.Film, _film.Piece, _film._Drawn = Film, Piece, _Drawn
+_film.python, _film.finish, _film.plan_key = python, finish, plan_key

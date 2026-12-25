@@ -1,22 +1,44 @@
 """Connect headless OpenGL and FFmpeg to the shared Studio shot loop. quality.py holds the settings.
 
 Modified 2026-12-24 by qxp1X, unofficial Linux work: export.py settles the movie encoder.
-Modified 2026-12-25 by qxp1X, unofficial Linux work: it draws models from files.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: it draws models from files, and the lens can
+follow a subject, see focus.py.
 """
 from ashen_core.renderer import Renderer
 from encode import stream
+from . import focus
 from .export import Export
 from .headless import HeadlessStudio
-from .quality import CODECS, OPTIONS, feature_report
+from .quality import CODECS, OPTIONS, PRESETS, feature_report
+from .scene import Shot
+from .schema import CAMERA
 
 
 class OpenGLStudio(Export, HeadlessStudio):
     name = "ashen-opengl"
-    codecs, options, films, models = CODECS, OPTIONS, True, True
+    codecs, options, films, models = CODECS, {**OPTIONS, "subject": CAMERA["subject"]}, True, True
     custom = "Use ./run.sh shot FILE.py for trusted Python geometry and GLSL hooks. See LINUX.md."
 
     def __init__(self):
         super().__init__(Renderer, stream)
+        self.draw, self.render, self.shot = self.render, self.focused, None
+
+    def focused(self, shot, action, args, revision):
+        if "subject" in args and isinstance(shot, Shot):
+            shot = Shot(focus.asked(shot.data, args["subject"]))
+        self.shot, self.given = shot, args
+        return self.draw(shot, action, args, revision)
+
+    def resolve(self, args, action, size, w, h, frames, fps):
+        follow = getattr(self.shot, "follow", None)
+        if not follow:
+            return super().resolve(args, action, size, w, h, frames, fps)
+        follow.prepare(args, (w, h), aperture=self.given.get("aperture"), focus=self.given.get("focus"),
+                       counted="subframes" in self.given)
+        plan, settings = super().resolve(args, action, size, w, h, frames, fps)
+        usual = PRESETS[args.get("quality", "film")].get("subframes", 1)
+        plan["lens"] = follow.report(usual, settings.get("subframes"))
+        return plan, settings
 
     def capabilities(self):
         return feature_report()
