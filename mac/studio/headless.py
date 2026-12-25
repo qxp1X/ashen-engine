@@ -1,6 +1,7 @@
 """Shared SDR settings for the standalone OpenGL and Warp launchers.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: a backend says whether it draws sculptures.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a backend says whether it draws sculptures,
+and figures and places made of a picture.
 """
 from functools import partial
 
@@ -16,6 +17,7 @@ class HeadlessStudio:
     options["quality"] = choice("standard")
     films = False                                    # whether its helpers can draw a whole film
     sculpts = False                                  # whether it draws sculptures
+    pictures = False                                 # whether it draws figures and places made of a picture
 
     def __init__(self, renderer, writer):
         self.render = partial(render, renderer_type=renderer, writer=writer, resolve_settings=self.resolve)
