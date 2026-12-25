@@ -89,7 +89,7 @@ Compared with embw_l0x's commit `aa6501ec`:
 | `linux/bridge.py` | `--encoder`, `--png-writers`, `--png-level`, `--no-pngs` and the device line |
 | `linux/compare.py` | Says why a take without PNGs cannot be compared |
 | `linux/flicker.py` | New. Measures how much a movie flickers |
-| `linux/run.sh` | Help text |
+| `run.sh`, `linux/run.sh` | Starting without the permission to execute, help text |
 | `linux/core.glsl` | Sections that only the programs for hair, skin and the layers of a place hold |
 | `linux/lib/ashen_core/renderer.py`, `linux/lib/ashen_core/deform.py` | Those programs, and where skin lies on the body at rest. In programs with pictures the triangle's number comes from the vertex shader, because llvmpipe of Mesa 26.0 reads the picture's places as nothing when asked for `gl_PrimitiveID` |
 | `linux/lib/media.py` | embw_l0x's and nirzaf's reader and join, with nirzaf's pull requests 39 and 40. Added: hidden frames of trimmed clips, the reason of a failed join without a file on the disk, Ctrl-C |
@@ -105,7 +105,7 @@ Compared with embw_l0x's commit `aa6501ec`:
 | `linux/lib/studio/edit_log.py` | New. Compares a preview with the one before and writes the log |
 | `linux/lib/studio/speech.py` | New. Speech engines, approved voices and messages |
 | `linux/lib/studio/opengl.py`, `linux/lib/studio/quality.py` | Take the encoder from `export.py` and answers from `ask.py` and `advice.py`, say that sculptures and pictures draw here, and draw lighter sheets of figures without a graphics card |
-| `linux/tests/` | New: `ffmpeg_stand_in.py`, `test_blends.py`, `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_figures.py`, `test_flicker.py`, `test_fonts.py`, `test_help.py`, `test_media.py`, `test_model_files.py`, `test_movie_writer.py`, `test_native.py`, `test_picture_film.py`, `test_pictures.py`, `test_places.py`, `test_png_writers.py`, `test_speech.py`, `test_stream.py`. Changed: `test_encode.py`, `test_linux.py` |
+| `linux/tests/` | New: `ffmpeg_stand_in.py`, `test_blends.py`, `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_figures.py`, `test_flicker.py`, `test_fonts.py`, `test_help.py`, `test_media.py`, `test_model_files.py`, `test_picture.py`, `test_movie_writer.py`, `test_native.py`, `test_picture_film.py`, `test_pictures.py`, `test_places.py`, `test_png_writers.py`, `test_speech.py`, `test_stream.py`. Changed: `test_encode.py`, `test_linux.py` |
 | `mac/studio/found.py`, `gltf.py`, `fbx.py`, `plain.py`, `model.py`, `models.py` | Limits for damaged and hostile files, notes about what is left out, `transmissionTexture` and tangents on Linux |
 | `mac/studio/paint.py` | Pictures are measured before they are opened and packed one after another. TGA, TIFF, BMP and WebP open in a fresh process. An `.fbx` file no longer gets pictures from folders that are not its own. Glass from a picture |
 | `mac/studio/flatten.py`, `bones.py` | Bodies arrive bent. Shared vertices are packed once. The layers of a place |
@@ -125,7 +125,7 @@ Nothing in `Ashen Core/` or `Ashen Bridge/` was changed, and neither were the Me
 
 - **Nick's work.** The eligible original code is under the Apache License 2.0. The pictures and textures named in the notices are under CC BY 4.0, and the terrain comes from the U.S. Geological Survey. The terms and credits are in the [Core notices](Ashen%20Core/NOTICES.md) and [Bridge notices](Ashen%20Bridge/NOTICES.md), with the licence texts beside them.
 - **embw_l0x's work.** What embw_l0x added is under the [Apache License 2.0](LICENSE), with the [notice](NOTICE).
-- **nirzaf's work.** The notice of embw_l0x says that it is copyright of its author. embw_l0x's [contribution guide](CONTRIBUTING.md) takes new contributions under the Apache License 2.0. Part of nirzaf's work is older than that sentence, and we know of no separate statement by nirzaf about it. Ask nirzaf if this matters for what you do.
+- **nirzaf's work.** The notice of embw_l0x says that it is copyright of its author. It is part of embw_l0x's version, which this fork takes as a whole under the Apache License 2.0. embw_l0x's [contribution guide](CONTRIBUTING.md) names that licence for new contributions. We know of no separate statement by nirzaf about the earlier work.
 - **This fork's additions.** Under the Apache License 2.0, without warranty, only for what is this fork's own work. Code taken or translated from embw_l0x or nirzaf stays under their terms, and so do their files that this fork changed.
 - **FFmpeg.** `./run.sh setup` downloads the `imageio-ffmpeg` package, which contains an FFmpeg program under the GPL, version 3 or later. This repository does not contain it.
 - **Speech.** Piper and eSpeak NG are separate programs under the GPL, version 3 or later. You install them yourself. This repository contains neither them nor any voice.

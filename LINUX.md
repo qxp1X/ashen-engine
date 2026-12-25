@@ -93,7 +93,7 @@ This was tested with one GeForce RTX 5060. Native Linux with a GPU, AMD and Inte
 | `Cannot use h264_nvenc: …` | Follow the reason, or use `ASHEN_ENCODER=auto` |
 | `libEGL warning: Not allowed to force software rendering …` | Nothing. Mesa prints it in software mode and the picture is fine |
 | `Cloth, hair and sculptures need a C++17 compiler once …` | Install it: `sudo apt install g++` or `sudo dnf install gcc-c++` |
-| `Permission denied` when you start `./run.sh`, for example after unpacking a ZIP on Windows | `chmod +x run.sh linux/run.sh` |
+| `Permission denied` when you start `./run.sh`, for example after unpacking a ZIP on Windows | `bash run.sh`, or once `chmod +x run.sh linux/run.sh` |
 
 ### NVIDIA GPUs on Google Colab and in containers
 
@@ -464,7 +464,6 @@ Since 25 December 2026 this fork stands on embw_l0x's version `aa6501ec`. Where 
 | `"sound": {"harmony": "cuts"}` | Gone. Use `"sound": {"soundtrack": "auto"}` |
 | `s.text`, the shape `text` | The same names, now drawn by nirzaf's code. See [solid letters](#solid-letters) |
 | Models from files | The same commands, now drawn by nirzaf's code. Files in glTF format are read again once |
-| `bash run.sh` from a copy without the permission to execute | `chmod +x run.sh linux/run.sh` first |
 | Corrections to the CUDA renderer: water, pixel edges, painted figures, a stop at `lamps` | Not in this version. [The CUDA renderer](gpu/README.md) leaves lamps out without a message |
 
 <!-- wave-5: warp. Change the last row if the corrections come back. -->

@@ -125,7 +125,7 @@ The [Apache License 2.0](LICENSE) is in the root, with a [notice](NOTICE). If yo
 | Nick's pictures and textures named in the notices | [CC BY 4.0](Ashen%20Core/CC-BY-4.0.txt) |
 | Terrain data | U.S. Geological Survey, outside both licences |
 | What embw_l0x added | [Apache License 2.0](LICENSE) |
-| nirzaf's work | Copyright of its author, as the [notice](NOTICE) says. embw_l0x's [contribution guide](CONTRIBUTING.md) takes new contributions under the Apache License 2.0. Part of the work is older than that sentence, and we know of no separate statement by nirzaf |
+| nirzaf's work | Copyright of its author, as the [notice](NOTICE) says. It is part of embw_l0x's version, which this fork takes as a whole under the [Apache License 2.0](LICENSE) |
 | What this fork added | [Apache License 2.0](LICENSE), without warranty, for its own work only |
 
 The [Core notices](Ashen%20Core/NOTICES.md) and [Bridge notices](Ashen%20Bridge/NOTICES.md) have the full credits and terms of the original. [LINUX-PORT.md](LINUX-PORT.md#licences) has the details of this fork.
