@@ -7,6 +7,7 @@ another.
 
 Modified 2026-12-24 by qxp1X, unofficial Linux work: bodies with bones arrive bent, and
 sculptures in plain materials.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: models from files arrive bent too.
 """
 from copy import copy
 
@@ -106,9 +107,10 @@ def flatten(scene, shadows=True, local=False, optics=False):
     materials and smoke is left out.
     """
     width = 15+optics+3*local
-    items = [_bent(item) for item in scene.objects if optics or not hasattr(item.mesh, "smoke")]
-    if not optics and any(getattr(item.mesh, "paint", None) for item in items):
-        raise RuntimeError("Pictures need the Metal or the OpenGL renderer")
+    items = [item for item in scene.objects if optics or not hasattr(item.mesh, "smoke")]
+    if not optics and any(getattr(getattr(item.mesh, "rest", item.mesh), "paint", None) for item in items):
+        raise RuntimeError("Pictures and models from files need the Metal or the OpenGL renderer")
+    items = [_bent(item) for item in items]
     if not items:
         return np.empty((0, width), "f4"), None
     corners = [getattr(item.mesh, "corners", None) for item in items]

@@ -339,6 +339,8 @@ class Paint:
     """What covers a solid: up to four pictures, 16 numbers, and how light passes through it
     (0 not at all, 1 through holes, 2 like glass or gauze)."""
 
+    modelled = False                                # a material of a model from a file, not a panel with a picture
+
     def __init__(self, pictures, numbers):
         self.pictures, self.numbers, self.veil = pictures, np.asarray(numbers, "f4"), int(numbers[11])
 
@@ -371,4 +373,7 @@ def restore(here, saved):
     table = [[None]*4 for _ in saved]
     for (i, j, _), a in zip(jobs, read):
         table[i][j] = a
-    return [Paint(p, s["numbers"]) for p, s in zip(table, saved)]
+    paints = [Paint(p, s["numbers"]) for p, s in zip(table, saved)]
+    for q in paints:
+        q.modelled = True
+    return paints

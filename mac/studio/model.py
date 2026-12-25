@@ -3,6 +3,8 @@
 `read` takes everything the file holds that can be seen: shapes, materials, the
 tree of nodes, skins, face shapes and clips. It keeps them as plain arrays, so a
 model opens in a moment the second time. `Model.at` then gives its pose at a time.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: Moved.whole() bends every point without a GPU.
 """
 from pathlib import Path
 import re
@@ -395,6 +397,11 @@ class Moved(Mesh):
         self.rest, self.skin, self.bones, self.shapes, self.amounts = rest, skin, bones, shapes, amounts
         self.positions = reach
         self.corners = rest.corners
+
+    def whole(self):
+        """Every point in its pose, for a renderer that cannot bend them. linux/lib/studio/skinning.py does it."""
+        from .skinning import posed
+        return posed(self)
 
 
 def bent(p, skin, bones):

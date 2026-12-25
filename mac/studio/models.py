@@ -2,7 +2,9 @@
 
 `./run.sh agent bring robot.glb` reads the file once, finds its pictures, stands it
 on the floor and draws a sheet of it from four sides and in each of its clips.
-What it made lives in takes/models/NAME and opens in a moment after that."""
+What it made lives in takes/models/NAME and opens in a moment after that.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: models open wherever something draws them."""
 from hashlib import sha256
 import json
 import os
@@ -16,7 +18,6 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from . import model as model_, paint
-from .cloth import LIBRARY
 from .found import Broken, beside
 from .render import TAKES
 from .schema import Problem
@@ -46,8 +47,6 @@ def names():
 
 def load(name):
     """A model by its name, or by the path of its file."""
-    if not LIBRARY.exists():
-        raise RuntimeError("Models from other programs need the Mac renderer. Run ./run.sh setup on an Apple Silicon Mac")
     if str(name).lower().endswith(KINDS):
         name = take_in(Path(name).expanduser())[0]
     here = folder(name)
