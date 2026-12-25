@@ -56,18 +56,20 @@ class Budget:
 
     @staticmethod
     def taken():
-        """The memory of this process now, or None where Linux does not tell."""
+        """The memory of this process now, or None where the system does not tell."""
         try:
             with open("/proc/self/statm", "rb") as f:
                 return int(f.read().split()[1])*os.sysconf("SC_PAGE_SIZE")
-        except OSError:
+        except (OSError, ValueError, IndexError):
             return None
 
-    def need(self, size):
-        """Look before a step that takes this much, at least for a moment. What is there already counts too."""
+    def need(self, size, counted=False):
+        """Look before a step that takes this much, at least for a moment. What is there already counts too.
+        Where that cannot be measured, what was spent so far takes its place."""
         if monotonic() > self.until:
             self.spend()
-        if self.begin is not None and self.taken()-self.begin+size > self.room:
+        now = None if self.begin is None else self.taken()
+        if size > self.left and not counted or now is not None and now-self.begin+size > self.room:
             self.refuse()
 
     def refuse(self):
@@ -80,7 +82,7 @@ class Budget:
         if self.left < 0 or self.light < 0:
             self.refuse()
         if size > BATCH:
-            self.need(size)
+            self.need(size, counted=True)
         if monotonic() > self.until:
             raise Broken("The file takes too long to read. Make it simpler where it was made")
 

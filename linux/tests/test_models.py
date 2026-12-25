@@ -792,6 +792,68 @@ class Costs(Bench):
         self.assertLess(read, 768)
         self.assertLess(whole, 1024)                      # both are 256 MB in the end
 
+    def test_every_list_of_bones_counts(self):
+        """Thirty lists can be one short list again and again. None is large, and together they are."""
+        from studio import gltf
+        from studio.found import Broken, budget
+        g = bar(rings=2000)
+        has = g.root["meshes"][0]["primitives"][0]["attributes"]
+        for k in range(1, 30):
+            has[f"JOINTS_{k}"], has[f"WEIGHTS_{k}"] = has["JOINTS_0"], has["WEIGHTS_0"]
+        file = gltf.File(g.data(), self.folder/"bar.glb")
+        skin = np.array([0, 1]), np.tile(np.eye(4), (2, 1, 1))
+        for left, fits in ((24*16000*40, True), (24*16000*20, False)):
+            with self.subTest(fits=fits), budget:
+                budget.left = left
+                if fits:
+                    self.assertEqual(len(gltf.form(file, g.root["meshes"][0]["primitives"][0], skin, ()).skin[0]), 16000)
+                else:
+                    with self.assertRaisesRegex(Broken, "more than this computer"):
+                        gltf.form(file, g.root["meshes"][0]["primitives"][0], skin, ())
+
+    def test_a_system_that_does_not_tell_its_memory_lets_nothing_more_through(self):
+        """From the start or from one moment to the next. Then what was spent is all there is to go by."""
+        from studio.found import Broken, Budget
+        for told in ([None]*9, [1 << 20]+[None]*9):
+            budget = Budget()
+            budget.room = 1000
+            with self.subTest(told=told[0]), patch.object(Budget, "taken", side_effect=told), budget:
+                budget.spend(600)
+                budget.need(400)
+                with self.assertRaisesRegex(Broken, "more than this computer"):
+                    budget.need(401)
+            budget.need(1 << 50)                          # no file is being read
+
+    def test_long_rows_and_deep_greys_keep_to_the_size(self):
+        """A picture in 16 bits becomes as small as any other, and a row as long as the whole picture goes by alone."""
+        from studio import paint
+        for wide in (1, 512, 8192, 100_000, 1 << 26):
+            some = paint.strips(1000, wide)
+            self.assertEqual([s.start for s in some[1:]]+[1000], [s.stop for s in some])
+            self.assertTrue(all((s.stop-s.start)*wide <= max(wide, 1 << 19) for s in some))
+        for size in ((20_000, 6), (6, 20_000)):
+            grey = np.full(size[::-1], 30_000, "<u2")
+            for im, kind, value in ((Image.fromarray(grey), "PNG", 117), (Image.fromarray(grey.astype("i4")), "TIFF", 117), (Image.new("RGB", size, (117,)*3), "PNG", 117)):
+                out, notes = BytesIO(), []
+                im.save(out, kind)
+                got = paint.pixels(out.getvalue(), notes, "long")
+                with self.subTest(size=size, mode=im.mode):
+                    self.assertEqual((max(got.shape), notes), (8192, []))
+                    self.assertLessEqual(np.abs(got.astype(int)-value).max(), 1)
+
+    def test_every_kind_of_picture_opens_in_a_fresh_process(self):
+        """Pillow learns most kinds when something asks it to. Until then all but PNG and JPEG were left out."""
+        import subprocess
+        import sys
+        for kind in ("tga", "tiff", "webp", "bmp"):
+            Image.fromarray(quarters()).save(self.folder/f"a.{kind}")
+        code = "import json, sys; sys.path[:0] = json.loads(sys.argv[1]); from pathlib import Path; from studio import paint\n" \
+               "for p in map(Path, sys.argv[2:]): notes = []; print(p.suffix, getattr(paint.pixels(p, notes, p.name), 'shape', None), notes)"
+        ways = [p for p in sys.path if p.startswith(str(ROOT))]
+        for kind in ("tga", "tiff", "webp", "bmp"):
+            done = subprocess.run([sys.executable, "-I", "-B", "-c", code, json.dumps(ways), str(self.folder/f"a.{kind}")], capture_output=True, text=True, timeout=60)
+            self.assertEqual((done.returncode, done.stdout.strip()), (0, f".{kind} (64, 64, 3) []"), done.stderr)
+
     def test_going_by_in_strips_changes_no_dot(self):
         """Colour that spreads into the clear parts, against the same sum over the whole picture at once."""
         from studio.paint import bleed

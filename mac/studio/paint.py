@@ -101,7 +101,8 @@ class Shelf:
 def pixels(source, notes, name):
     """A picture as rows of 8-bit L, RGB or RGBA, or None."""
     try:
-        with Image.open(BytesIO(source) if isinstance(source, bytes) else source, formats=OPENS) as im:
+        Image.init()                                        # until then Pillow knows PNG and JPEG and stumbles over the rest
+        with Image.open(BytesIO(source) if isinstance(source, bytes) else source, formats=[k for k in OPENS if k in Image.OPEN]) as im:
             if im.size[0]*im.size[1] > WHOLE:               # its header says so. A JPEG can be opened at a half, a quarter or an eighth
                 part = next((k for k in (2, 4) if im.size[0]*im.size[1] <= WHOLE*k*k), 8)
                 im.draft(None, (im.size[0]//part, im.size[1]//part))
@@ -112,8 +113,13 @@ def pixels(source, notes, name):
             budget.need(10*im.size[0]*im.size[1])           # the most that any use of it takes below
             if im.mode.startswith("I;16") or im.mode == "I":
                 im.load()
-                deep = max(np.asarray(im.crop((0, some.start, im.size[0], some.stop))).max() for some in strips(im.size[1])) > 255
-                return rows(im, lambda some: np.clip(np.asarray(some).astype("f4")/(257 if deep else 1)+.5, 0, 255).astype("u1"), 1)
+                deep = max(np.asarray(im.crop((0, some.start, im.size[0], some.stop))).max() for some in strips(im.size[1], im.size[0])) > 255
+                out = rows(im, lambda some: np.clip(np.asarray(some).astype("f4")/(257 if deep else 1)+.5, 0, 255).astype("u1"), 1)
+                if max(im.size) > MOST:
+                    small = Image.fromarray(out[..., 0])
+                    small.thumbnail((MOST, MOST), Image.BOX)
+                    out = np.array(small)[..., None]
+                return out
             if max(im.size) > MOST:
                 im.draft(None, (MOST, MOST))
                 im.thumbnail((MOST, MOST), Image.BOX)
@@ -127,23 +133,24 @@ def pixels(source, notes, name):
         return None
 
 
-def strips(n):
-    """A picture goes by a few rows at a time. In floats all of it would take gigabytes."""
-    return [slice(i, min(i+64, n)) for i in range(0, n, 64)]
+def strips(n, wide):
+    """A picture goes by a few rows at a time, fewer when they are long. In floats all of it would take gigabytes."""
+    step = min(64, max(1, (1 << 19)//wide))
+    return [slice(i, min(i+step, n)) for i in range(0, n, step)]
 
 
 def rows(im, turned, channels):
     """An opened picture as an array, without a second copy of all of it."""
     im.load()
     out = np.empty((im.size[1], im.size[0], channels), "u1")
-    for some in strips(len(out)):
+    for some in strips(*im.size[::-1]):
         out[some] = turned(im.crop((0, some.start, im.size[0], some.stop))).reshape(-1, *out.shape[1:])
     return out
 
 
 def counted(a):
     """How many dots have each of the 256 values."""
-    return sum((np.bincount(a[some].reshape(-1), minlength=256) for some in strips(len(a))), np.zeros(256, int))
+    return sum((np.bincount(a[some].reshape(-1), minlength=256) for some in strips(*a.shape)), np.zeros(256, int))
 
 
 def sized(a, shape):
@@ -156,7 +163,7 @@ def grey(a):
     if a.shape[-1] < 3:
         return a[..., 0].copy()                          # and the rest of it can go
     out = np.empty(a.shape[:2], "u1")
-    for some in strips(len(a)):
+    for some in strips(*a.shape[:2]):
         out[some] = a[some, :, :3] @ np.float32([.299, .587, .114])+.5
     return out
 
@@ -192,7 +199,7 @@ def bleed(a, ours=False):
     def half(read, h, v):
         """Four dots become one."""
         c, k = np.empty((h//2, v//2, 3), "f4"), np.empty((h//2, v//2, 1), "f4")
-        for some in strips(h//2):
+        for some in strips(h//2, v):
             for x, small in zip(read(slice(2*some.start, 2*some.stop)), (c, k)):
                 x = x[:, :v//2*2]
                 small[some] = (x[::2, ::2]+x[1::2, ::2]+x[::2, 1::2]+x[1::2, 1::2])/4
@@ -218,11 +225,11 @@ def bleed(a, ours=False):
 
     while stack:
         c, k = stack.pop()
-        for some in strips(len(c)):
+        for some in strips(*c.shape[:2]):
             c[some] = over(c[some], k[some], some, *c.shape[:2])
         fill = c
     h, v = out.shape[:2]
-    for some in strips(h):
+    for some in strips(h, v):
         c, k = first(some)
         full = over(c, k, some, h, v) if min(h, v) > 1 else fill[some]
         clear = k[..., 0] < .98
@@ -403,10 +410,10 @@ def _normal(q, load):
     normal = normal[..., :3]
     # A picture in greys holds heights, also with three channels. What a glTF file links never does.
     if q["heights"] and (normal.shape[-1] < 3 or np.abs(normal[..., 2].mean()-normal[..., 0].mean()) < 6):
-        tall, h = len(normal), grey(normal)
+        h = grey(normal)
         del normal
         out = np.empty((*h.shape, 3), "u1")
-        for some in strips(tall):
+        for some in strips(*h.shape):
             y = max(some.start-1, 0)                    # a slope needs the rows beside it
             near = h[y:some.stop+1].astype("f4")/255
             dx, dy = np.gradient(near, axis=1)*h.shape[1]*.01, -np.gradient(near, axis=0)*h.shape[0]*.01
@@ -414,7 +421,7 @@ def _normal(q, load):
         return out, False
     flip = q["flip"] == "directx" if q["flip"] else upside(normal)
     if q["bumps"] != 1:
-        for some in strips(len(normal)):
+        for some in strips(*normal.shape[:2]):
             n = normal[some].astype("f4")/127.5-1
             n[..., :2] *= q["bumps"]
             normal[some] = straightened(n, 1e-6)
@@ -462,7 +469,7 @@ def store(here, k, q, tile=None):
     def write(word, a):
         name = f"paint-{k}-{word}.png"
         im = Image.new("RGB" if a.shape[-1] == 3 else "RGBA", a.shape[1::-1])
-        for some in strips(len(a)):
+        for some in strips(*a.shape[:2]):
             im.paste(Image.fromarray(np.ascontiguousarray(a[some])), (0, some.start))
         im.save(here/name, compress_level=1)
         return name

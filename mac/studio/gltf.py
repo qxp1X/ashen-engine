@@ -238,7 +238,7 @@ def form(file, part, skin, channels):
         for k in range(32):
             if f"JOINTS_{k}" not in has:
                 break
-            budget.need(24*n)
+            budget.spend(24*n)                       # one short list can stand for all of them, so each counts
             who.append(file.raw(has[f"JOINTS_{k}"])[0])
             share.append(np.nan_to_num(file.rows(has[f"WEIGHTS_{k}"], 4, n)))
             if who[-1].shape != share[-1].shape or who[-1].min(initial=0) < 0:
