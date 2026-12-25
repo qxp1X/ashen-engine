@@ -458,6 +458,28 @@ class RealMovies(Fresh):
                 self.assertAlmostEqual(info["seconds"], 3)
                 np.testing.assert_array_equal(list(media.frames(joined, 64, 36)), expected*3)
 
+    def test_a_clip_trimmed_without_encoding_has_only_the_frames_it_shows(self):
+        """The file still holds the frames back to its keyframe, and players hide them."""
+        os.environ["ASHEN_ENCODER"] = "libx264"
+        source = encode.write(self.folder / "plain.mp4", moving(), FPS, WIDTH, HEIGHT)
+        for i, exe in enumerate(sorted(builds())):
+            with self.subTest(ffmpeg=exe):
+                os.environ["ASHEN_FFMPEG"] = exe
+                self.forget()
+                encode.ffmpeg()
+                whole = list(media.frames(source, 64, 36))
+                clip = self.folder / f"trimmed-{i}.mp4"
+                media.run(["-ss", 1, "-i", source, "-c", "copy", clip])
+                info, times = media.frame_index(clip)
+                self.assertEqual((info["frames"], info["seconds"], media.info(clip)), (18, 1.5, info))
+                np.testing.assert_allclose(times, np.arange(18)/FPS, atol=1e-6, rtol=0)
+                np.testing.assert_array_equal(list(media.frames(clip, 64, 36)), whole[12:])
+                np.testing.assert_array_equal(list(media.frames(clip, 64, 36, at=[1, 0])), [whole[24], whole[12]])
+                # A join copies the hidden frames too, and they stay hidden before the first picture.
+                joined = self.folder / f"trimmed-joined-{i}.mp4"
+                media.join([clip, source], joined)
+                np.testing.assert_array_equal(list(media.frames(joined, 64, 36)), whole[12:]+whole)
+
     def test_join_keeps_hevc_parameter_sets_across_cuts(self):
         encode.ffmpeg()
         # Both tracks have the same dimensions and rate, but the decoder

@@ -19,6 +19,9 @@ from studio.schema import Problem
 # FFmpeg's sound encoder overshoots hard hits. Without these tools it does so far less.
 AAC = ["-c:a","aac","-aac_tns","0","-aac_is","0","-aac_ms","0","-aac_pns","0"]
 START = ["ffmpeg","-nostdin","-hide_banner","-y","-protocol_whitelist","file,pipe"]
+# A movie cut without encoding it again keeps the frames back to the last keyframe,
+# but players hide them. framecrc marks their packets with FFmpeg's discard flag, 4.
+HIDDEN = re.compile(rb", F=0x[0-9A-F]*[4-7C-F]\b")
 
 
 def run(args, level="error", **options):
@@ -80,13 +83,19 @@ def _timestamps(lines, indexed):
     return headers.decode(), np.frombuffer(stamps, np.int64), duration, count
 
 
-def _probe(path, *, indexed=False):
+def _probe(path, *, indexed=False, hidden=False):
+    """Index the first stream's packets, or with `hidden` also those that a player never shows."""
     path = Path(path)
     if not path.is_file():
         raise Problem("file", f"There is no file at {path}")
+
+    def read(lines):
+        if not hidden:
+            lines = (line for line in lines if not (line.startswith(b"0,") and HIDDEN.search(line)))
+        return _timestamps(lines, indexed)
+
     try:
-        data, diagnostics = _framecrc(path, ["-map", "0:V:0?", "-map", "0:a:0?"],
-                                      lambda lines: _timestamps(lines, indexed), "info")
+        data, diagnostics = _framecrc(path, ["-map", "0:V:0?", "-map", "0:a:0?"], read, "info")
     except RuntimeError as exc:
         if "Install" in str(exc):
             raise
@@ -230,7 +239,8 @@ def join(paths, dest, sound=None):
     movies = []
     video_first = []
     for path in paths:
-        index, diagnostics = _probe(path)
+        # Copying a movie also copies the frames it hides.
+        index, diagnostics = _probe(path, hidden=True)
         movies.append(index)
         # Concat matches streams by position. If FFmpeg cannot confirm that
         # the selected picture is stream zero, isolate it before joining.
