@@ -1,4 +1,4 @@
-"""Checks for help in plain words: ./run.sh agent describe "how do I ..." and the calls on `s`.
+"""Checks for help in plain words: ./run.sh agent describe "how do I ...", the calls on `s`, and errors that name the next step.
 
 The questions were written by somebody else before the answers existed. One tiny still is drawn, nothing else.
 
@@ -405,6 +405,154 @@ class Exact(unittest.TestCase):
         _, before, refused, *_ = talk(Old(backend()))
         self.assertEqual({t["name"] for t in before["result"]["tools"]}, {"ashen_"+a for a in agent.ACTIONS})
         self.assertTrue(refused["result"]["isError"])
+
+
+class Errors(unittest.TestCase):
+    """Each row of the table: the old fields stay as they were, and `next` has the next step."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name).resolve()
+
+    def fails(self, *argv, script=False):
+        (status, new), (_, old) = (run(argv, script=script, on=on) for on in (backend(), Old(backend())))
+        new, old = json.loads(new), json.loads(old)
+        self.assertEqual(status, 1)
+        self.assertEqual({k: new[k] for k in old}, old)
+        self.assertEqual(list(new)[:3], ["error", "path", "message"])
+        return new
+
+    def shot(self, body, top=""):
+        file = self.folder/"mine.py"
+        file.write_text(f"{top}def build(s, t):\n    {body}\n")
+        return self.fails(file, "inspect", script=True)
+
+    def test_a_call_that_does_not_exist(self):
+        for body, near in (("s.lampp((0, 0, 1))", "s.lamp("), ("s.sphere((0, 0, 1))", 's.add("sphere"'), ("s.sun(power=3)", "s.light(")):
+            said = self.shot(body)
+            self.assertIn(near, said["next"])
+            self.assertIn(f"mine.py, line 2: {body}", said["where"])
+        far = self.shot("s.zzzz()")["next"]
+        self.assertNotIn("Did you mean", far)
+        self.assertIn("s.camera", far)
+
+    def test_wrong_arguments_in_a_shot(self):
+        said = self.shot('s.add("sphere", colour="#ffffff")')
+        self.assertIn("takes color, not colour", said["next"])
+        self.assertIn("for example s.add(", said["next"])
+        self.assertEqual(said["line"], 2)
+        self.assertIn("s.camera(eye, target", self.shot("s.camera()")["next"])
+        self.assertIn("air was 60. It takes 0 to 50", self.shot("s.light(air=60)")["next"])
+        said = self.shot('s.add("spher")')["next"]
+        self.assertIn("Did you mean sphere", said)
+        self.assertIn("cylinder", said)
+        self.assertIn("name of its own", self.shot('s.add("box", name="a"); s.add("box", name="a")')["next"])
+        self.assertIn("beside it", self.shot("import no_such_module")["next"])
+
+    def test_the_line_is_named_also_inside_a_helper(self):
+        said = self.shot("look(s)", "def look(s):\n    s.person(height=9)\n\n\n")
+        self.assertIn("mine.py, line 2: s.person(height=9)", said["where"])
+        self.assertIn("height was 9. It takes a number from 1.35 to 2.25", said["next"])
+
+    def test_a_mistake_in_their_own_code_keeps_its_reason(self):
+        said = self.shot("x = 1/0")
+        self.assertEqual(said["message"], "division by zero")
+        self.assertIn("line 2: x = 1/0", said["where"])
+        self.assertNotIn("next", said)
+        self.assertIn("line 1", self.shot("pass", "def broken(:\n")["where"])
+
+    def test_an_option_at_the_wrong_command(self):
+        said = self.fails("preview", "start", "--codec", "hevc")["next"]
+        self.assertIn("belongs to render", said)
+        self.assertIn("./run.sh agent render start --codec", said)
+        self.assertIn("ASHEN_ENCODER", self.fails("render", "start", "--encoder", "auto")["next"])
+        self.assertIn("Bridge", self.fails("render", "start", "--png-level", "1")["next"])
+        self.assertIn("--samples", self.fails("render", "start", "--sampels", "1")["next"])
+        self.assertNotIn("Did you mean", self.fails("render", "start", "--frames", "10")["next"])
+
+    def test_names_that_are_not_there(self):
+        self.assertIn("Did you mean halo", self.fails("preview", "hallo")["next"])
+        self.assertIn("orb", self.fails("frame", "start", "--subject", "orbb")["next"])
+        self.assertIn("Did you mean hero.head", self.fails("frame", "person", "--subject", "hero.heaad")["next"])
+        said = self.fails("validate", "reverse", "--patch", '{"cuts":[{"at":1,"view":"detial"}]}')["next"]
+        self.assertIn("Did you mean detail", said)
+        self.assertIn("camera, detail", said)
+        self.assertIn("lightkeeper", self.fails("watch", "no-such-film")["next"])
+        self.assertIn("Did you mean focus", self.fails("describe", "camera", "focuss")["next"])
+        self.assertIn("Did you mean preview", self.fails("preveiw", "start")["next"])
+
+    def test_a_shot_of_a_film_that_is_not_there(self):
+        from studio import agent
+        from studio.schema import Problem
+        known = Problem("near", "Give a second of the film or a shot: dawn, boat, night")
+        with patch.object(agent.films, "advance", side_effect=known):
+            self.assertIn("Did you mean boat", self.fails("film", "lightkeeper", "--near", "baot")["next"])
+
+    def test_a_value_out_of_range(self):
+        said = self.fails("validate", "start", "--patch", '{"camera":{"fov":400}}')["next"]
+        self.assertIn("400", said)
+        self.assertIn("3 to 140", said)
+        said = self.fails("preview", "start", "--at", "99")["next"]
+        self.assertIn("99", said)
+        self.assertIn("between 0 and 4", said)
+        self.assertIn("1080x1350", self.fails("preview", "start", "--size", "3k")["next"])
+        self.assertIn("setting of the material", self.fails("validate", "start", "--patch", '{"objects":{"orb":{"colour":"#ffffff"}}}')["next"])
+        self.assertIn("128", self.fails("preview", "start", "--subframes", "500")["next"])
+
+    def test_missing_and_unreadable_files(self):
+        (self.folder/"scene.json").write_text('{"version": "1",\n "duration": 2,,}')
+        said = self.fails("preview", self.folder/"scen.json")["next"]
+        self.assertIn(str(self.folder/"scen.json"), said)
+        self.assertIn(f"Did you mean {self.folder/'scene.json'}", said)
+        self.assertIn("examples/start.json", said)
+        said = self.fails("preview", "not-here.json")["next"]
+        self.assertIn(str(Path.cwd()/"not-here.json"), said)
+        self.assertIn("relative path starts at", said)
+        self.assertIn(".py file", self.fails(self.folder/"gone.py", script=True)["next"])
+        said = self.fails("preview", self.folder/"scene.json")
+        self.assertEqual(said["file"], str(self.folder/"scene.json"))
+        self.assertIn("line 2, column", said["next"])
+        self.assertIn("--patch", self.fails("validate", "start", "--patch", '{"a":')["next"])
+        self.assertIn(f"{self.folder}/no.png", self.shot(f's.picture("{self.folder}/no.png")')["next"])
+        self.assertIn("is a folder", self.fails("validate", "start", "--patch", f"@{self.folder}")["next"])
+
+    def test_the_text_of_a_broken_file_is_not_repeated(self):
+        secret = self.folder/"keys.json"
+        secret.write_text('{"token": "hunter2-hunter2",,}')
+        self.assertNotIn("hunter2", json.dumps(self.fails("validate", "start", "--patch", f"@{secret}")))
+
+    def test_only_on_a_mac(self):
+        for quality in ("cinema", "master"):
+            self.assertIn("--quality high", self.fails("preview", "start", "--quality", quality)["next"])
+        self.assertIn("--codec hevc", self.fails("render", "start", "--codec", "hdr")["next"])
+        from studio import help
+        for action in [a for a in ("bring", "sculpt") if help.turned_away(a, backend())]:
+            said = self.fails(action, "dragon")["next"]
+            self.assertIn("You did nothing wrong", said)
+            self.assertIn("s.add", said)
+
+    def test_advice_that_fails_leaves_the_error(self):
+        from studio import advice
+        with patch.object(advice.Case, "advice", side_effect=RuntimeError):
+            status, text = run(["preview", "hallo"])
+        self.assertEqual((status, json.loads(text)["path"]), (1, "scene"))
+        self.assertNotIn("next", json.loads(text))
+
+    def test_the_launcher_points_to_shot_and_agent(self):
+        file = self.folder/"mine.py"
+        file.write_text("def build(s, t):\n    s.add('box')\n")
+        launch = lambda *a: subprocess.run([sys.executable, "-I", "-B", "linux/main.py", *map(str, a)], cwd=ROOT, capture_output=True, text=True, timeout=60)
+        done = launch("script", file)
+        self.assertEqual((done.returncode, done.stdout), (0, ""))
+        self.assertIn(f"./run.sh shot {file}", done.stderr)
+        file.write_text(file.read_text()+'\nif __name__ == "__main__":\n    print("drawn")\n')
+        done = launch("script", file)
+        self.assertEqual((done.stdout, done.stderr), ("drawn\n", ""))
+        if (ROOT/"Ashen Bridge/Bridge").is_dir():
+            done = launch("render", "start")
+            self.assertEqual(done.returncode, 2)
+            self.assertIn("./run.sh agent render start", done.stderr)
 
 
 if __name__ == "__main__":
