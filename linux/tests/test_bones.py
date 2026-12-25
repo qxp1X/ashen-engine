@@ -117,6 +117,22 @@ class Bones(unittest.TestCase):
                                        np.tile((0, 0, shown), (len(rows), 1)), atol=1e-6)
             self.assertEqual(flatten(scene)[0][:, 11].min(), 0)
 
+    def test_shared_vertices_give_the_same_rows_as_their_corners(self):
+        from copy import copy
+        from studio.flatten import flatten
+        rest = tube()[0]
+        rest.surface[::3, 5] = -12
+        loose = copy(rest)
+        loose.positions, loose.normals, loose.surface, loose.corners = *(a[rest.corners] for a in (rest.positions, rest.normals, rest.surface)), None
+        place = dict(pos=(1.3, -.2, 7), rot=(10, 20, 30), scale=1.7)
+        for options in (dict(optics=True), dict(optics=True, local=True), dict()):
+            one, all_ = (flatten(scene(mesh, **place).scene, **options)[0] for mesh in (rest, loose))
+            self.assertEqual(one.tobytes(), all_.tobytes())
+        rest.corners = rest.corners.copy()
+        rest.corners[7] = len(rest.positions)
+        with self.assertRaises(IndexError):
+            flatten(scene(rest).scene)
+
     def test_an_eye_of_a_sculpture_has_a_pupil_and_a_white(self):
         from studio.direct import Stage
         from studio.flatten import flatten
