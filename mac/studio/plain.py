@@ -6,6 +6,7 @@ every digit column of all its numbers is worked out at once.
 Modified 2026-12-25 by qxp1X, unofficial Linux work: a long text on Linux takes less memory.
 """
 from pathlib import PureWindowsPath
+import os
 import re
 
 import numpy as np
@@ -71,18 +72,25 @@ def pieces(data, at=0):
     return out
 
 
+def side_by_side(work, data, at=0):
+    """Read a text in pieces. Each is told how many are read at once, as together they must fit."""
+    jobs = pieces(data, at)
+    many = max(1, min(HANDS, len(jobs), os.cpu_count() or 1))
+    return together(lambda q: work(data, *q, many), jobs, HANDS)
+
+
 class Text:
     """A piece of a text as words, and the line each is on."""
 
-    def __init__(self, data, at, end):
-        budget.need(HANDS*3*(end-at))
+    def __init__(self, data, at, end, many=1):
+        budget.need(many*3*(end-at))
         self.at, self.text = at, np.frombuffer(data, "u1", end-at, at)
         dark = np.empty(len(self.text)+2, bool)
         dark[0] = dark[-1] = False
         np.greater(self.text, 32, out=dark[1:-1])
         turns = dark[1:] != dark[:-1]
-        # It is the words that cost: what is worked out for each takes up to 160 bytes, and as many pieces at once as there are hands.
-        budget.need(HANDS*(4*(end-at)+80*int(np.count_nonzero(turns))+8*data.count(b"\n", at, end)))
+        # It is the words that cost: what is worked out for each takes up to 160 bytes, and `many` pieces are read at once.
+        budget.need(many*(4*(end-at)+80*int(np.count_nonzero(turns))+8*data.count(b"\n", at, end)))
         turns = np.flatnonzero(turns)
         self.start, self.end = turns[::2], turns[1::2]
         lines = np.flatnonzero(self.text == 10)
@@ -119,9 +127,9 @@ class Text:
 
 
 # ---- .obj ---------------------------------------------------------------------------------
-def words(data, at, end):
+def words(data, at, end, many=1):
     """Everything in one piece of an .obj file, with its corners still counted the way they are written."""
-    t = Text(data, at, end)
+    t = Text(data, at, end, many)
     v, vt, vn, f = (t.starts(w) for w in (b"v", b"vt", b"vn", b"f"))
     more = int(min(6, t.count[v].min()-1)) if len(v) else 6
     P = t.rows(v, 1, 6 if more == 6 else 3, "points").astype("f4")
@@ -162,14 +170,14 @@ def obj(data, path):
     data = re.sub(rb"\\\r?\n", b" ", data) if b"\\\n" in data or b"\\\r\n" in data else data
     faces = []
 
-    def some(q):
-        found = words(data, *q)
+    def some(*piece):
+        found = words(*piece)
         faces.append(int(found[3].sum())-2*len(found[3]))
         if sum(faces) > TRIANGLES:                  # told before the rest is read
             raise Broken(f"This model has more than {TRIANGLES:,} triangles, the most that can be drawn here. Make it simpler where it was made")
         return found
 
-    read = together(some, pieces(data), HANDS)
+    read = side_by_side(some, data)
     counts = np.array([[len(r[k]) for k in (0, 1, 2)] for r in read]).reshape(-1, 3)
     before = np.cumsum(counts, 0)-counts
     corner = []
@@ -337,12 +345,12 @@ def stl(data, path):
         rows = np.frombuffer(data, [("n", "<f4", 3), ("p", "<f4", (3, 3)), ("more", "<u2")], count, 84)
         return corners(rows["p"].reshape(-1, 3), path.stem, "", "millimetres", .001)
 
-    def read(piece):
-        t = Text(data, *piece)
+    def read(*piece):
+        t = Text(*piece)
         lines = np.sort(np.concatenate([t.starts(w) for w in (b"vertex", b"VERTEX", b"Vertex")]))
         return t.rows(lines, 1, 3, "points").astype("f4")
 
-    P = np.concatenate(together(read, pieces(data), HANDS))
+    P = np.concatenate(side_by_side(read, data))
     if len(P) % 3 or not re.search(rb"end\s*solid", data[-4096:], re.I):
         raise Broken("The file is damaged or not complete: it stops before its end")
     return corners(P, path.stem, "", "millimetres", .001)
@@ -403,7 +411,7 @@ def ply(data, path):
 
 def written(data, at, parts, _):
     """The elements of a file saved as text, one on each line."""
-    read = together(lambda q: Text(data, *q), pieces(data, at), HANDS)
+    read = side_by_side(Text, data, at)
     out, begin = {}, 0
     lines = np.cumsum([0]+[len(t.first) for t in read])
     for name, count, props in parts:
