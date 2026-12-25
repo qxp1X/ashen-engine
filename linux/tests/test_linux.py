@@ -1,4 +1,7 @@
-"""Checks for the headless Linux backend. Run with ./run.sh test."""
+"""Checks for the headless Linux backend. Run with ./run.sh test.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: the NVIDIA hint is tested whatever device the tests run on.
+"""
 from pathlib import Path
 import sys
 import tempfile
@@ -2282,7 +2285,8 @@ class NvidiaEgl(unittest.TestCase):
         if str(LINUX) not in sys.path:
             sys.path.insert(0, str(LINUX))
         import gl
-        with mock.patch.object(gl.shutil, "which", return_value="/usr/bin/nvidia-smi"), \
+        with mock.patch.dict(gl.os.environ, ASHEN_RENDERER="auto"), \
+                mock.patch.object(gl.shutil, "which", return_value="/usr/bin/nvidia-smi"), \
                 mock.patch.object(gl.os.path, "exists", return_value=False), \
                 mock.patch.object(gl.os.path, "isfile", side_effect=lambda p: p == gl.NVIDIA_EGL[0]):
             with mock.patch.object(gl.Path, "glob", side_effect=AssertionError("Fallback scan ran")):
