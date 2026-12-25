@@ -95,6 +95,18 @@ class InterruptedMovies(Fresh):
         self.assertFalse((self.folder / "film.mp4").exists())
         self.assertFalse(list(self.folder.glob(".movie-*")))
 
+    def test_a_movie_that_appears_meanwhile_stays(self):
+        path = self.folder / "film.mp4"
+
+        def frames():
+            yield from moving()
+            path.write_bytes(b"somebody else's")
+
+        with self.assertRaises(FileExistsError):
+            encode.write(path, frames(), FPS, WIDTH, HEIGHT)
+        self.assertEqual(path.read_bytes(), b"somebody else's")
+        self.assertFalse(list(self.folder.glob(".movie-*")))
+
     def test_encoder_closing_early_cannot_publish_even_on_clean_exit(self):
         # Leave a nonempty output but close the input before accepting the frames.
         script = "import sys; open(sys.argv[1], 'wb').write(b'partial')"

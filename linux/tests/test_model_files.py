@@ -659,6 +659,22 @@ class Hostile(Bench):
                 self.assertIsNone(paint.pixels(out.getvalue(), notes, "wide"))
                 self.assertEqual(notes, ["wide has more than 10,000 pixels, too many to open. Save it smaller"])
 
+    def test_a_clip_that_throws_it_out_of_the_world_is_told(self):
+        """Its own pose is fine, and every key is a number."""
+        from studio import models
+        from studio.schema import Problem
+        for far in (5., 1e13):
+            g = self.covered()
+            g.add("animations", name="Jump", channels=[dict(sampler=0, target=dict(node=0, path="translation"))],
+                  samplers=[dict(input=g.rows([0., 1.]), output=g.rows([(0, 0, 0), (far, 0, 0)]), interpolation="LINEAR")])
+            file = self.file(g, f"jump{far:.0f}.glb")
+            with self.subTest(far=far):
+                if far == 5:
+                    self.assertEqual([c["name"] for c in models.take_in(file)[1]["meta"]["clips"]], ["Jump"])
+                else:
+                    with self.assertRaisesRegex(Problem, "clip Jump throws it out of the world"):
+                        models.take_in(file)
+
     def test_pipes_and_long_lines_are_not_waited_for(self):
         """Opening a pipe stops until somebody writes to it. A line of settings before a picture was copied for each of them."""
         import os
@@ -993,6 +1009,38 @@ class Costs(Bench):
         for size in ((1, 40), (40, 1), (5000, 2)):
             colours = np.tile(np.array([128, 128, 255], "u1"), (*size, 1))
             np.testing.assert_array_equal(normal(colours.copy()), colours)
+
+    def test_heights_have_no_seams_between_strips(self):
+        from studio import paint
+        rng = np.random.default_rng(3)
+        for size in ((64, 50), (65, 50), (129, 40), (200, 30)):
+            a = rng.integers(0, 256, size, dtype="u1")
+            h = a.astype("f4")/255
+            n = np.dstack((-np.gradient(h, axis=1)*size[1]*.01, np.gradient(h, axis=0)*size[0]*.01, np.ones_like(h)))
+            whole = (n/np.linalg.norm(n, axis=-1, keepdims=True)*.5+.5)*255
+            made = paint._normal(dict(heights=True, flip=None, bumps=1., pictures={}), lambda use: a[..., None])[0]
+            with self.subTest(size=size):
+                self.assertLess(np.abs(made-whole).max(), 1)
+
+    def test_the_dots_of_all_pictures_count_together(self):
+        """Also those of one picture that many materials use, as each of them works it out anew."""
+        from studio import models
+        from studio.found import budget
+        from studio.schema import Problem
+        with patch.object(budget, "dots", 3*64*64):
+            for many in (3, 4):
+                g = Glb()
+                picture = g.picture(quarters())
+                for k in range(many):
+                    g.add("materials", name=f"Wall {k}", pbrMetallicRoughness=dict(baseColorTexture=picture))
+                    g.node(mesh=g.mesh(*wall(), k))
+                file = self.file(g, f"walls{many}.glb")
+                with self.subTest(many=many):
+                    if many == 3:
+                        self.assertEqual(len(models.take_in(file)[1]["paints"]), 3)
+                    else:
+                        with self.assertRaisesRegex(Problem, "more than this computer"):
+                            models.take_in(file)
 
     def test_the_bumps_of_a_gltf_file_are_never_heights(self):
         """glTF links normal maps and nothing else, also one that leans so far that it looks grey. A picture the user names may hold heights."""
