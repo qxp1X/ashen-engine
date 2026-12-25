@@ -147,18 +147,18 @@ class MovieWriter:
 
 
 class Stopped(BaseException):
-    """Ctrl-C or SIGTERM while a movie is written."""
+    """Ctrl-C, SIGTERM or a closed terminal while a movie is written."""
 
 
 class Stops:
-    """After listen(), Ctrl-C and SIGTERM unwind the with blocks and end in one line instead of a traceback."""
+    """After listen(), Ctrl-C, SIGTERM and SIGHUP unwind the with blocks and end in one line instead of a traceback."""
     def __init__(self):
         self.before, self.last = {}, None
 
     def listen(self):
         if current_thread() is not main_thread():
             return
-        for number in (signal.SIGINT, signal.SIGTERM):
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             if signal.getsignal(number) != signal.SIG_IGN:  # as nohup and shells do for work in the background
                 self.before[number] = signal.signal(number, self.stop)
 
@@ -177,5 +177,8 @@ class Stops:
             # The process ends now. A second press must not turn that into a traceback.
             signal.signal(number, signal.SIG_IGN if stopped else handler)
         if stopped:
-            print("\nStopped. This take is incomplete.", file=sys.stderr, flush=True)
+            try:
+                print("\nStopped. This take is incomplete.", file=sys.stderr, flush=True)
+            except OSError:  # the terminal is gone. Python would try again at its end and exit with 120
+                sys.stderr = None
             raise SystemExit(128 + error.args[0]) from None
