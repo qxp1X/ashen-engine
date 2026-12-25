@@ -82,8 +82,9 @@ class Held:
         return Solid(*arrays, self.paint)
 
 
-def dots(source):
-    """A file, a Pillow image or an array as rows of 8-bit RGBA."""
+def dots(source, file=False):
+    """A file, a Pillow image or an array as rows of 8-bit RGBA. Only a `file` may hold 8-bit numbers in 16 bits:
+    a dark image from a program is a dark one, such as the first of a fade."""
     if isinstance(source, np.ndarray):
         if source.dtype != np.uint8 or source.ndim != 3 or source.shape[2] not in (3, 4) or not source.size:
             raise ValueError("A picture from an array needs rows of uint8 RGB or RGBA")
@@ -93,7 +94,7 @@ def dots(source):
         source = Image.fromarray(a)
     im = source
     if im.mode.startswith("I"):                       # 16 bits of grey
-        im = Image.fromarray(eight_bit(im)[..., 0])
+        im = Image.fromarray(eight_bit(im)[..., 0] if file else (np.asarray(im).astype("f4")/257+.5).clip(0, 255).astype("u1"))
     im = im.convert("RGBA")
     if max(im.size) > MOST:
         im.thumbnail((MOST, MOST), Image.LANCZOS)
@@ -111,7 +112,7 @@ def held(source, roughness, metallic):
         if key not in _files:
             try:
                 with Image.open(path) as im:
-                    rgba = dots(ImageOps.exif_transpose(im))
+                    rgba = dots(ImageOps.exif_transpose(im), file=True)
             except Exception:
                 raise ValueError(f"{path.name} is not a picture Ashen can read. Use PNG or JPEG") from None
             _files[key] = Held(rgba, roughness, metallic)

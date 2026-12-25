@@ -49,6 +49,20 @@ class Panels(unittest.TestCase):
         for at, color in zip(self.CORNERS, (RED, GREEN, BLUE, WHITE)):
             self.assertColor(look[at], color)
 
+    def test_a_dark_image_of_16_bits_from_a_program_stays_dark(self):
+        """A file may hold 8-bit numbers in 16 bits. In the frames of a fade the same numbers are nearly black."""
+        import tempfile
+        from pathlib import Path
+        from PIL import Image
+        from studio import pictures
+        for top, frame, file in ((65535, 255, 255), (514, 2, 2), (255, 1, 255), (0, 0, 0)):
+            im = Image.fromarray(np.full((4, 4), top, "u2"))
+            with self.subTest(top), tempfile.TemporaryDirectory() as folder:
+                im.save(Path(folder)/"grey.png")
+                self.assertEqual(pictures.dots(im)[0, 0].tolist(), [frame]*3+[255])
+                shown = pictures.held(Path(folder)/"grey.png", .5, 0).paint.pictures[0]
+                self.assertEqual(shown[0, 0].tolist(), [file]*3+[255])
+
     def test_what_lies_behind_a_cut_out_shows_through_its_hole(self):
         front = np.dstack((quarters(), np.full((64, 64), 255, "u1")))
         front[:32, :32, 3] = 0
