@@ -3,7 +3,7 @@
 // Three floats take the room of four, as there. Everything else goes number by number, and the compiler
 // is free to do several at a time.
 //
-// Added 2026-12-25 by qxp1X, unofficial Linux work.
+// Modified 2026-12-25 by qxp1X, unofficial Linux work: written anew in place of nirzaf's header of this name.
 #pragma once
 #include <cmath>
 
