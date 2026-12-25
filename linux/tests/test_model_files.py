@@ -1041,6 +1041,25 @@ class Costs(Bench):
                 models._open.clear()
                 models.load(file)
 
+    def test_whatever_stops_it_leaves_only_what_others_began(self):
+        from studio import models, paint
+        from studio.found import Broken
+        from studio.schema import Problem
+        file = self.file(self.covered())
+        theirs = models.HOME/".new-theirs"
+        theirs.mkdir(parents=True)
+        (theirs/"model.json").write_text("{}")
+        for where, name, error, told in ((paint, "store", Broken("no"), Problem), (paint, "store", KeyboardInterrupt(), KeyboardInterrupt), (paint, "store", RuntimeError("no"), RuntimeError),
+                                         (models.np, "savez", OSError("the disk is full"), OSError), (models.os, "replace", KeyboardInterrupt(), KeyboardInterrupt)):
+            with self.subTest(name, error=repr(error)), patch.object(where, name, side_effect=error) as asked:
+                with self.assertRaises(told):
+                    models.take_in(file)
+                asked.assert_called()
+                self.assertEqual([p.name for p in models.HOME.iterdir()], [".new-theirs"])
+        name, _ = models.take_in(file)
+        self.assertEqual(sorted(p.name for p in models.HOME.iterdir()), [".new-theirs", name])
+        self.assertEqual((theirs/"model.json").read_text(), "{}")
+
     def test_bones_read_in_stretches_are_the_same(self):
         """One point that eight bones hold makes room for eight at every other, wherever it lies."""
         from studio import gltf, models
