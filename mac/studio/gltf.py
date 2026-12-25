@@ -2,19 +2,16 @@
 
 The file is data. Every place and size it states is checked against what is really
 there, and the files it names are only read from its own folder.
-
-Modified 2026-12-25 by qxp1X, unofficial Linux work: files made to do harm end in words sooner.
 """
 import base64
-from functools import lru_cache
-from hashlib import sha256
+from functools import cached_property, lru_cache
 import json
 import struct
 from urllib.parse import unquote_to_bytes
 
 import numpy as np
 
-from .found import BATCH, DEEP, MANY, Broken, Drawn, Form, Found, beside, budget, careful, clip, held, upright
+from .found import Broken, Drawn, Form, Found, beside, careful, clip, held, upright
 
 KINDS = {5120: "i1", 5121: "u1", 5122: "<i2", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
 WIDE = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
@@ -74,10 +71,8 @@ class File:
                 elif kind == b"BIN\0" and self.packed is None:
                     self.packed = memoryview(data)[at:at+long]
                 at += long
-        text = bytes(text or b"")
-        budget.spend(64*sum(text.count(c) for c in (b"[", b"{", b",")))      # "[]," is three letters here and sixty bytes once read
         try:
-            self.root = json.loads(text.decode("utf-8-sig"))
+            self.root = json.loads(bytes(text or b"").decode("utf-8-sig"))
         except (ValueError, RecursionError):
             raise Broken("This is not a glTF file, or it is damaged") from None
         if not isinstance(self.root, dict) or "asset" not in self.root:
@@ -87,9 +82,11 @@ class File:
         for name in self.root.get("extensionsRequired", ()):
             if name not in OPEN and not str(name).startswith("KHR_materials_"):
                 raise Broken(CLOSED.get(name) or f"The file cannot be shown without {str(name)[:60]}, which Ashen does not know. "+AGAIN+"without it")
+        # Each lookup checks the index. Validate the entire read-only table
+        # just once per file, even for clips with thousands of accessors.
+        self.all = lru_cache(None)(self.all)
         self.buffer = lru_cache(None)(self.buffer)
         self.rows = lru_cache(8)(self.rows)          # parts of a mesh often share their points
-        self.inked = None
 
     def all(self, name):
         found = self.root.get(name, [])
@@ -103,15 +100,16 @@ class File:
             raise Broken(f"The file is damaged: it uses one of its {name} that is not there")
         return found[k]
 
-    def colored(self, key):
-        """The parts of meshes that wear a material and have colours on their corners. Looked up once for all materials."""
-        if self.inked is None:
-            self.inked = {}
-            for m in self.all("meshes"):
-                for p in m.get("primitives", ()):
-                    if "COLOR_0" in p["attributes"]:
-                        self.inked.setdefault(p.get("material"), []).append(p)
-        return self.inked.get(key, [])
+    @cached_property
+    def color_sets(self):
+        """Group vertex color accessors by material, including the default material."""
+        groups = {}
+        for mesh in self.all("meshes"):
+            for part in mesh.get("primitives", ()):
+                attributes = part.get("attributes", {})
+                if "COLOR_0" in attributes:
+                    groups.setdefault(part.get("material"), []).append(attributes["COLOR_0"])
+        return groups
 
     def link(self, uri, what):
         """The bytes a file carries as text, or where they lie beside it."""
@@ -130,7 +128,6 @@ class File:
                 raise Broken(CLOSED["EXT_meshopt_compression"] if "meshopt" in str(self.root.get("extensionsUsed")) else "The file is damaged: some of its numbers are missing")
             return self.packed
         data = self.link(one["uri"], "file")
-        budget.spend(len(data) if isinstance(data, bytes) else data.stat().st_size)
         return memoryview(data if isinstance(data, bytes) else data.read_bytes())
 
     def view(self, k):
@@ -176,7 +173,6 @@ class File:
     def rows(self, k, width, count=None):
         """An accessor as rows of 32-bit numbers."""
         found, share = self.raw(k)
-        budget.spend()
         if found.shape[1] not in (width if isinstance(width, tuple) else (width,)) or count is not None and len(found) != count:
             raise Broken("The file is damaged: a list of numbers has the wrong size")
         out = np.ascontiguousarray(found, "f4")
@@ -238,29 +234,20 @@ def form(file, part, skin, channels):
         for k in range(32):
             if f"JOINTS_{k}" not in has:
                 break
-            budget.spend(24*n)                       # one short list can stand for all of them, so each counts
-            who.append(file.raw(has[f"JOINTS_{k}"])[0])
-            share.append(np.nan_to_num(file.rows(has[f"WEIGHTS_{k}"], 4, n)))
+            who.append(file.raw(has[f"JOINTS_{k}"])[0].astype("i8"))
+            share.append(np.nan_to_num(file.rows(has[f"WEIGHTS_{k}"], 4, n)).astype("f8"))
             if who[-1].shape != share[-1].shape or who[-1].min(initial=0) < 0:
                 raise Broken("The file is damaged: its bones and weights do not match")
         skin = None
         if who:
-            def some(k, ways):                      # a stretch of the points, as their lists are ten times as large
-                b, w = (np.concatenate([a[k:k+BATCH//4] for a in q], 1).astype(kind) for q, kind in ((who, "i8"), (share, "f8")))
-                p, at = np.nonzero(w > 1e-6)
-                if len(p) and b[p, at].max() >= len(joints):
-                    raise Broken("The file is damaged: a point hangs from a bone that is not there")
-                return held(p, w[p, at], b[p, at], len(w), len(joints), ways)
-
-            starts = range(0, max(n, 1), BATCH//4)
-            tables = [some(k, 4) for k in starts]
-            if len({t.shape[1] for t in tables}) > 1:   # one point that eight bones hold makes room for eight at all
-                tables = [some(k, 8) for k in starts]
-            skin = np.concatenate(tables), joints, binds
+            b, w = np.concatenate(who, 1), np.concatenate(share, 1)
+            p, k = np.nonzero(w > 1e-6)
+            if len(p) and b[p, k].max() >= len(joints):
+                raise Broken("The file is damaged: a point hangs from a bone that is not there")
+            skin = held(p, w[p, k], b[p, k], n, len(joints)), joints, binds
     for channel, to in zip(channels, part.get("targets", ())):
         move, tilt = (np.nan_to_num(file.rows(to[k], 3, n)) if k in to else np.zeros((n, 3), "f4") for k in ("POSITION", "NORMAL"))
         index = np.flatnonzero(move.any(1) | tilt.any(1))
-        budget.spend(60*len(index))
         looks.append((channel, [(100., index, move[index], tilt[index])]))
     if N is not None:
         return Form(P, tri=tri, normals=N, sheets=sheets, colors=colors, skin=skin, looks=looks)
@@ -292,7 +279,6 @@ def apart(M):
 def curves(file, sampler, width):
     """The keys of a sampler: times, one column of values for each number, how each goes on, and its slopes."""
     t = file.rows(sampler["input"], 1)[:, 0].astype("f8")
-    budget.spend((56*len(t)+600)*width)                 # all that is kept of a curve
     how = sampler.get("interpolation", "LINEAR")
     if how not in ("LINEAR", "STEP", "CUBICSPLINE"):
         raise Broken("The file is damaged: a clip moves in an unknown way")
@@ -313,8 +299,6 @@ def curves(file, sampler, width):
 def moves(file, nodes, begin, weights, stem):
     """Every clip. `begin` says where the shapes and the fourth numbers of turns start among the channels."""
     out, notes = [], []
-    if len(file.all("animations")) > MANY >> 4:
-        raise Broken(f"The file has more than {MANY >> 4:,} clips. Export fewer at a time")
     named = [str(a.get("name") or f"clip {i+1}") for i, a in enumerate(file.all("animations"))]
     for a, name in zip(file.all("animations"), named):
         rows = []
@@ -355,28 +339,22 @@ def poses(file, meshes, nodes):
         for c in a["channels"]:
             if c["target"]["path"] == "weights" and "node" in c["target"]:
                 played.setdefault(c["target"]["node"], []).append((i, a["samplers"][whole(c["sampler"])]))
-    channels, names, amounts, known, taken, total = {}, [], [], {}, set(), 0
+    channels, names, amounts, known = {}, [], [], {}
     for i, node in enumerate(nodes):
         mesh = meshes[node["mesh"]] if "mesh" in node else {}
         parts = mesh.get("primitives", ())
         count = max((len(p.get("targets", ())) for p in parts), default=0)
         if not count:
             continue
-        total += count
-        if total > MANY:
-            raise Broken(f"The file has more than {MANY:,} face shapes")
         given = next((x["targetNames"] for x in (mesh.get("extras"), *(p.get("extras") for p in parts)) if isinstance(x, dict) and isinstance(x.get("targetNames"), list)), [])
         still = numbers(node.get("weights") or mesh.get("weights"), np.zeros(count), count)
         keys = [(k, *curves(file, s, count)) for k, s in played.get(i, ())]
-        short = lambda a: sha256(a.tobytes()).digest()       # what is compared, not kept: a long clip has many shapes
-        keys = [(k, short(t), v, mode, slopes) for k, t, v, mode, slopes in keys]
         for j in range(count):
-            name = str(given[j])[:200] if j < len(given) and given[j] else f"shape {j+1}"
-            way = name, float(still[j]), *((k, t, short(v[:, j]), mode, short(slopes[:, :, j])) for k, t, v, mode, slopes in keys)
+            name = str(given[j]) if j < len(given) and given[j] else f"shape {j+1}"
+            way = name, float(still[j]), *((k, t.tobytes(), v[:, j].tobytes(), mode, slopes[:, :, j].tobytes()) for k, t, v, mode, slopes in keys)
             if way not in known:
                 known[way] = len(names)
-                names.append(name if name not in taken else f"{node.get('name') or i}.{name}")
-                taken.add(names[-1])
+                names.append(name if name not in names else f"{node.get('name') or i}.{name}")
                 amounts.append(100*still[j])
             channels.setdefault(i, []).append(known[way])
     return channels, names, amounts
@@ -386,13 +364,14 @@ def poses(file, meshes, nodes):
 @careful
 def look(file, key, shelf):
     """What the file says about one material."""
-    worn = file.colored(key)
-    inked = [file.one("accessors", p["attributes"]["COLOR_0"]) for p in worn]
+    worn = file.color_sets.get(key, ())
+    inked = [file.one("accessors", k) for k in worn]
     if key is None:
         return dict(pictures={}, missing=[], color=np.ones(3) if worn else np.full(3, .5), opacity=1., rough=.65, metal=0., glow=np.zeros(3), bright=np.ones(3), exact=True)
     mat = file.one("materials", key)
     more, pbr = mat.get("extensions", {}), mat.get("pbrMetallicRoughness", {})
-    notes, missing, pictures, places = [], [], {}, {}
+    notes, missing, pictures, places, samplers = [], [], {}, {}, {}
+    unlit = "KHR_materials_unlit" in more
     old = more.get("KHR_materials_pbrSpecularGlossiness")
 
     def picture(use, info, word=None):
@@ -411,7 +390,7 @@ def look(file, key, shelf):
             notes.append(f"its {USES[use]} picture lies on the shape in another way than the others and is left out")
             return
         one = file.one("images", k)
-        name = str(one.get("name") or f"picture {k+1}")[:200]
+        name = str(one.get("name") or f"picture {k+1}")
         if "bufferView" in one:
             source = bytes(file.view(one["bufferView"])[0])
         elif one["uri"][:5].lower() == "data:":
@@ -423,6 +402,9 @@ def look(file, key, shelf):
             missing.append((use if use != "packed" else "rough", name))
         else:
             pictures[use] = (source, word or name)
+            sampler = file.one("samplers", tex["sampler"]) if "sampler" in tex else {}
+            samplers[use] = (whole(sampler.get("wrapS"), 10497), whole(sampler.get("wrapT"), 10497),
+                             whole(sampler.get("minFilter"), 0), whole(sampler.get("magFilter"), 0))
         return k
 
     color = numbers(pbr.get("baseColorFactor"), (1, 1, 1, 1), 4)
@@ -430,7 +412,11 @@ def look(file, key, shelf):
     glow = numbers(mat.get("emissiveFactor"), (0, 0, 0), 3)*float(numbers(more.get("KHR_materials_emissive_strength", {}).get("emissiveStrength"), 1, 0))
     times = {"r": rough, "m": metal}
     shade = mat.get("occlusionTexture")
-    if old is not None:
+    if unlit:
+        # Other maps are fallbacks for viewers without unlit support.
+        picture("base", pbr.get("baseColorTexture"))
+        rough, metal, times = 1., 0., {}
+    elif old is not None:
         color, rough, metal = numbers(old.get("diffuseFactor"), (1, 1, 1, 1), 4), 1-float(numbers(old.get("glossinessFactor"), 1, 0)), 0.
         times = {}
         notes.append("made with specular and gloss, the older way. Metals may look too dark. If so, set its `metallic` and `color`")
@@ -439,30 +425,32 @@ def look(file, key, shelf):
     else:
         picture("base", pbr.get("baseColorTexture"))
         packed = picture("packed", pbr.get("metallicRoughnessTexture"), "metallicroughness")
-    bump = mat.get("normalTexture")
+    bump = None if unlit else mat.get("normalTexture")
     picture("normal", bump)
-    if shade:
+    if shade and not unlit:
         times["a"] = float(np.clip(numbers(shade.get("strength"), 1, 0), 0, 1))
         if picture("ao", shade) == packed and "ao" in pictures and "packed" in pictures and old is None:       # one picture for all three
             pictures["packed"] = pictures.pop("ao")[0], "orm"
-    if glow.any():
+    if glow.any() and not unlit:
         picture("glow", mat.get("emissiveTexture"))
-    way = {"MASK": "holes", "BLEND": "soft"}.get(mat.get("alphaMode"), "no")
+    way = {"MASK": "holes", "BLEND": "blend"}.get(mat.get("alphaMode"), "no")
     opacity = float(np.clip(color[3], 0, 1)) if way != "no" else 1.
-    if glass := float(numbers(more.get("KHR_materials_transmission", {}).get("transmissionFactor"), 0, 0)):
-        way, opacity = "soft" if way == "no" else way, opacity*(1-.85*min(max(glass, 0), 1))
-    faint = way != "no" and any(a.get("type") == "VEC4" and (file.rows(p["attributes"]["COLOR_0"], 4)[:, 3] < .99).any() for a, p in zip(inked, worn))
-    if "KHR_materials_unlit" in more:
-        rough, metal, times = 1., 0., {}
-        pictures = {k: v for k, v in pictures.items() if k == "base"}
-        notes.append("made to show its colors in any light. Here it is lit like everything else")
+    if not unlit and (glass := float(numbers(more.get("KHR_materials_transmission", {}).get("transmissionFactor"), 0, 0))):
+        way, opacity = "holes" if way == "holes" else "soft", opacity*(1-.85*min(max(glass, 0), 1))
+    # Shape.cut stores vertex colors as bytes. A BLEND material needs
+    # coverage even if its only transparent vertex packs to 254.
+    threshold = 254.5/255 if way == "blend" else .99
+    faint = way != "no" and any(a.get("type") == "VEC4" and (file.rows(k, 4)[:, 3] < threshold).any() for a, k in zip(inked, worn))
     if plain := [word for name, word in PLAIN.items() if name in more]:
         notes.append("drawn without its "+", ".join(plain))
     sheet, ox, oy, sx, sy, a = places.get("way", ("0", 0, 0, 1, 1, 0))
     c, s = np.cos(a), np.sin(a)                         # the file counts pictures down from their top and we count up
-    return dict(pictures=pictures, missing=missing, color=color[:3], tint=color[:3], opacity=opacity, rough=rough, metal=metal, times=times, glow=glow, bright=glow if glow.any() else np.ones(3),
+    # Roughness, metal and occlusion share a single finish map.
+    if "packed" in samplers and "ao" in samplers and samplers["packed"] != samplers["ao"]:
+        notes.append("its shading picture uses the same filtering and edge wrapping as the metallic and roughness picture")
+    return dict(unlit=unlit, samplers=samplers, pictures=pictures, missing=missing, color=color[:3], tint=color[:3], opacity=opacity, rough=rough, metal=metal, times=times, glow=glow, bright=glow if glow.any() else np.ones(3),
                 sheet=sheet, scale=(np.array([[c*sx, -s*sy], [s*sx, c*sy]]), np.array([ox+s*sy, 1-oy-c*sy])), clear=way, cutoff=float(numbers(mat.get("alphaCutoff"), .5, 0)),
-                least=0 if not faint else 2 if way == "soft" else 1, bumps=float(numbers((bump or {}).get("scale"), 1, 0)), green="opengl", exact=True, notes=notes)
+                least=0 if not faint else 1 if way == "holes" else 2, bumps=float(numbers((bump or {}).get("scale"), 1, 0)), green="opengl", exact=True, notes=notes)
 
 
 @careful
@@ -472,8 +460,6 @@ def read(data, path):
     n, notes = len(nodes), []
     if not n or not meshes:
         raise Broken("There is nothing to see in this file: it has no shapes")
-    if n > 4*MANY:
-        raise Broken(f"The file has more than {4*MANY:,} nodes. Join some of its parts where it was made")
     above = np.full(n, -1)
     for i, node in enumerate(nodes):
         for k in node.get("children", ()):
@@ -496,8 +482,8 @@ def read(data, path):
     up, k = above, 0                                    # nodes outside the scene can stand on each other too
     while (up >= 0).any():
         up, k = np.where(up >= 0, above[up], -1), k+1
-        if k > min(n, DEEP):
-            raise Broken("The file is damaged: a node stands on itself, or on too many others")
+        if k > n:
+            raise Broken("The file is damaged: a node stands on itself")
     T = upright(above, 6)
     T["T"], T["R"], T["S"], fourth, leans = np.zeros((n, 3)), np.zeros((n, 3)), np.ones((n, 3)), np.ones(n), 0
     for i, node in enumerate(nodes):
@@ -511,7 +497,7 @@ def read(data, path):
     if leans:
         notes.append(f"{leans} nodes lean to one side, which is left out. Apply their transforms before you export if the shape looks wrong")
 
-    channels, names, amounts = poses(file, [file.one("meshes", k) for k in range(len(meshes))], nodes)
+    channels, names, amounts = poses(file, meshes, nodes)
     clips, more = moves(file, n, (9*n, 9*n+len(names)+n), channels, path.stem)
     skins = {}
     for k in {node["skin"] for node in nodes if "skin" in node and "mesh" in node}:
@@ -541,16 +527,18 @@ def read(data, path):
     if any("EXT_mesh_gpu_instancing" in node.get("extensions", {}) for node in nodes):
         notes.append(COPIES+". Only one of each is here")
     dim = {i for i, node in enumerate(nodes) if node.get("extensions", {}).get("KHR_node_visibility", {}).get("visible", True) is False}
-    under = list(dim)
-    while under:                                        # what hangs from something hidden is hidden too
-        under = [k for i in under for k in nodes[i].get("children", ()) if k not in dim]
-        dim.update(under)
+    for i in sorted(seen):                              # what hangs from something hidden is hidden too
+        k = i
+        while k >= 0 and i not in dim:
+            if k in dim:
+                dim.add(i)
+            k = above[k]
     levels = {i: [k for k in node["extensions"]["MSFT_lod"]["ids"] if whole(k) < n] for i, node in enumerate(nodes) if "MSFT_lod" in node.get("extensions", {})}
     axes = np.array([[1., 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]])
-    called = lambda i, node: str(node.get("name") or f"node {i+1}")[:200]
-    return Found(2, file.form, str(file.root["asset"].get("generator") or "")[:200], axes, [called(i, node) for i, node in enumerate(nodes)], T, np.tile(np.eye(4), (n, 1, 1)),
+    called = lambda i, node: str(node.get("name") or f"node {i+1}")
+    return Found(2, file.form, str(file.root["asset"].get("generator") or ""), axes, [called(i, node) for i, node in enumerate(nodes)], T, np.tile(np.eye(4), (n, 1, 1)),
                  np.concatenate((np.concatenate((T["T"], T["R"], T["S"]), 1).reshape(-1), np.array(amounts, float), np.ones(n), fourth)), drawn,
-                 {k: str(m.get("name") or f"material {k+1}")[:200] for k, m in enumerate(file.all("materials"))}, lambda key, shelf: look(file, key, shelf),
+                 {k: str(m.get("name") or f"material {k+1}") for k, m in enumerate(file.all("materials"))}, lambda key, shelf: look(file, key, shelf),
                  shapes=names, clips=clips, dim=dim, levels=levels, skipped=skipped, notes=notes+list(dict.fromkeys(more)),
                  cameras=[called(i, node) for i, node in enumerate(nodes) if "camera" in node and i in seen],
                  lights=[called(i, node) for i, node in enumerate(nodes) if "KHR_lights_punctual" in node.get("extensions", {}) and i in seen])

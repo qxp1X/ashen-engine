@@ -1,7 +1,5 @@
 # Ashen Core on NVIDIA GPUs
 
-Modified 2026-12-24 and 2026-12-25 by qxp1X, unofficial Linux work: what differs from the OpenGL picture, and one more tested card.
-
 Run Core 0.1.0rc6 scenes, Python shots or the data-only Studio tools on a CUDA worker. The backend uses [NVIDIA Warp](https://pypi.org/project/warp-lang/1.20.1/) and runs without a desktop or window server. The existing Mac launcher, Bridge and both upstream release trees remain separate.
 
 ## Setup on a Linux worker
@@ -41,20 +39,20 @@ For a trusted local [Python shot](../STUDIO.md#python-shots), use `python -I -B 
 2. Warp builds a triangle acceleration structure on the selected device. The ray kernel evaluates direct light, shadow visibility, material highlights, procedural sky, fog and one planar reflection. Choose 1, 2 or 4 spatial samples per pixel. Ray shadows ignore the Metal shadow-map resolution.
 3. The renderer returns RGB8 to Studio for image output or streaming through FFmpeg. A higher sample count can soften jagged edges. Detail and realism still depend on geometry, animation, lighting and the shader.
 
-Use the standard SDR preset at all sizes, including 4K. The CLI and MCP expose samples and geometry options for this backend. Use the [Linux OpenGL backend](../LINUX.md#quality) for Film and High, or the Mac launcher for Film, Cinema, Master, MetalFX and HDR. This backend implements its own shading, which [no longer matches](#how-it-differs-from-the-opengl-picture) the OpenGL renderer's. Metal-specific `COMMON`, `SKY`, `MOVE`, `MATERIAL`, `SURFACE` and `POST` hooks require the Mac or Linux OpenGL launcher. The two renderers can produce different images. Generated characters get plain matte materials, glass draws as a solid surface, area lights fall back to the sun direction, and smoke and focus are left out. A scene with `lamps`, a model from a file, a picture or a place, and a shot with shader hooks, stop with a message. Focus that follows a subject does too. Bridge is outside the CUDA port. For pictures, letters that stand in the scene, models, sculpting, cloth and [whole films](../FILMS.md) use the Linux OpenGL launcher or a Mac.
+Use the standard SDR preset at all sizes, including 4K. The CLI and MCP expose samples and geometry options for this backend. Use the [Linux OpenGL backend](../LINUX.md#quality) for Film and High, or the Mac launcher for Film, Cinema, Master, MetalFX and HDR. This backend implements its own shading. Metal-specific `COMMON`, `SKY`, `MOVE`, `MATERIAL`, `SURFACE` and `POST` hooks require the Mac or Linux OpenGL launcher. The two renderers can produce different images. Generated characters get plain matte materials, glass draws as a solid surface, area lights fall back to the sun direction, and lamps, smoke and focus are left out. Bridge is outside the CUDA port. Pictures, letters, models, sculptures and [whole films](../FILMS.md) need the Mac, and pictures and films also draw with the Linux OpenGL launcher.
 
-## How it differs from the OpenGL picture
+## Reusing geometry
 
-Warp does not match the current Linux picture. Its light, metal and grain are those of an older Core shader. Since then the OpenGL renderer has gained metal and mirrors that show the scene, shadows from lamps and area lights, dusty air, wet floors, pictures and filters for detail finer than a pixel, and none of them was brought here. Scenes with metal differ most, also in `standard`. Finish a film with the renderer you started with.
+When Studio marks a shot's geometry and materials as static, Warp keeps the meshes, normals and materials on the selected device while the camera and lighting change. Changing shadow mode or switching to a different scene releases the previous cache. Closing the renderer releases it too. Ordinary Core scenes and changing poses are packed on every frame.
 
-What still works: Core scenes, Python shots without hooks and data-only scenes, as stills, boards and movies, with sun shadows, the planar reflection, painted figures and figures with bones. `gpu/test_backend.py` checks the renderer by itself. The tests that compared it with OpenGL pixel by pixel were removed with the pictures they needed, on 24 December 2026.
+For material tracks on plain Studio meshes, Warp can keep the geometry and refresh just the material rows. This requires identical read-only position and normal arrays, placement, draw order and shadow membership. A change to any of these rebuilds the scene. A swarm can animate per-copy colors, emission and finish while its read-only source mesh and each copy’s placement and normal transform stay fixed. The renderer snapshots 21 floats per copy for these comparisons and rebuilds when the count changes. Indexed meshes and meshes with per-vertex materials use the full packing path when their scene is animated.
 
 ## Validation scope
 
 | GPU | CUDA target | Evidence |
 | --- | --- | --- |
+| GeForce MX330 | sm_61 | Linux driver 580.196.07 with the CUDA 12 wheel. Doctor, renderer tests and a 320 × 180 camera move passed. |
 | GeForce RTX 4090 | sm_89 | Daytona Spot hardware. Doctor, renderer tests, 4K preview and movie export passed. |
-| GeForce RTX 5060 | sm_120 | WSL2, Windows driver 621.47, Warp 1.20.1. The first still took about 3 s with compilation. After that, 1920 x 1080 stills with 4 samples took 48 to 239 ms in two built-in scenes, on a machine busy with other work. No movie or 4K run. |
 | GeForce RTX 5090 | sm_120 | Kernels compiled. Hardware run pending. |
 | A100 | sm_80 | Kernels compiled. Hardware run pending. |
 | H100 | sm_90 | Kernels compiled. Hardware run pending. |

@@ -1,7 +1,4 @@
-"""The same small JSON Schema vocabulary drives tool discovery and validation.
-
-Modified 2026-12-25 by qxp1X, unofficial Linux work: a camera can name its subject.
-"""
+"""The same small JSON Schema vocabulary drives tool discovery and validation."""
 import difflib
 import math
 import re
@@ -98,9 +95,7 @@ COLOR = array(number(0, 8))
 SEED = number(0, 2147483647, "integer")
 CAMERA = {"eye": XYZ, "target": XYZ, "fov": number(3, 140),
           "roll": {**number(-3600,3600),"description":"Lean in degrees, to the right above zero. Animate it to bank into a turn. Default 0."},
-          "focus": {**number(.001,10000),"description":"Lens focus distance in metres. Animate for a focus pull."},
-          "subject": {"type":"string","pattern":r"^[a-z][a-z0-9_-]{0,47}(\.[\w :.*-]{1,80})?$",
-                      "description":"What stays sharp, with the Linux OpenGL launcher: auto follows who speaks or acts, an object ID or a part such as hero.left_hand stays in focus, everything keeps all depths sharp. A focus distance or its keys win."},
+          "focus": {"anyOf":[number(.001,10000),{"type":"string"}],"description":"What the lens keeps sharp while the rest falls soft. auto follows whoever speaks, else whoever acts, else whoever the camera looks at. A name such as hero or hero.left_hand stays there. Or metres, which can be animated for a focus pull."},
           "breathing": {**number(-.15,.15),"description":"Fractional focal length change at one metre, default zero."}}
 LIGHT = {"direction": array(number(-1, 1)), "power": number(0, 32),
          "area_position":{**XYZ,"description":"Centre of the area light in world metres. Set area_radius above zero."},
@@ -183,7 +178,7 @@ CLIP = {"anyOf":[{"type":"string"}, array(record({"clip":{"type":"string"}, "fro
         "description":"What a model plays: the name of a clip in its file, or a list of clips with from in seconds. Leave out for its first clip. none holds it still."}
 LETTERING = {
     "text": {"type":"string", "description":"What a text object says, in solid letters that stand on position and face -y. \\n starts a line. Set font, size, depth, bevel, align, spacing and line beside it. The material colours it."},
-    "font": {"type":"string", "description":"Any font on this computer by its name, such as Didot Bold, Futura or SF Pro Heavy. Default Helvetica Neue Bold. Another font on it steps in for letters it does not have."},
+    "font": {"type":"string", "description":"Any font on this Mac by its name, such as Didot Bold, Futura or SF Pro Heavy. Default Helvetica Neue Bold. Another font on the Mac steps in for letters it does not have."},
     "size": {**number(.001,1000), "description":"Height of a capital letter in metres. Default 1."},
     "bevel": {**number(0,20), "description":"How far the front edge is rounded, as a share of size. Default 0.012."},
     "align": {**choice("left","center","right"), "description":"Which part of each line stands at position. Default center."},
@@ -228,7 +223,7 @@ SCENE = record({
     "tracks": mapping(array(array({}, 2, 2), 2, 128), 128, r"^([a-z][a-z0-9_.-]{1,80}|objects\.[a-z][a-z0-9_-]{0,47}\.shapes\..{1,80})$")
 }, "version", "duration", "camera", "materials", "objects")
 
-ANIMATED = {"camera": {k: v for k, v in CAMERA.items() if k != "subject"}, "light": LIGHT, "objects": TRANSFORM,
+ANIMATED = {"camera": CAMERA, "light": LIGHT, "objects": TRANSFORM,
             "materials": {k: v for k, v in MATERIAL.items() if k != "color"},
             "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show")}}
 
@@ -236,7 +231,9 @@ ANIMATED = {"camera": {k: v for k, v in CAMERA.items() if k != "subject"}, "ligh
 def track_spec(name, data):
     parts = name.split(".")
     group = parts[0]
-    if group=="views" and len(parts)==3 and parts[1] in data.get("views",{}) and parts[2] in ANIMATED["camera"]:
+    if parts[-1]=="focus" and group in ("camera","views") and len(parts)==(2 if group=="camera" else 3):
+        return number(.001,10000)                          # a word in focus moves by itself
+    if group=="views" and len(parts)==3 and parts[1] in data.get("views",{}) and parts[2] in CAMERA:
         return CAMERA[parts[2]]
     if (len(parts)==4 and group=="objects" and parts[2]=="person" and parts[3] in PERFORMANCE
             and data["objects"].get(parts[1],{}).get("shape")=="person"):

@@ -1,16 +1,12 @@
 """Hair, brows, lashes, fur and grass: many fine strands grown from a sculpted surface.
 
 A few hundred guides leave the surface the way they are combed, slide over what they meet and fall
-under their own weight. Every strand follows the guides nearest its root, so locks form by themselves.
-
-Modified 2026-12-25 by qxp1X, unofficial Linux work: OpenGL draws fewer and wider strands."""
+under their own weight. Every strand follows the guides nearest its root, so locks form by themselves."""
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.spatial import cKDTree
 
 from .sculpt import Figure
-try: from .native import thinner                                        # OpenGL on Linux takes every triangle by itself
-except ModuleNotFoundError: thinner = lambda *q: q
 
 
 def norm(a): return a/np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-9)
@@ -69,7 +65,7 @@ def cut(path, share):
 
 def ribbons(path, width, color, *, taper=(.75, 1, .9, .2), scale=.01):
     """Strands as ribbons. Rays meet them flat and the camera sees them turned to face it."""
-    path, width, color = thinner(path, width, color); path = np.asarray(path, "f4"); n, K = path.shape[:2]; u = np.linspace(0, 1, K); T = norm(np.gradient(path, axis=1)).astype("f4")
+    path = np.asarray(path, "f4"); n, K = path.shape[:2]; u = np.linspace(0, 1, K); T = norm(np.gradient(path, axis=1)).astype("f4")
     pick = np.where(np.abs(T[..., 2:]) < .95, np.array([0, 0, 1.], "f4"), np.array([0, 1., 0], "f4")); side = norm(np.cross(T, pick)).astype("f4")
     h = (np.broadcast_to(width, n)[:, None]*np.interp(u, np.linspace(0, 1, len(taper)), taper)[None]*.5).astype("f4"); s = np.zeros((n, K, 2, 6), "f4")
     color = np.asarray(color, "f4"); s[..., :3] = color[:, None, None] if color.ndim == 2 else color[:, :, None]; s[..., 3] = u[None, :, None]; s[..., 4] = np.stack((h, -h), -1)*scale; s[..., 5] = -11

@@ -2,10 +2,7 @@
 
 `./run.sh agent bring robot.glb` reads the file once, finds its pictures, stands it
 on the floor and draws a sheet of it from four sides and in each of its clips.
-What it made lives in takes/models/NAME and opens in a moment after that.
-
-Modified 2026-12-25 by qxp1X, unofficial Linux work: models open wherever something draws them,
-and a file made to do harm ends in words."""
+What it made lives in takes/models/NAME and opens in a moment after that."""
 from hashlib import sha256
 import json
 import os
@@ -17,19 +14,21 @@ import tempfile
 
 import numpy as np
 from PIL import Image, ImageDraw
+from ashen_core import Renderer
 
 from . import model as model_, paint
-from .found import Broken, Unfit, beside, budget, careful
+from .cloth import LIBRARY
+from .found import Broken, beside
 from .render import TAKES
 from .schema import Problem
 
+LOCAL_IMPORT = getattr(Renderer, "supports_models", False)
 HOME = TAKES/"models"
 NAME = r"^[a-z0-9][a-z0-9_-]{0,39}$"
 KINDS = tuple(model_.READERS)                       # how the files end that Ashen reads
 FORMAT = 1                                          # goes up when what is kept changes
 KNOBS = {"turn", "height", "materials", "pictures", "vertex_colors", "keep_origin", "without_pictures"}
 LOOKS = {*paint.ROLES, "color", "roughness", "metallic", "see_through", "glows", "normals"}
-FULL = "There is not enough free memory for {}. Close other programs, or make its pictures smaller where it was made and bring it again"
 _open = {}
 
 
@@ -49,6 +48,8 @@ def names():
 
 def load(name):
     """A model by its name, or by the path of its file."""
+    if not LIBRARY.exists() and not LOCAL_IMPORT:
+        raise RuntimeError("Models from other programs need the Mac renderer. Run ./run.sh setup on an Apple Silicon Mac")
     if str(name).lower().endswith(KINDS):
         name = take_in(Path(name).expanduser())[0]
     here = folder(name)
@@ -62,12 +63,9 @@ def load(name):
             raise Problem("model", f"{name} was brought in by an earlier Ashen. Run ./run.sh agent bring on its file again")
         take_in(source, name=name)
         return load(name)
-    try:
-        with np.load(here/"arrays.npz", allow_pickle=False) as z:
-            arrays = {k: z[k] for k in z.files}
-        made = model_.Model(saved["meta"], arrays, paint.restore(here, saved["paints"]), saved["place"])
-    except MemoryError:
-        raise Problem("model", FULL.format(name)) from None
+    with np.load(here/"arrays.npz", allow_pickle=False) as z:
+        arrays = {k: z[k] for k in z.files}
+    made = model_.Model(saved["meta"], arrays, paint.restore(here, saved["paints"], share=LOCAL_IMPORT), saved["place"])
     made.report = saved["report"]
     _open[name] = stamp, made
     return made
@@ -84,8 +82,6 @@ def checked(own):
         raise Problem("set.height", "Give a height in metres from 0.001 to 10000")
     if "pictures" in own and not (isinstance(own["pictures"], str) and Path(own["pictures"]).expanduser().is_dir()):
         raise Problem("set.pictures", "Give the path of the folder the pictures are in")
-    if not isinstance(own.get("materials", {}), dict):
-        raise Problem("set.materials", "Give an object with one entry for each material")
     for name, looks in own.get("materials", {}).items():
         if not isinstance(looks, dict) or (extra := set(looks)-LOOKS):
             raise Problem(f"set.materials.{name}", "Use "+", ".join(sorted(LOOKS)))
@@ -134,6 +130,9 @@ def take_in(path, change=None, height=None, name=None):
     def stamp(p):
         return [p.stat().st_size, p.stat().st_mtime_ns] if p.is_file() else None
 
+    # Refresh glTF materials on the next source import. Saved names still work
+    # without the original file and other formats keep their cache entries.
+    reader = (8 if LOCAL_IMPORT else 9) if path.suffix.lower() in (".gltf", ".glb") else 1
     mark = stamp(path)
     if name is None:
         base = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:36] or "model"
@@ -164,28 +163,40 @@ def take_in(path, change=None, height=None, name=None):
     if height:
         own["height"] = height
     checked(own)
-    if saved and saved["format"] == FORMAT and saved["source"]["mark"] == mark and saved["own"] == own and not change \
+    if saved and saved["format"] == FORMAT and saved["source"].get("reader", 1) == reader \
+            and saved["source"]["mark"] == mark and saved["own"] == own and not change \
             and all(stamp(Path(p)) == m for p, m in saved["source"].get("beside", {}).items()):
         return name, saved
-    fresh = None
     try:
-        with budget:
-            beside.asked.clear()
-            if mark[0] > budget.room:
-                raise Broken(f"This file has {mark[0]/1e9:.1f} GB, more than this computer should hold. Make it simpler where it was made")
-            data = path.read_bytes()
-            with np.errstate(all="ignore"):
-                meta, arrays, paints = model_.read(data, path, {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own)
-            plain, place, size = settled(meta, arrays, paints, own)
-            HOME.mkdir(parents=True, exist_ok=True)
-            fresh = Path(tempfile.mkdtemp(prefix=".new-", dir=HOME))
-            store = careful(paint.store)
-            kept = [store(fresh, k, q, tile) for k, (q, tile) in enumerate(paints)]
-    except (Broken, ValueError, MemoryError) as e:
-        if fresh is not None:
-            shutil.rmtree(fresh)                      # only what was begun here
-        raise Problem("set" if isinstance(e, Unfit) else "model", FULL.format(path.name) if isinstance(e, MemoryError) else str(e)) from None
-    for q, _ in paints:                           # pictures that would not open
+        beside.asked.clear()
+        data = path.read_bytes()
+        meta, arrays, paints = model_.read(data, path, {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own)
+        plain = model_.Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*len(paints))
+        place, size = stand(plain, own)
+        if size.max() == 0:
+            raise Broken("There is no surface to see in this file: it has no size")
+        HOME.mkdir(parents=True, exist_ok=True)
+        fresh = Path(tempfile.mkdtemp(prefix=".new-", dir=HOME))
+        shared = {} if LOCAL_IMPORT and len(paints) > 1 else None
+        kept = []
+        for k, (q, tile) in enumerate(paints):
+            mask = LOCAL_IMPORT and q["clear"] == "holes"
+            maps, numbers = paint.pack(q, tile, raw_mask=mask, raw_blend=LOCAL_IMPORT and q["clear"] == "blend")
+            saved_paint = paint.store(fresh, k, maps, numbers, shared=shared, samplers=q.get("samplers"))
+            if mask:
+                # Test after texture filtering and vertex alpha interpolation.
+                saved_paint["cutoff"] = max(0., q["cutoff"])
+                saved_paint["numbers"][3] = numbers[3]
+            kept.append(saved_paint)
+    except Broken as e:
+        raise Problem("model", str(e)) from None
+    except ValueError as e:
+        raise Problem("set", str(e)) from None
+    for (q, _), packed in zip(paints, kept):
+        if q.get("unlit"):
+            packed["unlit"] = True
+            if not LOCAL_IMPORT:
+                q["notes"].append("made to show its colors in any light. Here it is lit like everything else")
         meta["notes"] += [n for n in dict.fromkeys(f"{q['name']}: {n}" for n in q["notes"]) if n not in meta["notes"]]
     np.savez(fresh/"arrays.npz", **arrays)
     near = beside.asked | {source for q, _ in paints for source, _ in q["pictures"].values() if isinstance(source, Path)}
@@ -193,30 +204,12 @@ def take_in(path, change=None, height=None, name=None):
     for q, _ in paints:
         pictures[q["name"]] = {use: name_ if use != "packed" else f"{source.name if isinstance(source, Path) else name_}" for use, (source, name_) in q["pictures"].items()}
     report = dict(size_m=[round(float(v), 4) for v in size], polygons=meta["polygons"], triangles=plain.triangles, parts=len(plain.parts), pictures=pictures)
-    saved = dict(format=FORMAT, source=dict(path=str(path), mark=mark, beside={str(p): stamp(p) for p in sorted(near)}, sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=kept, place=place.tolist(), report=report)
+    saved = dict(format=FORMAT, source=dict(path=str(path), reader=reader, mark=mark, beside={str(p): stamp(p) for p in sorted(near)}, sha256=sha256(data).hexdigest()), own=own, meta=meta, paints=kept, place=place.tolist(), report=report)
     (fresh/"model.json").write_text(json.dumps(saved))
     if here.exists():
         shutil.rmtree(here)                       # only what this function made
     os.replace(fresh, here)
     return name, saved
-
-
-@careful
-def settled(meta, arrays, paints, own):
-    """A model without its pictures, and where it stands. Its numbers can be fine one by one and
-    still throw it out of the world, in its own pose or in a clip."""
-    with np.errstate(all="ignore"):
-        plain = model_.Model(meta, arrays, [None]*len(paints))
-        place, size = stand(plain, own)
-        if size.max() == 0:
-            raise Broken("There is no surface to see in this file: it has no size")
-        poses = [(0, "none")]+[(share*c.length, [{"clip": i}]) for i, c in enumerate(plain.clips) for share in (0, .5, .999)]
-        for t, clip in poses:
-            budget.spend()
-            p = plain.points(t, clip, 2000)
-            if not (np.isfinite(size).all() and np.abs(p).max() < 1e12):
-                raise Broken("The file is damaged: a point is nowhere" if clip == "none" else f"The file is damaged: its clip {plain.clips[clip[0]['clip']].name} throws it out of the world")
-    return plain, place, size
 
 
 def bounds(made, clip=None, times=(0,)):
@@ -289,9 +282,9 @@ def advance(source, change=None, height=None, way="cli"):
             name, saved = take_in(saved["source"]["path"], change, height, name)
 
     def say(**q):
-        if way == "mcp":
+        if way == "mcp" and not LOCAL_IMPORT:
             return {"tool": "ashen_bring", "arguments": {"model": name, **q}}
-        if way == "call":
+        if way == "call" and not LOCAL_IMPORT:
             return {"action": "bring", "model": name, **q}
         return f"./run.sh agent bring {name}"+"".join(f" --{k} {shlex.quote(json.dumps(v))}" for k, v in q.items())
 

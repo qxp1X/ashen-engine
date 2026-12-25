@@ -4,16 +4,12 @@ Standard is one pass in the shot's own light. Film adds the Metal film finish: s
 motion and antialiasing, lens blur, bloom, local detail and exposure, all in linear light. High is film
 plus screen-space lighting: ambient occlusion, reflections of what is on screen and one diffuse bounce.
 On a Mac, lighting="reflections" and "gi" trace rays. Here the same names choose the screen-space passes.
-
-Modified 2026-12-25 by qxp1X, unofficial Linux work: lighter sheets of figures without a graphics card.
 """
-from functools import cache
 import importlib.util
 from pathlib import Path
 
 from ashen_core.renderer import capabilities
 from frame_rates import STUDIO_FPS
-from gl import is_software
 from .schema import Problem, choice, number
 
 _spec = importlib.util.spec_from_file_location("studio.metal_quality", Path(__file__).resolve().parents[3] / "mac/studio/quality.py")
@@ -32,27 +28,24 @@ OPTIONS["subframes"] = {**number(1, 128, "integer"), "description":
 OPTIONS["lighting"] = {**choice("raster", "reflections", "gi"), "description":
                        "On Linux, reflections and gi are screen-space passes: occlusion and on-screen reflections, and for gi one "
                        "diffuse bounce. Overrides quality."}
+OPTIONS["samples"] = {**OPTIONS["samples"], "description":
+                      "Raster samples per pixel. The GPU can round up. Screen-space lighting uses one sample "
+                      "per pixel and smooths edges across subframes."}
 OPTIONS["gi_samples"] = {**number(1, 64, "integer"), "description": "Bounce rays per pixel and subframe"}
 
 
 def feature_report():
+    from .cloth import linux_status
     return {**capabilities(), "codecs": CODECS, "presets": list(PRESETS), "frame_rates": list(STUDIO_FPS),
-            "suggested_render": {"quality": "high", "codec": "h264"},
+            "cloth": linux_status(), "suggested_render": {"quality": "high", "codec": "h264"},
             "lighting": ["raster", "reflections", "gi"], "lighting_method": "screen space"}
-
-
-@cache
-def sheet():
-    """How to draw a sheet that is only looked at. A figure has millions of triangles, which a graphics card
-    takes in its stride. Without one a smaller picture from the coarser skin does, in seconds instead of minutes."""
-    return dict(size="960x540", samples=1) if is_software(capabilities()["device"]) else {}
 
 
 def resolve(args, action, size, w, h, frames, fps):
     quality = args.get("quality", "film")
     preset = PRESETS[quality]
     film = "subframes" in preset or any(k in args for k in ("subframes", "shutter", "aperture", "focus", "bloom", "detail"))
-    aperture = args.get("aperture", 0)
+    aperture = args.get("aperture")  # None lets the scene open its lens. Zero forces a pinhole.
     if "focus" in args and not aperture:
         raise Problem("focus", "Choose a positive aperture in mm to use a focus distance")
     subframes = args.get("subframes", 8 if aperture else preset.get("subframes", 4 if args.get("shutter") else 1))
@@ -64,6 +57,8 @@ def resolve(args, action, size, w, h, frames, fps):
         raise Problem("gi_samples", "Choose lighting=gi or omit gi_samples")
     settings = dict(lighting=lighting, exposure=args.get("exposure", 0),
                     samples=args.get("samples", 1 if size == "draft" or subframes >= 12 else 4))   # a long exposure smooths its own edges
+    if lighting != "raster":
+        settings["samples"] = 1  # The screen passes read one depth and normal per pixel.
     if lighting == "gi":
         settings["gi_samples"] = args.get("gi_samples", preset.get("gi_samples", 4))
     if film:
@@ -78,5 +73,5 @@ def resolve(args, action, size, w, h, frames, fps):
         plan.update(fps=fps, codec=codec, format=CODECS[codec])
     if film:
         plan.update(shutter=shutter, shutter_seconds=shutter / (360 * fps), scene_samples=frames * subframes,
-                    sampling_fps=fps, focus=settings["focus"] or "target")
+                    sampling_fps=fps, aperture=aperture or 0, focus=settings["focus"] or "target")
     return plan, settings

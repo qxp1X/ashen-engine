@@ -7,17 +7,15 @@
 
 Lengths are centimetres. x runs to the right of the front view, y away from the viewer and z up.
 Strokes work in order, each on what the ones before it left. `on` says which side a stroke is
-drawn on, as [across, up], and the engine finds the surface there.
-
-Modified 2026-12-25 by qxp1X, unofficial Linux work: Linux builds Clay.cpp itself and looks at what it is asked first."""
+drawn on, as [across, up], and the engine finds the surface there."""
 import ctypes as ct
-import re
 import shutil
 import tempfile
 from functools import cache
 from pathlib import Path
 import hashlib
 import json
+import os
 
 import numpy as np
 from scipy.interpolate import CubicSpline, PchipInterpolator
@@ -29,8 +27,6 @@ from scipy.ndimage import gaussian_filter1d
 from ashen_core import Material
 from .cloth import LIBRARY
 from .sculpt import INK, LEATHER, Figure, rotate
-try: from .native import DETAIL, READ, air, kept, keep as store, library, opened, sane, tape          # linux/lib/studio builds the same C++ file
-except ModuleNotFoundError: DETAIL, READ = 1., (); library = kept = store = None; air = sane = tape = lambda *_: None; opened = lambda q: q
 
 SHAPES = ("ball", "limb", "block", "loft", "plate", "wrap", "plane", "web")
 VERBS = {"add": 0, "cut": 1, "keep": 2, "swell": 3, "crease": 3, "rough": 4, "paint": 5}
@@ -47,7 +43,6 @@ STROKE = np.dtype([("mode", "i4"), ("shape", "i4"), ("group", "i4"), ("other", "
 
 @cache
 def _native():
-    if library: return library()
     if not LIBRARY.exists():
         raise RuntimeError("Sculpting needs the Mac renderer. Run ./run.sh setup on an Apple Silicon Mac")
     return ct.CDLL(str(LIBRARY))
@@ -85,10 +80,9 @@ def spread(strokes):
     out = []
     for s in strokes:
         if "strokes" not in s: out.append(s); continue
-        inner = spread(s["strokes"])
         for left in ((False, True) if s.get("mirror") else (False,)):
             R, o, k = frame(s.get("turn")), np.asarray(s.get("at", (0, 0, 0)), float), float(s.get("scale", 1)); M = np.diag([-1., 1, 1]) if left else np.eye(3)
-            for q in inner:
+            for q in spread(s["strokes"]):
                 if "on" in q: raise ValueError("Inside a group give points in full instead of on")
                 q = dict(q, soft=q.get("soft", 0)*k) if "soft" in q else dict(q); own = frame(q.get("turn"))
                 if "paths" in q: q["paths"] = [[(M @ (R @ (np.array(p[:3], float)*k)+o)).tolist() for p in line] for line in q["paths"]]
@@ -100,31 +94,31 @@ def spread(strokes):
                 if "rows" in q: q["rows"] = [[*(np.array(r[:4])*k), *([(-1 if left else 1)*r[4]*k, *r[5:]] if len(r) > 4 else [])] for r in q["rows"]]
                 if "away" in q: q["away"] = M @ R @ np.asarray(q["away"], float); q.pop("turn", None)
                 out.append(q)
-            opened(out)
     return out
 
 
-KEPT = kept() if kept else Path(tempfile.gettempdir())/"ashen-clay"                         # sculpted parts that have not changed are read back from here
+KEPT = Path(tempfile.gettempdir())/"ashen-clay"                         # sculpted parts that have not changed are read back from here
 
 
-def shelf(name):
-    """The file for a part. Its name comes from somebody's sculpture and could be a path, so it never becomes one."""
-    return "part-"+hashlib.sha256(name.encode("utf-8", "surrogatepass")).hexdigest()[:32]
+def held(name):
+    """Where something is kept. Asking for it counts as using it, so what is in use outlives what is not."""
+    folder = KEPT/name
+    try: os.utime(folder)
+    except OSError: pass
+    return folder
 
 
 def keep(folder, arrays):
-    """Write arrays whole or not at all, and drop the oldest once they fill more than four gigabytes."""
-    if not all(re.fullmatch(r"[a-z0-9-]{1,40}", k) for k in arrays): raise ValueError("Files are named by the engine. Use shelf(name) for a part")
-    if store: return store(KEPT, folder, arrays)
+    """Write arrays whole or not at all, and drop what was used longest ago once they fill an eighth of the free disk, 4 to 40 gigabytes."""
     try:
         KEPT.mkdir(exist_ok=True); new = Path(tempfile.mkdtemp(dir=KEPT, prefix="new-"))
         for k, a in arrays.items(): np.save(new/f"{k}.npy", a)
         try: new.rename(folder)
         except OSError: shutil.rmtree(new, ignore_errors=True)
-        size = 0
+        size, room = 0, min(max(shutil.disk_usage(KEPT).free/8, 4e9), 4e10)
         for old in sorted(KEPT.iterdir(), key=lambda q: -q.stat().st_mtime):
             size += sum(q.stat().st_size for q in old.iterdir())
-            if size > 4e9: shutil.rmtree(old, ignore_errors=True)
+            if size > room: shutil.rmtree(old, ignore_errors=True)
     except OSError: pass
 
 
@@ -262,7 +256,7 @@ class Clay:
     # ---- asking the engine --------------------------------------------------------------
     def packed(self):
         rows = np.array(self.rows, STROKE) if self.rows else np.zeros(0, STROKE); data = np.concatenate(self.data).astype("f4") if self.data else np.zeros(1, "f4")
-        tape(rows, data, self.names); return rows, np.r_[data, np.zeros(4, "f4")].astype("f4")
+        return rows, np.r_[data, np.zeros(4, "f4")].astype("f4")
 
     def distance(self, part, p, reach=0.):
         """How far points are from a part, less than nothing inside. Far quicker for many points with a reach, beyond which only `far` is known."""
@@ -287,9 +281,9 @@ class Clay:
         rows, data = self.packed(); lo, hi = self.boxes[part]
         if lo[0] > hi[0]: raise ValueError(f"{part} has no shape to show. Start it with an add")
         size = float((hi-lo).max()); coarse = coarse or min(size/36, float(self.parts[part].get("coarse", 1e9))); layer = [abs(s.get("out", 0)) for s in self.parts[part]["strokes"] if s.get("add") == "wrap" and not s.get("own")]     # a layer hides what is finer than itself
-        finest = finest or max(size/1800, float(self.parts[part].get("finest", min(layer) if layer else 0)))/(self.fine if self.fine > 1 else self.fine**.5); lo, hi = lo-coarse*2, hi+coarse*2
+        finest = finest or max(size/1800, float(self.parts[part].get("finest", min(layer) if layer else 0)))/self.fine; lo, hi = lo-coarse*2, hi+coarse*2
         box = np.r_[lo, hi].astype("f4"); cells = np.array([coarse, finest], "f4"); n = np.zeros(2, "i8"); L = _native()
-        kept = KEPT/hashlib.sha1((self.key()+part+repr((box.tolist(), cells.tolist(), Path(L._name).stat().st_mtime_ns))).encode()).hexdigest()[:20]
+        kept = held(hashlib.sha1((self.key()+part+repr((box.tolist(), cells.tolist(), Path(L._name).stat().st_mtime_ns))).encode()).hexdigest()[:20])
         try: return tuple(np.load(kept/f"{k}.npy") for k in "pqsi")
         except (OSError, ValueError, EOFError): pass
         L.ashen_clay(_at(rows), len(rows), _at(data), len(self.names), self.names.index(part), _at(self.bases[part]), _at(box), _at(cells), _at(n))
@@ -316,7 +310,7 @@ class Clay:
         e = np.sort(np.concatenate((t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]])), 1); third = np.concatenate((t[:, 2], t[:, 0], t[:, 1])); o = np.lexsort((e[:, 1], e[:, 0])); e, third = e[o], third[o]; twin = np.flatnonzero((e[1:] == e[:-1]).all(1))
         first = np.r_[True, (e[1:] != e[:-1]).any(1)]; bend = np.column_stack((third[twin], third[twin+1])); link = np.ascontiguousarray(np.vstack((e[first], bend)), "u4")
         rest = (np.linalg.norm(p[link[:, 0]]-p[link[:, 1]], axis=1)*slack).astype("f4"); give = np.r_[np.full(first.sum(), 2e-8), np.full(len(bend), 1.6e-5/stiff)].astype("f4")
-        cell = .6; lo = p.min(0)-4; dims = np.ceil((p.max(0)+4-lo)/cell).astype("i4")+1; lo[2] -= 6; dims[2] += 10; air(dims); z, y, x = np.meshgrid(*(np.arange(k, dtype="f4") for k in dims[::-1]), indexing="ij"); at = np.stack((x, y, z), -1).reshape(-1, 3)*cell+lo
+        cell = .6; lo = p.min(0)-4; dims = np.ceil((p.max(0)+4-lo)/cell).astype("i4")+1; lo[2] -= 6; dims[2] += 10; z, y, x = np.meshgrid(*(np.arange(k, dtype="f4") for k in dims[::-1]), indexing="ij"); at = np.stack((x, y, z), -1).reshape(-1, 3)*cell+lo
         grid = np.minimum.reduce([d(q, at, 3.) for q in ([over] if isinstance(over, str) else over)]); inside = grid < 0; grid = np.minimum(grid, at[:, 2]-(at[inside, 2]+grid[inside]).min() if inside.any() else 1e9).astype("f4")          # and the floor they stand on
         p = np.ascontiguousarray(p, "f4"); lo = lo.astype("f4")
         _native().ashen_clay_wear(_at(p), ct.c_int64(len(p)), _at(link), _at(rest), _at(give), ct.c_int64(len(link)), _at(hold), _at(grid), _at(dims), _at(lo), *(ct.c_float(k) for k in (cell, gap, grip, seconds)), int(steps))
@@ -363,9 +357,20 @@ def subdivide(p, s, t):
     m = k.reshape(3, -1).T+n; return np.vstack((new, mid)).astype("f4"), np.vstack((s, (s[a]+s[b])/2)), np.concatenate((np.stack((t[:, 0], m[:, 0], m[:, 2]), 1), np.stack((t[:, 1], m[:, 1], m[:, 0]), 1), np.stack((t[:, 2], m[:, 2], m[:, 1]), 1), m))
 
 
+def told(pores=.35, lines=.25, *, oil=1., size=1., freckles=0., age=0., seed=0):
+    """What skin is like, in the two numbers each of its points can spare. How open its pores are and how lined it is
+    change from place to place. The rest is one whole number for the whole body, which blending between points keeps."""
+    step = lambda v, most: int(round(min(max(v/most, 0), 1)*15))
+    return 4*(step(oil, 2)+16*step(size, 2)+256*step(freckles, 1))+np.clip(pores, 0, 1.9), 4*(step(age, 1)+16*(int(seed) % 64))+np.clip(lines, 0, 1.9)
+
+
 def coat(p, q, s, i, cut=None, scale=.01):
     """A mesh the engine can draw, in metres, with coordinates that ride on its surface. `cut` is where cloth lay before it hung."""
-    s = s.copy(); own = (s[:, 5] < 0) & (s[:, 5] != LOOKS["eye"]); c = p if cut is None else cut; s[own, 3], s[own, 4] = 10*(c[own, 0]+.37*c[own, 1]), 10*(c[own, 2]-.57*c[own, 1])
+    s = s.copy(); own = (s[:, 5] < 0) & (s[:, 5] != LOOKS["eye"]); c = p if cut is None else cut
+    skin = own & (s[:, 5] > -9.6)                                        # skin finds its own place. A creature's is alike all over, a person's comes with what each place is like
+    if skin.any() and not s[skin, 3].any(): s[skin, 3], s[skin, 4] = told()
+    own &= ~skin
+    s[own, 3], s[own, 4] = 10*(c[own, 0]+.37*c[own, 1]), 10*(c[own, 2]-.57*c[own, 1])
     out = Figure(p*np.float32(scale), q, s, i); kind = -float(s[0, 5])
     if kind > 8.5: out.alive = 9 if kind < 9.6 else round(kind)
     return out

@@ -1,21 +1,15 @@
-"""Headless ray renderer for the shared Ashen scene and camera API.
-
-Modified 2026-12-24 by qxp1X, unofficial Linux work: world() keeps the materials
-of painted figures per corner, and a scene with lamps stops.
-"""
+"""Headless ray renderer for the shared Ashen scene and camera API."""
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
+from types import SimpleNamespace
 
 import numpy as np
 import warp as wp
 
 from ashen_core.scene import unit, vector
-from studio.flatten import flatten
+from studio.flatten import flatten, material_row, swarm_materials
 import kernels
-
-LAMPS = ("Warp does not draw lamps. Take them out of the scene, or draw it with ./run.sh, whose OpenGL renderer has "
-         "them")
 
 
 def device_for(name):
@@ -62,20 +56,75 @@ def mesh(points):
                    indices=wp.array(np.arange(len(points), dtype=np.int32), dtype=wp.int32))
 
 
+def _placements(objects):
+    """Collect placement views. Snapshot only when storing a new device mesh."""
+    parts = []
+    for item in objects:
+        m = item.mesh
+        if (any(hasattr(m, k) for k in ("surface", "smoke", "paint", "rest"))
+                or getattr(m, "corners", None) is not None
+                or m.positions.flags.writeable or m.normals.flags.writeable):
+            return None
+        if hasattr(item, "records"):
+            if item.records.shape != (item.count, 32):
+                return None
+            # The last column of each normal row holds material values.
+            position = item.records[:, :12]
+            transform = item.records[:, 12:24].reshape(-1, 3, 4)[:, :, :3]
+        else:
+            position, transform = np.asarray(item.position), np.asarray(item.transform)
+        parts.append(SimpleNamespace(points=m.positions, normals=m.normals, casts=item.casts_shadow,
+                                     position=position, transform=transform))
+    return parts or None
+
+
+def _same_placements(parts, old):
+    if parts is None or old is None or len(parts) != len(old):
+        return False
+    for a, b in zip(parts, old):
+        if a.points is not b.points or a.normals is not b.normals or a.casts != b.casts:
+            return False
+        for x, y in ((a.position, b.position), (a.transform, b.transform)):
+            if x.dtype != y.dtype or not np.array_equal(x, y):
+                return False
+    return True
+
+
+def _materials(objects):
+    """Repack only the nine shading values per triangle in scene order."""
+    sizes = [len(item.mesh.positions)//3 * getattr(item, "count", 1) for item in objects]
+    rows = np.empty((sum(sizes), 9), "f4")
+    start = 0
+    for item, size in zip(objects, sizes):
+        if not size:
+            continue
+        out = rows[start:start+size]
+        if hasattr(item, "records"):
+            swarm_materials(out.reshape(item.count, -1, 9), item.records)
+        else:
+            out[:] = material_row(item.material)
+        # Only the first triangle of each copy needs validation.
+        if not np.isfinite(out[::len(item.mesh.positions)//3]).all():
+            raise ValueError("Expected finite geometry and materials")
+        start += size
+    return rows.reshape(-1, 3, 3)
+
+
 class Renderer:
     """One device per renderer. Shadow rays do not use the API's shadow map size."""
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *,
-                 source=None, device="cuda:0"):
+                 source=None, device="cuda:0", reuse_meshes=False):
         if source is not None:
-            raise ValueError("Warp runs no Metal shader hooks (COMMON, SKY, MOVE, MATERIAL, SURFACE, POST). Take them "
-                             "out of the shot, or draw it with ./run.sh shot")
+            raise ValueError("Custom Metal shaders require ./run.sh shot on Apple Silicon")
         if not all(type(n) is int and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Dimensions and shadow size must be integers from 1 to 16384")
         if type(samples) is not int or samples not in (1, 2, 4):
             raise ValueError("Expected 1, 2 or 4 samples")
         self.width, self.height, self.samples = width, height, samples
         self._lock = Lock()
+        self._reuse_meshes = reuse_meshes
+        self._frozen = None
         self._device = device_for(device)
         self.shader_sha256 = sha256(Path(kernels.__file__).read_bytes()).hexdigest()
         self._pixels = wp.empty((height, width, 3), dtype=wp.uint8, device=self._device)
@@ -93,42 +142,58 @@ class Renderer:
         self.close()
 
     def close(self):
-        with self._lock:
+        with self._lock, wp.ScopedDevice(self._device):
+            self._frozen = None
             self._pixels = None
 
-    @staticmethod
-    def world(vertices, casters):
-        """Upload flattened geometry. Retain the returned Mesh objects through
-        readback: the kernel only sees their IDs."""
-        world, meshes = kernels.World(), []
-        if len(vertices):
-            meshes.append(mesh(vertices[:, :3]))
-            world.mesh = meshes[0].id
-            if casters is not None:
-                if len(casters) != len(vertices):
-                    meshes.append(mesh(casters))
-                world.casters = meshes[-1].id
-            world.normals = wp.array(np.ascontiguousarray(vertices[:, 3:6]), dtype=wp.vec3)
-            # Only a painted figure varies inside a triangle. Send the rest a third of the rows.
-            mats = vertices[:, 6:].reshape(-1, 3, 9)
-            world.painted = int((mats[:, 1:] != mats[:, :1]).any())
-            mats = mats if world.painted else mats[:, 0]
-            world.materials = wp.array(np.ascontiguousarray(mats).reshape(-1, 3, 3), dtype=wp.vec3)
-        return world, meshes
-
-    def render(self, scene, camera, *, shadows=True):
-        if len(getattr(scene, "lamps", ())):
-            raise ValueError(LAMPS)  # the picture would not show that they are missing
-        view = view_for(scene, camera, self.width / self.height)
+    def _world(self, scene, shadows):
+        # Studio shares one token only while geometry and materials are
+        # frozen. Ordinary mutable scenes must be packed on every call.
+        token = getattr(scene, "_static_token", None)
+        parts = _placements(scene.objects) if self._reuse_meshes and token is None else None
+        if self._frozen is not None and self._frozen.shadows == shadows:
+            if token is not None and self._frozen.token is token:
+                return self._frozen
+            if _same_placements(parts, self._frozen.parts):
+                # Material tracks leave the mesh and its acceleration structure intact.
+                if self._frozen.geometry is not None:
+                    self._frozen.world.materials = wp.array(_materials(scene.objects), dtype=wp.vec3)
+                return self._frozen
+        self._frozen = None
         vertices, casters = flatten(scene, shadows)
         if not np.isfinite(vertices).all():
             raise ValueError("Expected finite geometry and materials")
+        world = kernels.World()
+        geometry = shadow = None
+        if len(vertices):
+            # The full caster array already contains contiguous positions.
+            all_cast = casters is not None and len(casters) == len(vertices)
+            geometry = mesh(casters if all_cast else vertices[:, :3])
+            world.mesh = geometry.id
+            if casters is not None:
+                shadow = geometry if all_cast else mesh(casters)
+                world.casters = shadow.id
+            world.normals = wp.array(np.ascontiguousarray(vertices[:, 3:6]), dtype=wp.vec3)
+            mats = np.ascontiguousarray(vertices[::3, 6:]).reshape(-1, 3, 3)
+            world.materials = wp.array(mats, dtype=wp.vec3)
+        # World holds only mesh IDs. Keep both owners through readback.
+        packed = SimpleNamespace(token=token, parts=parts, shadows=shadows, world=world, geometry=geometry, shadow=shadow)
+        if parts is not None:
+            for part in parts:
+                part.position = part.position.copy()
+                part.transform = part.transform.copy()
+        if token is not None or parts is not None:
+            self._frozen = packed
+        return packed
+
+    def render(self, scene, camera, *, shadows=True):
+        view = view_for(scene, camera, self.width / self.height)
         with self._lock, wp.ScopedDevice(self._device):
             if self._pixels is None:
                 raise RuntimeError("Renderer has been closed")
-            world, keep = self.world(vertices, casters)
+            packed = self._world(scene, shadows)
             wp.launch(kernels.render, dim=(self.height, self.width), device=self._device,
-                      inputs=[world, view, self.samples], outputs=[self._pixels])
+                      inputs=[packed.world, view, self.samples], outputs=[self._pixels])
             rgb = self._pixels.numpy()
             return rgb if self._device.is_cuda else rgb.copy()
 

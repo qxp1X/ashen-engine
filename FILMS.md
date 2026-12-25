@@ -30,6 +30,26 @@ The draft is 720 pixels high at 30 frames a second. It shows the timing and the 
 
 Only what changed is drawn again. Edit one shot and the others are kept, down to pieces of two seconds. A film that was stopped goes on where it was. Changing only sound or titles is quick.
 
+## Make a video from a folder of pictures
+
+```bash
+./run.sh agent film ~/Pictures/harbor
+```
+
+Hand over a folder of photos, drawings or images and get a film back. Every picture becomes a shot the camera moves through, with the people in it breathing and blinking, light running along what glows, music and fades. The shots follow the names of the files, so `01.jpg` comes first. Contact sheets and storyboards in the folder are left out. No 3D work and no script is needed.
+
+Then direct it by naming a shot:
+
+```bash
+./run.sh agent film harbor --set '{"shots": {"03-storm": {"seconds": 6, "camera": {"move": "into", "look": "person_1"}}}}'
+```
+
+A picture also works as one shot of any other film. Give its path as the `scene`. `./run.sh agent describe shot camera` lists the moves. [How a picture becomes a place](PICTURES.md#a-whole-picture-as-a-place).
+
+## Who stays sharp
+
+In a film with people the lens follows whoever speaks, else whoever acts, else whoever the camera looks at. It glides from one to the next and the rest falls soft. Say `"focus": "hero"` on a shot to stay with someone, `"hero.left_hand"` for a detail, or `false` to keep everything sharp. The same words work as `focus` on the camera of a [JSON scene](DIRECTING.md).
+
 ## Write the list
 
 The film lives in `takes/films/NAME`. Put the shots there as JSON scenes or [Python shots](STUDIO.md#python-shots), then list them in `film.json` by hand or with `--set`.
@@ -53,7 +73,7 @@ The film lives in `takes/films/NAME`. Put the shots there as JSON scenes or [Pyt
 ./run.sh agent film harbor --set '{"fade_out": 2, "sound": {"soundtrack": "ambient"}}'
 ```
 
-`--set` changes only what it names. A list replaces the whole list and `null` removes a field. On Linux, braces with the names of shots change only those shots. `--set @changes.json` reads the change from a file.
+`--set` changes only what it names. A list replaces the whole list and `null` removes a field. `--set @changes.json` reads the change from a file.
 
 | For each shot | |
 | --- | --- |
@@ -89,7 +109,7 @@ Shots that share a set can share its code. A shot can `import` any Python file t
 "titles": [{"text": "THE LIGHTKEEPER", "place": [0.5, 0.86], "size": 0.042, "font": "Futura Medium", "spacing": 0.32, "at": 1.4, "seconds": 3.2, "fade": 0.8}]
 ```
 
-They lie on the finished picture, sharp at any size. `place` is `center`, `top`, `bottom left` and so on, or `[x, y]` from 0 to 1 from the top left. `size` is the height of a capital as a share of the picture. Any font on the computer works by its name, and `\n` starts a line. `shade` is the soft dark behind the letters, 0 for none. In a Python shot, `s.title("Words", "bottom left", opacity=...)` does the same for one frame. For letters that stand in the scene, use [`s.text`](STUDIO.md#letters-and-pictures).
+They lie on the finished picture, sharp at any size. `place` is `center`, `top`, `bottom left` and so on, or `[x, y]` from 0 to 1 from the top left. `size` is the height of a capital as a share of the picture. Any font on the Mac works by its name, and `\n` starts a line. `shade` is the soft dark behind the letters, 0 for none. In a Python shot, `s.title("Words", "bottom left", opacity=...)` does the same for one frame. For letters that stand in the scene, use [`s.text`](STUDIO.md#letters-and-pictures).
 
 ## What it notices
 

@@ -1,10 +1,8 @@
-"""Data-only music and cue sheets shared by Studio, MCP and the local CLI.
-
-Modified 2026-12-24 by qxp1X, unofficial Linux work: the voice comes from speech.py.
-"""
+"""Data-only music and cue sheets shared by Studio, MCP and the local CLI."""
 from itertools import chain
 from pathlib import Path
 import json
+import os
 import tempfile
 from time import perf_counter
 import wave
@@ -12,9 +10,8 @@ import wave
 import numpy as np
 import media
 from publish import publish
-from . import speech
 from .effects import LENGTHS, SURFACES, layer
-from .dialogue import ROOMS, duck, finish
+from .dialogue import SAY, ROOMS, duck, finish
 from .orchestra import RATE, movements, notes
 from .schema import Problem, SEED, array, choice, number, record, validate
 
@@ -33,8 +30,7 @@ PART = record(dict(voice=choice("strings","brass","choir"),at=number(0,3600),
               "voice","notes")
 SURFACE = record(dict(at=number(0,3600),material=choice(*SURFACES)),"at","material")
 LINE = record(dict(at=number(0,3600),duration=number(.12,30),gain=number(0,2),
-                   text={"type":"string","description":"Up to 320 printable characters without square brackets."},
-                   **speech.FIELDS),
+                   text={"type":"string","description":"Up to 320 printable characters without square brackets."}),
               "at","duration","text")
 OPTIONS = {
     "soundtrack": {**choice(*STYLES), "description":"auto accents likely cuts. astra follows The Tidal Engine. effects plays only specified parts, cues and clips."},
@@ -42,7 +38,7 @@ OPTIONS = {
     "parts": array(PART,1,16),
     "surfaces": {**array(SURFACE,1,64),"description":"Timed changes of floor material for footstep cues, including repeats. Start with at=0."},
     "room": {**choice(*ROOMS),"description":"Reflections on generated music, speech and effects. Default dry."},
-    "dialogue": {**array(LINE,1,32),"description":speech.DESCRIPTION},
+    "dialogue": {**array(LINE,1,32),"description":"Plain text phrases. Each needs at, duration and text. Uses the installed macOS voice."},
     "duck": {**number(0,1),"description":"How much to lower generated music during dialogue. Default 0.72."},
     "music": number(0,1), "effects": number(0,1), "sound_seed": SEED,
 }
@@ -62,7 +58,7 @@ def defaults(value):
 def capabilities():
     return dict(soundtracks=STYLES, cues=list(LENGTHS), voices=PART["properties"]["voice"]["enum"], rate=RATE,
                 rooms=list(ROOMS),footstep_materials=list(SURFACES),
-                dialogue=bool(speech.available()))
+                dialogue=os.access(SAY,os.X_OK))
 
 
 def placements(spec):
@@ -97,7 +93,9 @@ def plan(args, seconds, default="auto", original=False):
             raise Problem(f"dialogue.{i}.text","Use 1 to 320 printable characters without square brackets")
         if line["at"]+line["duration"]>seconds+1e-9:
             raise Problem(f"dialogue.{i}.duration",f"End this phrase by {seconds:g} seconds")
-    spoken = speech.check(data["dialogue"]) if data.get("dialogue") else {}
+    if data.get("dialogue"):
+        if not os.access(SAY,os.X_OK):
+            raise Problem("dialogue","Use macOS with an installed speech voice")
     previous = -1
     for i,change in enumerate(data.get("surfaces",[])):
         if not previous<change["at"]<seconds or (i==0 and change["at"]!=0):
@@ -142,7 +140,7 @@ def plan(args, seconds, default="auto", original=False):
     events = notes(data.get("parts",[]),seconds)
     if data["soundtrack"]=="effects" and not events and not any(data.get(k) for k in ("cues","clips","dialogue")):
         raise Problem("cues","Add a cue, for example --cue 0:impact")
-    return dict(**data,**spoken,seconds=seconds,rate=RATE,
+    return dict(**data,seconds=seconds,rate=RATE,
                 original="mix" if original and not args.get("replace_audio") else "replace" if original else "none")
 
 

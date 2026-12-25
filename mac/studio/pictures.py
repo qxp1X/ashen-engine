@@ -137,19 +137,31 @@ class Reel:
 
     def __init__(self, path):
         import media
-        self.about, self.kept, self.want = media.info(path), OrderedDict(), 0
+        self.kept, self.want = OrderedDict(), 0
+        # FFmpeg already indexes each timestamp. Reuse that index for both
+        # the cache and the decoder when a movie changes frame rate.
+        options = {}
+        if hasattr(media, "frame_index"):
+            options["index"] = media.frame_index(path)
+            self.about, self.times = options["index"]
+        else:
+            self.about, self.times = media.info(path), None
         w, h = self.about["width"], self.about["height"]
         small = min(1, 1920/max(w, h))
-        self.frames = media.frames(path, round(w*small), round(h*small), at=self.asked())
+        self.frames = media.frames(path, round(w*small), round(h*small), at=self.asked(), **options)
 
     def asked(self):
         while True:
-            yield (self.want+.5)/self.about["fps"]
+            yield self.want
 
     def at(self, t):
-        k = int(t % self.about["seconds"]*self.about["fps"]+1e-6)
+        t %= self.about["seconds"]
+        if self.times is None:
+            k = int(t*self.about["fps"]+1e-6)
+        else:
+            k = max(0, int(np.searchsorted(self.times, t+1e-4, "right"))-1)
         if k not in self.kept:
-            self.want = k
+            self.want = (k+.5)/self.about["fps"] if self.times is None else self.times[k]
             image = next(self.frames)
             image.flags.writeable = False
             self.kept[k] = image
