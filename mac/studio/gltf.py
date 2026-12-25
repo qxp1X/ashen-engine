@@ -10,6 +10,7 @@ import base64
 from functools import cached_property, lru_cache
 from hashlib import sha256
 import json
+import re
 import struct
 from urllib.parse import unquote_to_bytes
 
@@ -564,8 +565,9 @@ def instances(file, node, left, custom):
     rows = {}
     for name, index in attributes.items():
         accessor = file.one("accessors", index)
+        told = re.sub(r"\W", "", name[:60])              # the file chose it, and an agent reads it: letters, digits and _
         if name.startswith("_"):
-            custom[name[:60]] = True
+            custom[told] = True
             continue
         rotation = name == "ROTATION"
         kind = accessor["componentType"]
@@ -574,7 +576,7 @@ def instances(file, node, left, custom):
             valid = True
         if (name not in ("TRANSLATION", "ROTATION", "SCALE") or not valid or
                 accessor["type"] != ("VEC4" if rotation else "VEC3")):
-            raise Broken(f"Mesh instance attribute {name[:60]} has an unsupported format")
+            raise Broken(f"Mesh instance attribute {told} has an unsupported format")
         values = file.rows(index, 4 if rotation else 3)
         if not np.isfinite(values).all() or rotation and not values.any(axis=1).all():
             raise Broken(f"Mesh instance attribute {name} has an invalid transform")
@@ -656,7 +658,7 @@ def read(data, path):
                 copies[i] = instances(file, node, (MOST[0]-total)//many, custom)
                 total += copies[i][0]*many
             holders.setdefault((whole(node["mesh"]), node.get("skin"), tuple(channels.get(i, ()))), []).append(i)
-    if bends:                                           # begins otherwise than the note of older imports, which models.py reads again
+    if bends:
         notes.append("A skinned mesh in this file "+BENDS+". Only one of each is here")
     if custom:
         named = list(custom)
