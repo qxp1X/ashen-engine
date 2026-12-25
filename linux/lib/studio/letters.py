@@ -2,12 +2,16 @@
 
 CoreText finds and places letters on the Mac. Here Pillow does, with the fonts in the usual folders and
 the one it carries. Solid letters use the same font choices and extrude their outlines.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a broken font file is left out and stops no title.
 """
 from difflib import get_close_matches
 from functools import cache
+from gc import get_referents
 import os
 from pathlib import Path
 import re
+from stat import S_ISREG
 import sys
 import unicodedata
 
@@ -19,7 +23,28 @@ FINE = 4                                             # dots across one pixel
 FOLDERS = ("/usr/share/fonts", "/usr/local/share/fonts", "~/.local/share/fonts", "~/.fonts")
 ALIKE = ("Helvetica Bold", "Nimbus Sans Bold", "Liberation Sans Bold", "Arimo Bold", "Inter Bold", "Noto Sans Bold", "Open Sans Bold",
          "Roboto Bold", "Ubuntu Sans Bold", "Ubuntu Bold", "Cantarell Bold", "DejaVu Sans Bold", "FreeSans Bold")
+LARGEST = 2**28                                      # bytes of a font file
 PLAINEST = ("regular", "book", "roman", "normal", "medium", "")
+
+
+def readable(file):
+    """Whether this is a file of a size a font has. A pipe would be waited for without end."""
+    try:
+        there = file.stat()
+    except OSError:
+        return False
+    return S_ISREG(there.st_mode) and there.st_size <= LARGEST
+
+
+def styles_of(font):
+    """The named styles of a variable font. Pillow leaves a hole for one without a name, and reading it ends the program.
+
+    The garbage collector passes over holes, so it counts what is really there."""
+    try:
+        there = font.font.getvarnames()
+        return [s.decode() for s in font.get_variation_names()] if len(get_referents(there)) == len(there) else []
+    except (OSError, NotImplementedError, UnicodeDecodeError):
+        return []
 
 
 def plain(name):
@@ -32,17 +57,14 @@ def fonts():
     named, families = {}, {}
     files = [Path(root, f) for folder in FOLDERS for root, _, some in os.walk(Path(folder).expanduser()) for f in some
              if f.lower().endswith((".ttf", ".otf", ".ttc", ".otc"))]
-    for file in sorted(files):
+    for file in filter(readable, sorted(files)):
         for index in range(64 if file.suffix.lower() in (".ttc", ".otc") else 1):
             try:
                 font = ImageFont.truetype(file, 32, index)
             except OSError:                                              # past the last one, or one Pillow cannot scale
                 break
             family, style = font.getname()
-            try:
-                styles = [s.decode() for s in font.get_variation_names()]
-            except OSError:
-                styles = []
+            styles = styles_of(font)
             for one in styles or [style or ""]:
                 full = f"{family} {one}".strip()
                 named.setdefault(plain(full), (str(file), index, one if styles else None))
@@ -89,7 +111,7 @@ def draws(which, letter):
     try:
         font = opened(which, 64)
         seen, none = (font.getmask(c) for c in (letter, "\U0010ffff"))
-    except OSError:
+    except (OSError, ValueError, Image.DecompressionBombError):          # damaged, or larger than any letter
         return False
     return seen.size != none.size or bytes(seen) != bytes(none)
 
@@ -115,8 +137,15 @@ def cover(text, font, align, spacing, line, high):
     if not features.check("raqm") and any(unicodedata.bidirectional(c) in ("R", "AL") or unicodedata.category(c) == "Mc" for c in text):
         raise ValueError("This script joins and orders its letters, which needs FriBidi on this computer: sudo apt install libfribidi0")
     own = face(font)
-    box = opened(own, 1000).getbbox("H", anchor="ls")
-    em = high*FINE*1000/-box[1]                                          # the size that makes capitals `high` pixels
+    try:
+        tall = -opened(own, 1000).getbbox("H", anchor="ls")[1]
+    except OSError:
+        tall = 0
+    if tall <= 0:
+        raise ValueError(f"The font {font} has no capital H to measure it by. Choose another font")
+    em = high*FINE*1000/tall                                             # the size that makes capitals `high` pixels
+    if em > 65535:                                                       # no font is drawn larger than that
+        raise ValueError("These words are larger than any screen. Choose a smaller size")
     runs = []
     for row, words in enumerate(text.split("\n")):
         # A run is what one font draws at once. Letters that keep a distance are drawn one by one, accents along with them.

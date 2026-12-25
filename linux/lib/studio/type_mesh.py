@@ -1,4 +1,7 @@
-"""Shape Studio text with HarfBuzz and extrude its outlines in the XZ plane."""
+"""Shape Studio text with HarfBuzz and extrude its outlines in the XZ plane.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a font file may ask for no more than a letter needs.
+"""
 import ctypes as ct
 from functools import lru_cache
 from itertools import groupby
@@ -13,6 +16,10 @@ import uharfbuzz as hb
 from ashen_core import Mesh
 from .letters import face, instead, opened
 from .world import settle
+
+MOST = 20000             # points of one letter once its curves are divided
+CROSSINGS = 100000       # places where its outline may touch itself
+PIECES = 5000000         # contours times the pieces they cut each other into
 
 
 @lru_cache(maxsize=32)
@@ -29,26 +36,44 @@ def _font(which):
     return font
 
 
+class Tangled(Exception):
+    """An outline no letter has."""
+
+
 class _Pen:
     """Approximate curves to within a small fraction of a capital's height."""
     def __init__(self, tolerance):
         self.paths = []
         self.tolerance = tolerance
+        self.room = MOST
+
+    def take(self, points):
+        """HarfBuzz does not stop at an error in here, so a letter with too many points is let run out."""
+        self.room = self.room-points if points <= self.room else -1  # also for a number that is none
+        return self.room >= 0
 
     def moveTo(self, point):
-        self.paths.append([point])
+        if self.take(1):
+            self.paths.append([point])
 
     def lineTo(self, point):
-        self.paths[-1].append(point)
+        if self.take(1):
+            self.paths[-1].append(point)
 
     def closePath(self):
-        self.lineTo(self.paths[-1][0])
+        if self.room > 0:
+            self.lineTo(self.paths[-1][0])
 
     def _curve(self, *controls):
+        if self.room < 0:
+            return
         points = np.asarray([self.paths[-1][-1], *controls])
         # Bound the chord error using the second differences of the controls.
         bend = np.linalg.norm(np.diff(points, n=2, axis=0), axis=1).max()
-        steps = max(1, int(np.ceil(np.sqrt(bend / self.tolerance))))
+        steps = max(np.ceil(np.sqrt(bend / self.tolerance)), 1)
+        if not self.take(steps):
+            return
+        steps = int(steps)
         t = (np.arange(1, steps + 1) / steps)[:, None, None]
         while points.shape[-2] > 1:
             points = (1-t)*points[..., :-1, :] + t*points[..., 1:, :]
@@ -57,17 +82,43 @@ class _Pen:
     qCurveTo = curveTo = _curve
 
 
+def _crossed(rings):
+    """Count where edges meet before anything is cut. Few edges cannot do harm."""
+    if sh.get_num_coordinates(rings).sum() < 1000:
+        return
+    edges = np.concatenate([np.stack((p[:-1], p[1:]), 1) for p in map(sh.get_coordinates, rings)])
+    edges = sh.linestrings(edges)
+    tree, met = sh.STRtree(edges), 0
+    for first in range(0, len(edges), 256):
+        met += tree.query(edges[first:first+256], predicate="intersects").shape[1]
+        if met > 2*CROSSINGS:  # each is met from both sides
+            raise Tangled
+
+
 @lru_cache(maxsize=1024)
 def _glyph(which, glyph):
+    try:
+        return _outline(which, glyph)
+    except Tangled:
+        raise ValueError(f"The font file {Path(which[0]).name} holds a letter with too many points to stand in a scene. "
+                         "Choose another font") from None
+
+
+def _outline(which, glyph):
     font = _font(which)
     pen = _Pen(font.face.upem * .00035)
     font.draw_glyph_with_pen(glyph, pen)
+    if pen.room < 0:
+        raise Tangled
     # Subdivide intersecting contours first. The nonzero winding rule keeps
     # overlapping strokes filled while preserving counters such as the two in B.
     rings = [sh.LinearRing(p) for p in pen.paths if len(p) >= 4]
     if not rings:
         return sh.Polygon()
+    _crossed(rings)
     regions = sh.get_parts(sh.polygonize(sh.get_parts(sh.unary_union(rings))))
+    if len(rings)*len(regions) > PIECES:
+        raise Tangled
     inside = sh.contains(sh.polygons(rings)[:, None], sh.point_on_surface(regions))
     winding = np.where(sh.is_ccw(rings), 1, -1) @ inside
     return sh.unary_union(regions[winding != 0])
