@@ -4,6 +4,7 @@ and what they may cost.
 Added 2026-12-25 by qxp1X, unofficial Linux work.
 """
 from contextlib import nullcontext
+import json
 from pathlib import Path
 from unittest.mock import patch
 
@@ -130,6 +131,20 @@ class Copies(files.Bench):
         self.assertEqual(len(notes), 1)
         self.assertRegex(notes[0], "^Custom mesh instance attributes are left out: _X+, _N0, _N1, _N2 and 37 more$")
         self.assertLess(len(notes[0]), 200)
+
+    def test_a_model_from_before_is_read_again_once(self):
+        """Numbers 8 to 13 were written by embwl0x's main, by us before this, and by the pull request with places for every map."""
+        from studio import models
+        file = self.file(scene(True))
+        name, saved = models.take_in(file)
+        self.assertGreater(saved["source"]["reader"], 13)
+        for reader in range(8, 14):
+            saved["source"]["reader"] = reader
+            (models.folder(name)/"model.json").write_text(json.dumps(saved))
+            with self.subTest(reader), patch.object(models.model_, "read", wraps=models.model_.read) as read:
+                models.take_in(file)
+                models.take_in(file)
+                self.assertEqual(read.call_count, 1)
 
 
 class Costs(files.Bench):
