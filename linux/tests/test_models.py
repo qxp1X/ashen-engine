@@ -11,6 +11,7 @@ import struct
 import tempfile
 import unittest
 from unittest.mock import patch
+import zlib
 
 import numpy as np
 from PIL import Image
@@ -458,6 +459,38 @@ class Files(Bench):
         self.assertGreater(self.draw(self.stage(stl, name="wall.stl"))[48, 48].min(), 100)
 
 
+CORNERS, POINTS = [0, 1, 2, -4], [-1, 0, 0, 1, 0, 0, 1, 2, 0, -1, 2, 0]
+
+
+def entry(at, name, values=b"", count=0, inside=()):
+    body, start = b"", at+13+len(name)+len(values)
+    for make in inside:
+        body += make(start+len(body))
+    body += bytes(13) if inside else b""
+    return struct.pack("<IIIB", start+len(body), count, len(values), len(name))+name+values+body
+
+
+node = lambda name, values=(), inside=(): lambda at: entry(at, name, b"".join(values), len(values), inside)
+long, text = lambda v: b"L"+struct.pack("<q", v), lambda v: b"S"+struct.pack("<I", len(v))+v
+
+
+def array(code, kind, a, packed=False, count=None):
+    raw = np.array(a, kind).tobytes()
+    raw = zlib.compress(raw) if packed else raw
+    return code+struct.pack("<III", len(a) if count is None else count, packed, len(raw))+raw
+
+
+def fbx(P=None, I=None, links=((1, 2), (2, 0))):
+    out = b"Kaydara FBX Binary  \0\x1a\0"+struct.pack("<I", 7400)
+    for make in (node(b"FBXHeaderExtension", (), (node(b"FBXVersion", (b"I"+struct.pack("<i", 7400),)),)),
+                 node(b"Objects", (), (node(b"Geometry", (long(1), text(b"wall\0\1Geometry"), text(b"Mesh")), (
+                     node(b"Vertices", (P or array(b"d", "<f8", POINTS, True),)), node(b"PolygonVertexIndex", (I or array(b"i", "<i4", CORNERS),)))),
+                                       node(b"Model", (long(2), text(b"wall\0\1Model"), text(b"Mesh"))))),
+                 node(b"Connections", (), tuple(node(b"C", (text(b"OO"), long(a), long(b))) for a, b in links))):
+        out += make(len(out))
+    return out+bytes(13)
+
+
 CHILD = """
 import resource
 resource.setrlimit(resource.RLIMIT_AS, (2_500_000_000,)*2)              # whatever goes wrong, the machine stays well
@@ -473,7 +506,7 @@ def late(*_):
     raise SystemExit("too late")
 signal.signal(signal.SIGALRM, late)
 models.HOME = Path(sys.argv[2])/"models"
-peak = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss >> 10
+peak = lambda: int(re.search(r"VmHWM:\\s+(\\d+)", Path("/proc/self/status").read_text())[1]) >> 10   # ru_maxrss starts at what the parent had
 for path in sorted(Path(sys.argv[2]).glob(sys.argv[3])):
     before, start = peak(), time.monotonic()
     signal.alarm(60)
@@ -564,7 +597,7 @@ class Hostile(Bench):
             "a_picture_of_a_picture": (changed(good, "images", 0, "bufferView", to=0), "drawn"),
             "a_note_instead_of_text": (changed(good, "images", 0, to={"uri": 7}), "damaged"),
         }
-        wide = lambda n: b"\x89PNG\r\n\x1a\n"+self.chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0))+self.chunk(b"IDAT", __import__("zlib").compress(bytes(1000)))+self.chunk(b"IEND", b"")
+        wide = lambda n: b"\x89PNG\r\n\x1a\n"+self.chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0))+self.chunk(b"IDAT", zlib.compress(bytes(1000)))+self.chunk(b"IEND", b"")
         import base64
         for n in (30000, 1 << 30):                       # a gigabyte or an exabyte from a hundred bytes
             cases[f"a_picture_{n}_wide"] = changed(good, "images", 0, to={"uri": "data:image/png;base64,"+base64.b64encode(wide(n)).decode()}), "drawn"
@@ -696,35 +729,10 @@ class Hostile(Bench):
 
     def test_fbx_files_with_wrong_numbers(self):
         """A small one as text and in binary, cut and changed, and arrays that unpack to far more than they are."""
-        import zlib
-        corners, points = [0, 1, 2, -4], [-1, 0, 0, 1, 0, 0, 1, 2, 0, -1, 2, 0]
-
-        def entry(at, name, values=b"", count=0, inside=()):
-            body, start = b"", at+13+len(name)+len(values)
-            for make in inside:
-                body += make(start+len(body))
-            body += bytes(13) if inside else b""
-            return struct.pack("<IIIB", start+len(body), count, len(values), len(name))+name+values+body
-        node = lambda name, values=(), inside=(): lambda at: entry(at, name, b"".join(values), len(values), inside)
-        long, text = lambda v: b"L"+struct.pack("<q", v), lambda v: b"S"+struct.pack("<I", len(v))+v
-        def array(code, kind, a, packed=False, count=None):
-            raw = np.array(a, kind).tobytes()
-            raw = zlib.compress(raw) if packed else raw
-            return code+struct.pack("<III", len(a) if count is None else count, packed, len(raw))+raw
-
-        def fbx(P=None, I=None, links=((1, 2), (2, 0))):
-            out = b"Kaydara FBX Binary  \0\x1a\0"+struct.pack("<I", 7400)
-            for make in (node(b"FBXHeaderExtension", (), (node(b"FBXVersion", (b"I"+struct.pack("<i", 7400),)),)),
-                         node(b"Objects", (), (node(b"Geometry", (long(1), text(b"wall\0\1Geometry"), text(b"Mesh")), (
-                             node(b"Vertices", (P or array(b"d", "<f8", points, True),)), node(b"PolygonVertexIndex", (I or array(b"i", "<i4", corners),)))),
-                                               node(b"Model", (long(2), text(b"wall\0\1Model"), text(b"Mesh"))))),
-                         node(b"Connections", (), tuple(node(b"C", (text(b"OO"), long(a), long(b))) for a, b in links))):
-                out += make(len(out))
-            return out+bytes(13)
         good = fbx()
         zeros = zlib.compress(bytes(1 << 26))
         bomb = lambda count: b"d"+struct.pack("<III", count, 1, len(zeros))+zeros
-        files = {"good": good, "bomb": fbx(P=bomb(1 << 27)), "larger_bomb": fbx(P=bomb((1 << 32)-1)), "short_array": fbx(P=array(b"d", "<f8", points, True, 13)), "outside": fbx(I=array(b"i", "<i4", [0, 1, 9, -4])),
+        files = {"good": good, "bomb": fbx(P=bomb(1 << 27)), "larger_bomb": fbx(P=bomb((1 << 32)-1)), "short_array": fbx(P=array(b"d", "<f8", POINTS, True, 13)), "outside": fbx(I=array(b"i", "<i4", [0, 1, 9, -4])),
                  "before": fbx(I=array(b"i", "<i4", [0, 1, 2, -(1 << 31)])), "itself": fbx(links=((1, 2), (2, 2))), "no_links": fbx(links=()), "not_packed": fbx(P=b"d"+struct.pack("<III", 12, 1, 9)+b"nonsense!"),
                  "deep": b"; FBX 7.4.0 project file\nFBXHeaderExtension: {\nFBXVersion: 7400\n}\n"+b"a: {"*100000, "text": b"; FBX 7.4.0 project file\nFBXHeaderExtension: {\nFBXVersion: 7400\n}\nObjects: { Geometry: 1, \"a\", \"Mesh\" { Vertices: *99999999999 { a: 1,2",
                  "numbers": b"; FBX 7.4.0 project file\nFBXHeaderExtension: {\nFBXVersion: 7400\n}\nObjects: {\nx: "+b"1,"*3_000_000+b"1\n}\n",
@@ -747,14 +755,14 @@ class Hostile(Bench):
 
 
 HEAVY = """
-import json, resource, sys
+import json, re, resource, sys
 sys.path[:0] = json.loads(sys.argv[1])
 from pathlib import Path
 from studio import found, models
 found.budget.room = 3 << 28                                             # what the smallest machine gives
 resource.setrlimit(resource.RLIMIT_AS, (3_000_000_000,)*2)
 models.HOME = Path(sys.argv[2]).parent/"models"
-peak = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss >> 10
+peak = lambda: int(re.search(r"VmHWM:\\s+(\\d+)", Path("/proc/self/status").read_text())[1]) >> 10   # ru_maxrss starts at what the parent had
 before = peak()
 name, _ = models.take_in(Path(sys.argv[2]))
 read = peak()-before
@@ -853,6 +861,42 @@ class Costs(Bench):
         for kind in ("tga", "tiff", "webp", "bmp"):
             done = subprocess.run([sys.executable, "-I", "-B", "-c", code, json.dumps(ways), str(self.folder/f"a.{kind}")], capture_output=True, text=True, timeout=60)
             self.assertEqual((done.returncode, done.stdout.strip()), (0, f".{kind} (64, 64, 3) []"), done.stderr)
+
+    def test_arrays_of_an_fbx_file_are_there_once(self):
+        """Four hundred megabytes of zeros in less than one, as points and as corners. A second copy, or the lists made for every
+        corner, would go past the 512 this process may take."""
+        import subprocess
+        import sys
+        def zeros(code, first, kind, count):
+            raw, work = np.array(first, kind).tobytes(), zlib.compressobj()
+            out = work.compress(raw)+b"".join(work.compress(bytes(1 << 20)) for _ in range(400))+work.compress(bytes(1 << 20))+work.flush()
+            return code+struct.pack("<III", count, 1, len(out))+out
+        many = 400 << 20
+        for name, data in (("points", fbx(P=zeros(b"d", POINTS, "<f8", many//24*3))), ("corners", fbx(I=zeros(b"i", CORNERS, "<i4", many//4)))):
+            ways = [p for p in sys.path if p.startswith(str(ROOT))]
+            done = subprocess.run([sys.executable, "-I", "-B", "-c", CHILD, json.dumps(ways), str(self.folder), Path(self.file(data, name+".fbx")).name],
+                                  capture_output=True, text=True, timeout=100)
+            self.assertEqual((done.returncode, done.stderr), (0, ""))
+            _, said, _, megabytes = json.loads(done.stdout)
+            with self.subTest(name):
+                self.assertIn("more than this computer", said)
+                self.assertGreater(megabytes, 380)            # it was unpacked, so there was something to measure
+                self.assertLess(megabytes, 540)
+
+    def test_many_corners_at_one_point_keep_to_the_time(self):
+        """Every round over them takes long, and there are sixty."""
+        from time import monotonic
+        from studio import model
+        from studio.found import Broken, budget
+        P = np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], "f4")
+        faces = 300_000
+        points, sizes = np.tile(np.arange(4, dtype="i4"), faces), np.full(faces, 4, "i4")
+        tri, whose = model.triangles(P, points, 4*np.arange(faces, dtype="i4"), sizes)
+        start = monotonic()
+        with budget, self.assertRaisesRegex(Broken, "too long"):
+            budget.until = start+.8
+            model.soften(P, points, tri, whose, sizes, 40)
+        self.assertLess(monotonic()-start, 3)
 
     def test_going_by_in_strips_changes_no_dot(self):
         """Colour that spreads into the clear parts, against the same sum over the whole picture at once."""

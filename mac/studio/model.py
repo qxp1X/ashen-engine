@@ -158,6 +158,7 @@ def soften(P, points, tri, whose, sizes, angle):
         big = turned*np.arccos(np.clip(np.einsum("ij,ij->i", a, b), -1, 1))[:, None].astype("f4")
         whole = big.copy()
         for k in range(1, 64):                              # corners at one point now lie side by side
+            budget.spend()                                  # when millions share a point, each round takes long
             i = np.flatnonzero(at[k:] == at[:-k])
             if not len(i):
                 break

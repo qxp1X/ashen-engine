@@ -53,13 +53,20 @@ class Array:
 def unpacked(raw, size):
     """What zlib makes of some bytes, up to a size. All at once it would hold everything twice for a moment."""
     out, at, work = bytearray(size), 0, zlib.decompressobj()
-    for k in range(0, len(raw), 1 << 16):
+    for k in range(0, len(raw), 1 << 13):               # each can become a thousand times as much
         if at >= size or work.eof:
             break
-        piece = work.decompress(raw[k:k+(1 << 16)], size-at)
+        piece = work.decompress(raw[k:k+(1 << 13)], size-at)
         out[at:at+len(piece)] = piece
         at += len(piece)
     return memoryview(out)[:at]
+
+
+def turned(found, kind):
+    """Numbers in another kind, counted as they are made. In the same kind they stay the one array they are."""
+    if found.dtype != kind:
+        budget.spend(len(found)*np.dtype(kind).itemsize)
+    return found.astype(kind, copy=False)
 
 
 class Node:
@@ -91,7 +98,7 @@ class Node:
             found = np.array([v for v in node.values if isinstance(v, (int, float))])
         else:
             return None
-        return found if kind is None else found.astype(kind)
+        return found if kind is None else turned(found, kind)
 
 
 def binary(data):
@@ -587,6 +594,7 @@ def spread(node, data, index, corners, points, faces, width):
         if table is not None and len(table):
             at = table if at is corners and len(table) == len(at) else np.where(at < len(table), table[np.minimum(at, len(table)-1)], -1)
     values = values[:len(values)//width*width].reshape(-1, width)
+    budget.need((4*width+16)*len(at))
     if at is corners and len(values) >= len(at):
         return values[:len(at)]
     if len(values) and at.min(initial=0) >= 0 and at.max(initial=0) < len(values):
@@ -607,7 +615,7 @@ def curve(thing, second):
     if flags is not None and count is not None and len(flags) == len(count) and count.sum() == n and (count >= 0).all():
         f = np.repeat(flags, count)
         if raw is not None and raw.values and isinstance(raw.values[0], Array):
-            d_ = raw.values[0].numbers().astype("f4")
+            d_ = turned(raw.values[0].numbers(), "f4")
             if len(d_) == 4*len(flags):
                 d = np.repeat(d_.reshape(-1, 4), count, 0)
     t = t/second
@@ -830,6 +838,7 @@ def form(file, geo, at, channels):
     P, index = geo.node.numbers("Vertices", "f8"), geo.node.numbers("PolygonVertexIndex", "i4")
     if P is None or index is None or len(P) < 9 or len(index) < 3:
         return None
+    budget.need(40*len(index)+len(P))                    # the lists below, one number of each for every corner
     P = P[:len(P)//3*3].reshape(-1, 3)
     ends = index < 0
     points = np.where(ends, ~index, index)

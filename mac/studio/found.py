@@ -110,11 +110,15 @@ def batches(n, size=BATCH):
 
 
 def together(work, jobs, hands=8):
-    """Run jobs side by side. numpy lets go of the interpreter while it sorts and adds."""
+    """Run jobs side by side, each unless the time is up. numpy lets go of the interpreter while it sorts and adds."""
+    def one(job):
+        budget.spend()
+        return work(job)
+
     if len(jobs) < 2:
-        return [work(j) for j in jobs]
+        return [one(j) for j in jobs]
     with ThreadPoolExecutor(min(hands, os.cpu_count() or 1)) as pool:
-        return list(pool.map(work, jobs))
+        return list(pool.map(one, jobs))
 
 
 def spans(values):
