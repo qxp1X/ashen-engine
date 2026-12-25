@@ -31,20 +31,30 @@ def clip_ears(q):
     p = np.delete(q, drop, 1)*([1, 1] if n[drop]*(-1 if drop == 1 else 1) > 0 else [-1, 1])
     left, out = list(range(len(q))), []
     side = lambda a, b, c: (p[b, 0]-p[a, 0])*(p[c, 1]-p[a, 1])-(p[b, 1]-p[a, 1])*(p[c, 0]-p[a, 0])
-    tries = 40*len(q)+400                              # a tangle of thousands of corners has no ears and would take hours
+    # A tangle of thousands of corners has no ears and would take hours. Every try looks at all that are left.
+    tries = max(4*len(q), min(40*len(q)+400, (1 << 28)//len(q)))
+
+    def ear(k):
+        a, b, c = left[k-1], left[k], left[(k+1) % len(left)]
+        if not side(a, b, c) > 0:
+            return False
+        if len(left) < 40:
+            return not any(side(a, b, o) >= 0 and side(b, c, o) >= 0 and side(c, a, o) >= 0 for o in left if o not in (a, b, c))
+        inside = (side(a, b, every) >= 0) & (side(b, c, every) >= 0) & (side(c, a, every) >= 0)
+        return not inside[(every != a) & (every != b) & (every != c)].any()
+
     while len(left) > 3:
         if tries < 0:
             return out+[(left[0], left[k], left[k+1]) for k in range(1, len(left)-1)]
-        budget.spend()
+        every = np.array(left)
         for k in range(len(left)):
             tries -= 1
-            a, b, c = left[k-1], left[k], left[(k+1) % len(left)]
-            if side(a, b, c) > 0 and not any(side(a, b, o) >= 0 and side(b, c, o) >= 0 and side(c, a, o) >= 0 for o in left if o not in (a, b, c)):
+            budget.spend()
+            if ear(k):
                 break
         else:
             k = 0
-            a, b, c = left[-1], left[0], left[1]
-        out.append((a, b, c))
+        out.append((left[k-1], left[k], left[(k+1) % len(left)]))
         left.pop(k)
     return out+[tuple(left)]
 
@@ -502,6 +512,8 @@ def read(data, path, own=None):
     for id_, one in enumerate(file.drawn):
         where = [i for i in one.nodes if i not in unseen]
         form = one.form() if where else None
+        if form is not None:                               # what cutting it takes while it goes on
+            budget.need(100*len(form.P) if form.points is None else 48*len(form.P)+80*len(form.points))
         shape = Shape(form) if form is not None else None
         if shape is None or shape.empty:
             continue

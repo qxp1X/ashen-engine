@@ -261,7 +261,7 @@ Focus keys (`camera.focus` in `tracks`) win over `auto`, and `plan.lens.note` sa
 - A scene can hold 8 million triangles, counting every copy, and so can one model.
 - Mirrored surroundings come from what is on the screen, not from traced rays as on the Mac.
 - A picture may have up to 8192 × 8192 pixels in all. Larger JPEGs are opened smaller. Larger pictures of other kinds are left out with a note.
-- Reading one file may take a twelfth of the computer's memory, at least 0.75 GB and at most 1.5 GB. A file that needs more is refused with a message.
+- Reading one file may take a twelfth of the computer's memory, at least 0.75 GB and at most 1.5 GB. A file that needs more is refused with a message. The pictures of a model that is open may then take up to an eighth, at most 1.6 GB. Past that the largest are halved.
 
 ## Movies
 

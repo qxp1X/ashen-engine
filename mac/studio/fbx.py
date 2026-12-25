@@ -41,13 +41,25 @@ class Array:
                     raise Broken("The file is damaged: an array cannot be unpacked")
                 budget.spend(size)
                 try:
-                    raw = zlib.decompressobj().decompress(raw, size) if size else b""
+                    raw = unpacked(raw, size) if size else b""
                 except zlib.error:
                     raise Broken("The file is damaged: an array cannot be unpacked") from None
             if len(raw) < size:
                 raise Broken("The file is damaged: an array ends too early")
             self.made = np.frombuffer(raw, self.kind, self.count)
         return self.made
+
+
+def unpacked(raw, size):
+    """What zlib makes of some bytes, up to a size. All at once it would hold everything twice for a moment."""
+    out, at, work = bytearray(size), 0, zlib.decompressobj()
+    for k in range(0, len(raw), 1 << 16):
+        if at >= size or work.eof:
+            break
+        piece = work.decompress(raw[k:k+(1 << 16)], size-at)
+        out[at:at+len(piece)] = piece
+        at += len(piece)
+    return memoryview(out)[:at]
 
 
 class Node:

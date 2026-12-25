@@ -21,6 +21,10 @@ BATCH = 1 << 20
 DEEP, MANY = 2048, 1 << 16                          # nodes that hang below each other, and parts, clips or shapes of one model
 MAC = sys.platform == "darwin"
 # A renderer without shared meshes draws 8 million triangles at most, so a larger model is of no use to it.
+try:
+    MEMORY = os.sysconf("SC_PAGE_SIZE")*os.sysconf("SC_PHYS_PAGES")
+except (ValueError, OSError):
+    MEMORY = 1 << 33
 TRIANGLES = 1 << 27 if MAC else 8_000_000
 SECONDS = 600                                       # for reading one file. Twenty million triangles as text take 20
 
@@ -39,26 +43,44 @@ class Budget:
     file is read, `with budget:`. At any other time everything may cost what it likes."""
 
     def __init__(self):
-        try:
-            whole = os.sysconf("SC_PAGE_SIZE")*os.sysconf("SC_PHYS_PAGES")
-        except (ValueError, OSError):
-            whole = 1 << 33
-        self.room = whole//2 if MAC else min(max(whole//12, 3 << 28), 3 << 29)
+        self.room = MEMORY//2 if MAC else min(max(MEMORY//12, 3 << 28), 3 << 29)
         self.dots = 1 << 35 if MAC else 1 << 31        # of all pictures, also of one that many materials use
         self.__exit__()
 
     def __enter__(self):
-        self.left, self.light, self.until = self.room, self.dots, monotonic()+SECONDS
+        self.left, self.light, self.until, self.begin = self.room, self.dots, monotonic()+SECONDS, self.taken()
 
     def __exit__(self, *_):
         self.left = self.light = self.until = float("inf")
+        self.begin = None
+
+    @staticmethod
+    def taken():
+        """The memory of this process now, or None where Linux does not tell."""
+        try:
+            with open("/proc/self/statm", "rb") as f:
+                return int(f.read().split()[1])*os.sysconf("SC_PAGE_SIZE")
+        except OSError:
+            return None
+
+    def need(self, size):
+        """Look before a step that takes this much, at least for a moment. What is there already counts too."""
+        if monotonic() > self.until:
+            self.spend()
+        if self.begin is not None and self.taken()-self.begin+size > self.room:
+            self.refuse()
+
+    def refuse(self):
+        raise Broken("The file unpacks to more than this computer should hold. Make it simpler, or its pictures smaller, where it was made")
 
     def spend(self, size=0, dots=0):
         """Count something before it is made."""
         self.left -= size
         self.light -= dots
         if self.left < 0 or self.light < 0:
-            raise Broken("The file unpacks to more than this computer should hold. Make it simpler, or its pictures smaller, where it was made")
+            self.refuse()
+        if size > BATCH:
+            self.need(size)
         if monotonic() > self.until:
             raise Broken("The file takes too long to read. Make it simpler where it was made")
 
@@ -85,11 +107,11 @@ def batches(n, size=BATCH):
     return [slice(i, min(i+size, n)) for i in range(0, n, size)]
 
 
-def together(work, jobs):
+def together(work, jobs, hands=8):
     """Run jobs side by side. numpy lets go of the interpreter while it sorts and adds."""
     if len(jobs) < 2:
         return [work(j) for j in jobs]
-    with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+    with ThreadPoolExecutor(min(hands, os.cpu_count() or 1)) as pool:
         return list(pool.map(work, jobs))
 
 
@@ -193,7 +215,7 @@ def alone(name, form, wears=(), names=None, **more):
     return dict(nodes=[name], tree=tree, own=np.eye(4)[None], base=np.array([0., 0, 0, 0, 0, 0, 1, 1, 1, 1]), drawn=[Drawn(name, [0], form, lambda _: wears, names)], **more)
 
 
-def held(p, w, b, points, bones):
+def held(p, w, b, points, bones, ways=4):
     """Which bones hold every point, as rows of bones and shares, from lists of points, weights and bones."""
     if bones > 65000:
         raise Broken("A skin in this file has more than 65,000 bones")
@@ -202,7 +224,7 @@ def held(p, w, b, points, bones):
     rank = np.arange(len(p))-np.searchsorted(p, p)
     whole = np.bincount(p, w, points)
     four = np.bincount(p[rank < 4], w[rank < 4], points)
-    ways = 8 if (whole-four > .01*np.maximum(whole, 1e-9)).any() else 4
+    ways = 8 if ways == 8 or (whole-four > .01*np.maximum(whole, 1e-9)).any() else 4
     table = np.zeros((points, 2*ways))
     keep = rank < ways
     table[p[keep], rank[keep]] = b[keep]

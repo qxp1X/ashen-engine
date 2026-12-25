@@ -14,7 +14,7 @@ from urllib.parse import unquote_to_bytes
 
 import numpy as np
 
-from .found import DEEP, MANY, Broken, Drawn, Form, Found, beside, budget, careful, clip, held, upright
+from .found import BATCH, DEEP, MANY, Broken, Drawn, Form, Found, beside, budget, careful, clip, held, upright
 
 KINDS = {5120: "i1", 5121: "u1", 5122: "<i2", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
 WIDE = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
@@ -238,19 +238,25 @@ def form(file, part, skin, channels):
         for k in range(32):
             if f"JOINTS_{k}" not in has:
                 break
-            if 64*n*(k+1) > budget.left:             # one short list can stand for all of them
-                raise Broken("The file asks for more memory than this computer has")
-            who.append(file.raw(has[f"JOINTS_{k}"])[0].astype("i8"))
-            share.append(np.nan_to_num(file.rows(has[f"WEIGHTS_{k}"], 4, n)).astype("f8"))
+            budget.need(24*n)
+            who.append(file.raw(has[f"JOINTS_{k}"])[0])
+            share.append(np.nan_to_num(file.rows(has[f"WEIGHTS_{k}"], 4, n)))
             if who[-1].shape != share[-1].shape or who[-1].min(initial=0) < 0:
                 raise Broken("The file is damaged: its bones and weights do not match")
         skin = None
         if who:
-            b, w = np.concatenate(who, 1), np.concatenate(share, 1)
-            p, k = np.nonzero(w > 1e-6)
-            if len(p) and b[p, k].max() >= len(joints):
-                raise Broken("The file is damaged: a point hangs from a bone that is not there")
-            skin = held(p, w[p, k], b[p, k], n, len(joints)), joints, binds
+            def some(k, ways):                      # a stretch of the points, as their lists are ten times as large
+                b, w = (np.concatenate([a[k:k+BATCH//4] for a in q], 1).astype(kind) for q, kind in ((who, "i8"), (share, "f8")))
+                p, at = np.nonzero(w > 1e-6)
+                if len(p) and b[p, at].max() >= len(joints):
+                    raise Broken("The file is damaged: a point hangs from a bone that is not there")
+                return held(p, w[p, at], b[p, at], len(w), len(joints), ways)
+
+            starts = range(0, max(n, 1), BATCH//4)
+            tables = [some(k, 4) for k in starts]
+            if len({t.shape[1] for t in tables}) > 1:   # one point that eight bones hold makes room for eight at all
+                tables = [some(k, 8) for k in starts]
+            skin = np.concatenate(tables), joints, binds
     for channel, to in zip(channels, part.get("targets", ())):
         move, tilt = (np.nan_to_num(file.rows(to[k], 3, n)) if k in to else np.zeros((n, 3), "f4") for k in ("POSITION", "NORMAL"))
         index = np.flatnonzero(move.any(1) | tilt.any(1))

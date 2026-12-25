@@ -746,6 +746,149 @@ class Hostile(Bench):
                 self.assertRegex(said[name+".fbx"], words)
 
 
+HEAVY = """
+import json, resource, sys
+sys.path[:0] = json.loads(sys.argv[1])
+from pathlib import Path
+from studio import found, models
+found.budget.room = 3 << 28                                             # what the smallest machine gives
+resource.setrlimit(resource.RLIMIT_AS, (3_000_000_000,)*2)
+models.HOME = Path(sys.argv[2]).parent/"models"
+peak = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss >> 10
+before = peak()
+name, _ = models.take_in(Path(sys.argv[2]))
+read = peak()-before
+made = models.load(name)
+shapes = [a if a is None else a.shape for a in next(iter(made.meshes.values())).paint.pictures]
+print(json.dumps([read, peak()-before, shapes, made.meta["notes"]]))
+"""
+
+
+class Costs(Bench):
+    """What a model may take that is let in, and what is said when there is not enough."""
+
+    def test_large_pictures_come_in_whole_within_the_limit(self):
+        """A cut-out and a normal map 8192 dots wide, whose work in floats once took gigabytes. Measured in a process of its own."""
+        import subprocess
+        import sys
+        from PIL import ImageDraw
+        g = Glb()
+        def large(mode, ground, ink):
+            im = Image.new(mode, (8192, 8192), ground)
+            draw_ = ImageDraw.Draw(im)
+            for k in range(12):
+                draw_.ellipse([k*600, k*500, k*600+900, k*500+900], fill=(*ink, 255)[:len(mode)])
+            out = BytesIO()
+            im.save(out, "PNG", compress_level=1)
+            return {"index": g.add("textures", source=g.add("images", bufferView=g.view(out.getvalue())))}
+        g.add("materials", name="Wall", alphaMode="MASK", pbrMetallicRoughness=dict(baseColorTexture=large("RGBA", (90, 160, 60, 0), (200, 100, 90))),
+              normalTexture={**large("RGB", (128, 128, 255), (160, 100, 230)), "scale": .5})
+        g.node(mesh=g.mesh(*wall(), 0))
+        ways = [p for p in sys.path if p.startswith(str(ROOT))]
+        done = subprocess.run([sys.executable, "-I", "-B", "-c", HEAVY, json.dumps(ways), self.file(g)], capture_output=True, text=True, timeout=300)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        read, whole, shapes, notes = json.loads(done.stdout)
+        self.assertEqual((shapes, notes), ([[8192, 8192, 4], None, [8192, 8192, 4], None], []))
+        self.assertLess(read, 768)
+        self.assertLess(whole, 1024)                      # both are 256 MB in the end
+
+    def test_going_by_in_strips_changes_no_dot(self):
+        """Colour that spreads into the clear parts, against the same sum over the whole picture at once."""
+        from studio.paint import bleed
+        def plain(a):
+            w = a[..., 3:].astype("f4")/255
+            stack = [(a[..., :3].astype("f4")*w, w)]
+            while min(stack[-1][0].shape[:2]) > 1:
+                small = []
+                for x in stack[-1]:
+                    x = x[:len(x)//2*2, :x.shape[1]//2*2]
+                    small.append((x[::2, ::2]+x[1::2, ::2]+x[::2, 1::2]+x[1::2, 1::2])/4)
+                stack.append(tuple(small))
+            fill = stack[-1][0]/np.maximum(stack[-1][1], 1e-6)
+            for c, k in stack[-2::-1]:
+                up = np.repeat(np.repeat(fill, 2, 0), 2, 1)
+                up = np.pad(up, ((0, max(0, len(c)-len(up))), (0, max(0, c.shape[1]-up.shape[1])), (0, 0)), "edge")[:len(c), :c.shape[1]]
+                near = np.clip(k*8, 0, 1)
+                fill = np.where(k > 1e-4, c/np.maximum(k, 1e-4), up)*near+up*(1-near)
+            out, clear = a.copy(), w[..., 0] < .98
+            out[clear, :3] = np.clip(fill[clear]+.5, 0, 255).astype("u1")
+            return out
+        rng = np.random.default_rng(8)
+        for h, w in ((1, 9), (6, 5), (65, 130), (300, 211)):
+            a = rng.integers(0, 256, (h, w, 4), dtype="u1")
+            a[..., 3] = np.where(a[..., 3] > 150, 255, a[..., 3]//3*(np.arange(w) % 5 > 2))
+            kept = a.copy()
+            np.testing.assert_array_equal(bleed(a), plain(a))
+            np.testing.assert_array_equal(a, kept)
+            np.testing.assert_array_equal(bleed(a.copy(), True), plain(a))
+
+    def test_the_bumps_of_a_gltf_file_are_never_heights(self):
+        """glTF links normal maps and nothing else, also one that leans so far that it looks grey. A picture the user names may hold heights."""
+        from studio import models
+        lean = flat(200, 128, 200, size=16)
+        file = self.file(self.covered(pictures={"normalTexture": lean}))
+        bumps = lambda **own: next(iter(models.load(models.take_in(file, {"materials": {"Wall": own}} if own else None)[0]).meshes.values())).paint.pictures[2][..., :3]
+        np.testing.assert_array_equal(bumps(), lean)
+        (self.folder/"heights.png").write_bytes(png(np.tile((np.arange(128, dtype="u1") % 16*15)[None, :, None], (128, 1, 3))))
+        made = bumps(normal="heights.png")
+        self.assertGreater(made[8, 8, 2], 240)
+        self.assertLess(made[8, 8, 0], 125)               # it climbs to the right, so it faces left
+
+    def test_a_polygon_without_ears_keeps_to_the_time(self):
+        """Twice round a circle no corner is an ear, and every look at one goes over all of them."""
+        from time import monotonic
+        from studio import model
+        from studio.found import Broken, budget
+        def round_(n):
+            a = np.linspace(0, 2*np.pi, n//2, endpoint=False)
+            return np.tile(np.column_stack((np.cos(a), np.sin(a), 0*a)), (2, 1))
+        start = monotonic()
+        with budget, self.assertRaisesRegex(Broken, "too long"):
+            budget.until = start+.5
+            model.clip_ears(round_(8000))
+        self.assertLess(monotonic()-start, 3)
+        self.assertEqual(len(model.clip_ears(round_(1000))), 998)
+
+    def test_ears_fill_a_large_polygon_just_as_a_small_one(self):
+        from studio import model
+        for n in (10, 38, 60, 400):                       # a star, whose every second corner points inward
+            a = np.linspace(0, 2*np.pi, n, endpoint=False)
+            q = np.column_stack((np.cos(a), np.sin(a), 0*a))*np.where(np.arange(n) % 2, .6, 1)[:, None]
+            tri = q[np.array(model.clip_ears(q))]
+            each = np.cross(tri[:, 1]-tri[:, 0], tri[:, 2]-tri[:, 0])[:, 2]/2
+            self.assertEqual(len(tri), n-2)
+            self.assertGreater(each.min(), 0)
+            np.testing.assert_allclose(each.sum(), np.cross(q, np.roll(q, -1, 0))[:, 2].sum()/2)
+
+    def test_too_little_memory_is_told_in_words(self):
+        from studio import models, paint
+        from studio.schema import Problem
+        file = self.file(self.covered())
+        for where, name in ((models.model_, "read"), (paint, "store"), (paint, "restore")):
+            with self.subTest(name), patch.object(where, name, side_effect=MemoryError), self.assertRaisesRegex(Problem, "memory"):
+                models._open.clear()
+                models.load(file)
+
+    def test_bones_read_in_stretches_are_the_same(self):
+        """One point that eight bones hold makes room for eight at every other, wherever it lies."""
+        from studio import gltf, models
+        def table(size, many):
+            g = bar(rings=60)
+            part = g.root["meshes"][0]["primitives"][0]["attributes"]
+            n = 8*60
+            if many:
+                w = np.zeros((n, 4))
+                w[300] = .2
+                part.update(JOINTS_1=g.rows(np.tile([0, 1, 0, 1], (n, 1)), "u1"), WEIGHTS_1=g.rows(w))
+            with patch.object(gltf, "BATCH", size):
+                name, _ = models.take_in(self.file(g, f"bar{size}{many}.glb"))
+            return models.load(name).arrays["0.skin"]
+        for many, ways in ((False, 8), (True, 16)):
+            whole = table(1 << 20, many)
+            self.assertEqual(whole.shape[1], ways)
+            np.testing.assert_array_equal(table(400, many), whole)
+
+
 class Bring(Bench):
     """The whole way of `agent bring`, from a file to a sheet, a scene and a film of it."""
 

@@ -16,7 +16,7 @@ import re
 import numpy as np
 from PIL import Image
 
-from .found import MAC, Broken, Unfit, budget
+from .found import MAC, MEMORY, Broken, Unfit, budget
 
 KINDS = (".png", ".jpg", ".jpeg", ".tga", ".tif", ".tiff", ".bmp", ".webp", ".psd", ".dds", ".gif")
 ROLES = ("base", "normal", "rough", "gloss", "metal", "ao", "glow", "opacity", "packed")
@@ -31,8 +31,8 @@ ENDS = {w: role for role, words in WORDS.items() for w in words.split()}
 CHANNELS = {"orm": "arm", "arm": "arm", "occlusionroughnessmetallic": "arm", "metallicroughness": "-rm", "metalrough": "-rm",
             "rma": "rma", "mra": "mra", "metallicsmoothness": "m--g", "specularglossiness": "---g"}
 OPENS = ("PNG", "JPEG", "MPO", "TGA", "TIFF", "BMP", "DIB", "WEBP", "PSD", "DDS", "GIF", "JPEG2000", "AVIF", "PPM", "SGI", "PCX")
-MOST, ROOM = 8192, 3 << 29                          # pixels across, and bytes for all pictures of a model
-WHOLE, HANDS = (1 << 28, 8) if MAC else (1 << 26, 3)  # pixels in a file that may be opened, and how many are open at once
+MOST, ROOM = 8192, 3 << 29 if MAC else min(3 << 29, MEMORY//8)      # pixels across, and bytes for all pictures of a model
+WHOLE, HANDS = (1 << 28, 8) if MAC else (1 << 26, 3)  # pixels in a file that may be opened, and how many are open at once for drawing
 
 
 def words(stem):
@@ -109,21 +109,41 @@ def pixels(source, notes, name):
                 notes.append(f"{name} has {im.size[0]:,} by {im.size[1]:,} pixels, too many to open. Save it smaller")
                 return None
             budget.spend(dots=im.size[0]*im.size[1])
+            budget.need(10*im.size[0]*im.size[1])           # the most that any use of it takes below
             if im.mode.startswith("I;16") or im.mode == "I":
-                wide = np.asarray(im).astype("f4")
-                return np.clip(wide/(257 if wide.max(initial=0) > 255 else 1)+.5, 0, 255).astype("u1")[..., None]
+                im.load()
+                deep = max(np.asarray(im.crop((0, some.start, im.size[0], some.stop))).max() for some in strips(im.size[1])) > 255
+                return rows(im, lambda some: np.clip(np.asarray(some).astype("f4")/(257 if deep else 1)+.5, 0, 255).astype("u1"), 1)
             if max(im.size) > MOST:
                 im.draft(None, (MOST, MOST))
                 im.thumbnail((MOST, MOST), Image.BOX)
             alpha = im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info
-            im = im.convert("RGBA" if alpha else "L" if im.mode in ("1", "L") else "RGB")
-            out = np.asarray(im)
-            return out if out.ndim == 3 else out[..., None]
+            mode = "RGBA" if alpha else "L" if im.mode in ("1", "L") else "RGB"
+            return rows(im, lambda some: np.asarray(some if some.mode == mode else some.convert(mode)), len(mode))
     except Broken:
         raise
     except Exception:
         notes.append(f"{name} could not be read and is left out")
         return None
+
+
+def strips(n):
+    """A picture goes by a few rows at a time. In floats all of it would take gigabytes."""
+    return [slice(i, min(i+64, n)) for i in range(0, n, 64)]
+
+
+def rows(im, turned, channels):
+    """An opened picture as an array, without a second copy of all of it."""
+    im.load()
+    out = np.empty((im.size[1], im.size[0], channels), "u1")
+    for some in strips(len(out)):
+        out[some] = turned(im.crop((0, some.start, im.size[0], some.stop))).reshape(-1, *out.shape[1:])
+    return out
+
+
+def counted(a):
+    """How many dots have each of the 256 values."""
+    return sum((np.bincount(a[some].reshape(-1), minlength=256) for some in strips(len(a))), np.zeros(256, int))
 
 
 def sized(a, shape):
@@ -133,7 +153,12 @@ def sized(a, shape):
 
 
 def grey(a):
-    return a[..., 0] if a.shape[-1] < 3 else (a[..., :3] @ np.float32([.299, .587, .114])+.5).astype("u1")
+    if a.shape[-1] < 3:
+        return a[..., 0].copy()                          # and the rest of it can go
+    out = np.empty(a.shape[:2], "u1")
+    for some in strips(len(a)):
+        out[some] = a[some, :, :3] @ np.float32([.299, .587, .114])+.5
+    return out
 
 
 def upside(a):
@@ -151,26 +176,57 @@ def upside(a):
     return float((along*across)[near].sum()) < 0
 
 
-def bleed(a):
-    """Give clear pixels the colour beside them, so no dark line shows round a leaf or a strand."""
-    rgb, w = a[..., :3].astype("f4"), (a[..., 3:].astype("f4")/255)
-    if (w > .02).all() or not (w > .5).any():
+def bleed(a, ours=False):
+    """Give clear pixels the colour beside them, so no dark line shows round a leaf or a strand. An array that
+    is `ours` is changed in place."""
+    share = np.arange(256, dtype="f4")/255
+    many = counted(a[..., 3])
+    if not many[~(share > .02)].any() or not many[share > .5].any():
         return a
-    stack = [(rgb*w, w)]
-    while min(stack[-1][0].shape[:2]) > 1:
-        c, k = stack[-1]
-        h, v = c.shape[0]//2*2, c.shape[1]//2*2
-        half = lambda x: (x[:h:2, :v:2]+x[1:h:2, :v:2]+x[:h:2, 1:v:2]+x[1:h:2, 1:v:2])/4
-        stack.append((half(c), half(k)))
-    fill = stack[-1][0]/np.maximum(stack[-1][1], 1e-6)
-    for c, k in stack[-2::-1]:
-        up = np.repeat(np.repeat(fill, 2, 0), 2, 1)
-        up = np.pad(up, ((0, max(0, c.shape[0]-up.shape[0])), (0, max(0, c.shape[1]-up.shape[1])), (0, 0)), "edge")[:c.shape[0], :c.shape[1]]
+    out, (h, v) = a if ours else a.copy(), a.shape[:2]
+
+    def first(some):
+        w = out[some, :, 3:].astype("f4")/255
+        return out[some, :, :3].astype("f4")*w, w
+
+    def half(read, h, v):
+        """Four dots become one."""
+        c, k = np.empty((h//2, v//2, 3), "f4"), np.empty((h//2, v//2, 1), "f4")
+        for some in strips(h//2):
+            for x, small in zip(read(slice(2*some.start, 2*some.stop)), (c, k)):
+                x = x[:, :v//2*2]
+                small[some] = (x[::2, ::2]+x[1::2, ::2]+x[::2, 1::2]+x[1::2, 1::2])/4
+        return c, k
+
+    # The whole picture in floats would be four times as large as it is. Only its halves are made, and it goes by in strips.
+    stack = []
+    while min(h, v) > 1:
+        stack.append(half((lambda some, one=stack[-1]: (one[0][some], one[1][some])) if stack else first, h, v))
+        h, v = h//2, v//2
+    if stack:
+        c, k = stack.pop()
+        fill = c/np.maximum(k, 1e-6)
+    else:
+        c, k = first(slice(None))
+        fill = c/np.maximum(k, 1e-6)
+
+    def over(c, k, some, tall, wide):
+        """A strip where every dot that is clear takes the colour of the half below."""
+        up = fill[np.minimum(np.arange(some.start, min(some.stop, tall))//2, len(fill)-1)][:, np.minimum(np.arange(wide)//2, fill.shape[1]-1)]
         near = np.clip(k*8, 0, 1)
-        fill = np.where(k > 1e-4, c/np.maximum(k, 1e-4), up)*near+up*(1-near)
-    out = a.copy()
-    clear = w[..., 0] < .98
-    out[..., :3][clear] = np.clip(fill[clear]+.5, 0, 255).astype("u1")
+        return np.where(k > 1e-4, c/np.maximum(k, 1e-4), up)*near+up*(1-near)
+
+    while stack:
+        c, k = stack.pop()
+        for some in strips(len(c)):
+            c[some] = over(c[some], k[some], some, *c.shape[:2])
+        fill = c
+    h, v = out.shape[:2]
+    for some in strips(h):
+        c, k = first(some)
+        full = over(c, k, some, h, v) if min(h, v) > 1 else fill[some]
+        clear = k[..., 0] < .98
+        out[some, :, :3][clear] = np.clip(full[clear]+.5, 0, 255).astype("u1")
     return out
 
 
@@ -230,13 +286,14 @@ def gather(name, look, shelf, alone, own):
         glow = np.full(3, float(own["glows"])) if "glow" in pictures or not glow.any() else glow/glow.max()*float(own["glows"])
     return dict(name="plain" if name is None else name, pictures=pictures, lost=lost, color=[float(v) for v in color], opacity=1-opacity, rough=float(np.clip(rough, .03, 1)), metal=float(np.clip(metal, 0, 1)),
                 glow=[float(v) for v in glow], sheet=look["sheet"], scale=look["scale"], notes=list(look["notes"]), set={k: own[k] for k in ("roughness", "metallic") if k in own},
-                flip=own.get("normals", look["green"] if linked("normal") else None), bumps=look["bumps"] if linked("normal") else 1.,
+                flip=own.get("normals", look["green"] if linked("normal") else None), bumps=look["bumps"] if linked("normal") else 1., heights=not (look["exact"] and linked("normal")),
                 times={c: v for c, v in look["times"].items() if not {"packed", *{"r": ("rough", "gloss"), "m": ("metal",), "a": ("ao",)}[c]} & {*own}}, exact=look["exact"],
                 **({"clear": None, "least": 0} if {"opacity", "see_through"} & {*own} or "base" in pictures and not linked("base") else {k: look[k] for k in ("clear", "least")}), cutoff=look["cutoff"])
 
 
-def pack(q, tile=None):
-    """The four pictures the GPU reads: colour with opacity, finish (roughness, metal, shade), normals and glow."""
+def pack(q, tile=None, done=lambda word, a: a):
+    """The four pictures the GPU reads: colour with opacity, finish (roughness, metal, shade), normals and glow.
+    `done` takes each as soon as it is made, so that a set of large ones need not be held all at once."""
     notes = q["notes"]
 
     def load(use):
@@ -247,19 +304,34 @@ def pack(q, tile=None):
             source = tiles(source).get(tile, source)
         return pixels(source, notes, name)
 
-    with ThreadPoolExecutor(HANDS) as pool:
-        got = dict(zip(ROLES, pool.map(load, ROLES)))
-    base, opacity = got["base"], got["opacity"]
-    alpha = None
+    with ThreadPoolExecutor(4 if MAC else 1) as pool:
+        jobs = [pool.submit(lambda work=work, word=word: (lambda a, *more: (None if a is None else done(word, a), *more))(*work(q, load)))
+                for word, work in (("base", _base), ("finish", _finish), ("normal", _normal), ("glow", _glow))]
+        (base, solid, veil), (finish, parts), (normal, flip), (glow, bright) = (job.result() for job in jobs)
+    times = [q["times"].get(c, 1.) for c in "rma"]
+    numbers = [*q["color"], solid,
+               times[0] if "r" in parts else q["rough"], times[1] if "m" in parts else q["metal"], times[2] if "a" in parts else 0., -1. if flip else 1.,
+               *bright, float(veil), 0., 0., 0., 0.]
+    most = [1e3]*3+[1.]*4+[1.]+[1e5]*3+[2.]+[0.]*4       # a number past any light would leave black holes in the picture
+    numbers = [min(max(float(v), -1. if k == 7 else 0.), m) for k, (v, m) in enumerate(zip(numbers, most))]
+    return [base, finish, normal, glow], numbers
+
+
+def _base(q, load):
+    """Colour with opacity, how solid all of it is, and how light passes through."""
+    opacity, alpha = load("opacity"), None
     if opacity is not None:
         whole = opacity.shape[-1] == 4 and opacity[..., 3].min() < 250
-        alpha = opacity[..., 3] if whole else grey(opacity)
+        alpha = opacity[..., 3].copy() if whole else grey(opacity)
         if not whole and re.search(r"transparen", q["pictures"]["opacity"][1], re.I):
             alpha = 255-alpha
-    elif base is not None and base.shape[-1] == 4:
+        opacity = None
+    base = load("base")
+    if alpha is None and base is not None and base.shape[-1] == 4:
         a = base[..., 3]
         # Many files leave out that a picture of leaves or hair has holes. Some hide other data there.
-        if q["clear"] in ("holes", "soft") or q["clear"] is None and ((a < 13) | (a > 242)).mean() > .85 and .01 < (a < 13).mean() < .995:
+        many = counted(a)
+        if q["clear"] in ("holes", "soft") or q["clear"] is None and (many[:13].sum()+many[243:].sum())/a.size > .85 and .01 < many[:13].sum()/a.size < .995:
             alpha = a
     solid = q["opacity"]
     if q["clear"] == "holes":                                  # the GPU cuts them where half of the light passes
@@ -269,29 +341,40 @@ def pack(q, tile=None):
         alpha = cut[alpha] if alpha is not None else None
     if alpha is not None and alpha.min() > 250:
         alpha = None
-    if base is not None:
-        base = np.repeat(base, 3, -1) if base.shape[-1] == 1 else base[..., :3]
-    if alpha is not None:
-        shape = max(alpha.shape, base.shape[:2]) if base is not None else alpha.shape
-        flat = np.full((*shape, 3), 255, "u1") if base is None else sized(base, shape)
-        base = bleed(np.dstack((flat, sized(alpha[..., None], shape))))
     veil = 0
     if alpha is not None:
-        soft = ((alpha > 13) & (alpha < 242)).sum()/max(1, (alpha > 13).sum())
+        many = counted(alpha)
+        soft = many[14:242].sum()/max(1, many[14:].sum())
         veil = {"holes": 1, "soft": 2}.get(q["clear"], 2 if soft > .35 else 1)
+        shape = max(alpha.shape, base.shape[:2]) if base is not None else alpha.shape
+        if base is None or base.shape != (*shape, 4) or alpha.shape != shape:
+            if base is not None:
+                base = np.repeat(base, 3, -1) if base.shape[-1] == 1 else base[..., :3]
+            flat = np.full((*shape, 3), 255, "u1") if base is None else sized(base, shape)
+            base = np.dstack((flat, sized(alpha[..., None], shape)))
+            del flat
+        elif alpha.base is not base:
+            base[..., 3] = alpha
+        del alpha
+        base = bleed(base, True)
+    elif base is not None:
+        base = np.repeat(base, 3, -1) if base.shape[-1] == 1 else base[..., :3]
     veil = max(veil, q["least"])
-    if solid < 1:
-        veil = 2
-    # One picture for the finish, with a channel for each part of it.
+    return base, solid, 2 if solid < 1 else veil
+
+
+def _finish(q, load):
+    """One picture with a channel for roughness, metal and shade, and which of them it holds."""
     parts = {}
-    if got["packed"] is not None:
-        a = got["packed"]
+    if (a := load("packed")) is not None:
         for k, c in enumerate(CHANNELS.get(q["pictures"]["packed"][1], "arm")):
             if c != "-" and k < a.shape[-1]:
                 parts[c] = a[..., k]
+    del a
     for use, c in (("rough", "r"), ("gloss", "g"), ("metal", "m"), ("ao", "a")):
-        if got[use] is not None:
-            parts[c] = got[use][..., 0] if use == "ao" and q["exact"] else grey(got[use])
+        if (a := load(use)) is not None:
+            parts[c] = a[..., 0].copy() if use == "ao" and q["exact"] else grey(a)
+        del a
     if "g" in parts:
         g = 255-parts.pop("g")
         parts.setdefault("r", g)
@@ -299,45 +382,56 @@ def pack(q, tile=None):
         parts.pop("r", None)
     if "metallic" in q["set"]:
         parts.pop("m", None)
-    finish = None
-    if parts:
-        shape = max(p.shape for p in parts.values())
-        finish = np.stack([sized(parts[c][..., None], shape)[..., 0] if c in parts else np.full(shape, 255, "u1") for c in "rma"], -1)
-    normal, flip = got["normal"], False
-    if normal is not None and normal.shape[-1] == 1:           # a height map
-        h = normal[..., 0].astype("f4")/255
-        dx, dy = np.gradient(h, axis=1)*h.shape[1]*.01, -np.gradient(h, axis=0)*h.shape[0]*.01
-        n = np.dstack((-dx, -dy, np.ones_like(h)))
-        normal = ((n/np.linalg.norm(n, axis=-1, keepdims=True)*.5+.5)*255+.5).astype("u1")
-    elif normal is not None:
-        normal = normal[..., :3]
-        if np.abs(normal[..., 2].mean()-normal[..., 0].mean()) < 6:          # grey in three channels is a height map too
-            q["pictures"]["normal"], got["normal"] = q["pictures"]["normal"], None
-            return pack(dict(q, pictures={**q["pictures"], "normal": (Image_bytes(normal), q["pictures"]["normal"][1])}), tile)
-        flip = q["flip"] == "directx" if q["flip"] else upside(normal)
-        if q["bumps"] != 1:
-            n = normal.astype("f4")/127.5-1
+    held = set(parts)
+    if not parts:
+        return None, held
+    shape = max(p.shape for p in parts.values())
+    finish = np.full((*shape, 3), 255, "u1")
+    for k, c in enumerate("rma"):
+        if c in parts:
+            finish[..., k] = sized(parts.pop(c)[..., None], shape)[..., 0]
+    return finish, held
+
+
+def _normal(q, load):
+    """Which way the surface faces, and whether green points down."""
+    normal = load("normal")
+    if normal is None:
+        return None, False
+    if normal.shape[-1] == 1 and not q["heights"]:
+        normal = np.repeat(normal, 3, -1)
+    normal = normal[..., :3]
+    # A picture in greys holds heights, also with three channels. What a glTF file links never does.
+    if q["heights"] and (normal.shape[-1] < 3 or np.abs(normal[..., 2].mean()-normal[..., 0].mean()) < 6):
+        tall, h = len(normal), grey(normal)
+        del normal
+        out = np.empty((*h.shape, 3), "u1")
+        for some in strips(tall):
+            y = max(some.start-1, 0)                    # a slope needs the rows beside it
+            near = h[y:some.stop+1].astype("f4")/255
+            dx, dy = np.gradient(near, axis=1)*h.shape[1]*.01, -np.gradient(near, axis=0)*h.shape[0]*.01
+            out[some] = straightened(np.dstack((-dx, -dy, np.ones_like(near))))[some.start-y:some.stop-y]
+        return out, False
+    flip = q["flip"] == "directx" if q["flip"] else upside(normal)
+    if q["bumps"] != 1:
+        for some in strips(len(normal)):
+            n = normal[some].astype("f4")/127.5-1
             n[..., :2] *= q["bumps"]
-            normal = ((n/np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-6)*.5+.5)*255+.5).astype("u1")
-    glow = got["glow"]
-    if glow is not None:
-        glow = np.repeat(glow, 3, -1) if glow.shape[-1] == 1 else glow[..., :3]
-        if glow.max() < 4:
-            glow = None
-            q = dict(q, glow=[0., 0., 0.])
-    times = [q["times"].get(c, 1.) for c in "rma"]
-    numbers = [*q["color"], solid,
-               times[0] if "r" in parts else q["rough"], times[1] if "m" in parts else q["metal"], times[2] if "a" in parts else 0., -1. if flip else 1.,
-               *q["glow"], float(veil), 0., 0., 0., 0.]
-    most = [1e3]*3+[1.]*4+[1.]+[1e5]*3+[2.]+[0.]*4       # a number past any light would leave black holes in the picture
-    numbers = [min(max(float(v), -1. if k == 7 else 0.), m) for k, (v, m) in enumerate(zip(numbers, most))]
-    return [base, finish, normal, glow], numbers
+            normal[some] = straightened(n, 1e-6)
+    return normal, flip
 
 
-def Image_bytes(a):
-    out = BytesIO()
-    Image.fromarray(grey(a)).save(out, "PNG", compress_level=1)
-    return out.getvalue()
+def straightened(n, least=0.):
+    """Directions of any length as the colours of a normal map."""
+    return ((n/np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), least)*.5+.5)*255+.5).astype("u1")
+
+
+def _glow(q, load):
+    glow = load("glow")
+    if glow is None:
+        return None, q["glow"]
+    glow = np.repeat(glow, 3, -1) if glow.shape[-1] == 1 else glow[..., :3]
+    return (None, [0., 0., 0.]) if glow.max() < 4 else (glow, q["glow"])
 
 
 def tiles(path):
@@ -363,15 +457,17 @@ class Paint:
         self.pictures, self.numbers, self.veil = pictures, np.asarray(numbers, "f4"), int(numbers[11])
 
 
-def store(here, k, pictures, numbers):
-    """Write the packed pictures of one paint. Returns what brings them back."""
-    names = []
-    for word, a in zip(("base", "finish", "normal", "glow"), pictures):
-        if a is None:
-            names.append(None)
-            continue
-        names.append(f"paint-{k}-{word}.png")
-        Image.fromarray(a).save(here/names[-1], compress_level=1)
+def store(here, k, q, tile=None):
+    """Pack the pictures of one paint and write them. Returns what brings them back."""
+    def write(word, a):
+        name = f"paint-{k}-{word}.png"
+        im = Image.new("RGB" if a.shape[-1] == 3 else "RGBA", a.shape[1::-1])
+        for some in strips(len(a)):
+            im.paste(Image.fromarray(np.ascontiguousarray(a[some])), (0, some.start))
+        im.save(here/name, compress_level=1)
+        return name
+
+    names, numbers = pack(q, tile, write)
     return dict(pictures=names, numbers=[round(float(v), 6) for v in numbers])
 
 
@@ -392,10 +488,11 @@ def restore(here, saved):
 
     def one(job, times):
         with Image.open(here/job[2]) as im:
-            im = im.convert("RGBA")
-            for _ in range(times):
-                im = im.reduce(2)
-            return np.asarray(im)
+            if times:
+                im = im.convert("RGBA")
+                for _ in range(times):
+                    im = im.reduce(2)
+            return rows(im, lambda some: np.asarray(some.convert("RGBA")), 4)
 
     with ThreadPoolExecutor(HANDS) as pool:
         read = list(pool.map(one, jobs, halved))
