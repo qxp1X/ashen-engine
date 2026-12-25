@@ -265,16 +265,16 @@ class Choice(unittest.TestCase):
         return [r.who for r in self.rests(*said, **more)]
 
     def test_a_breath_is_no_pause_and_a_word_no_reason(self):
-        self.assertEqual(self.who((1, 2, "ann"), (2.3, 4, "ann"), (4.3, 6, "bob")), ["ann", "bob"])
+        # Two halves of a line with a breath between them are one, which is long enough to look at bob.
+        self.assertEqual(self.who((1, 4.3, "ann"), (4.5, 5, "bob"), (5.2, 5.7, "bob")), ["ann", "bob"])
         self.assertEqual(self.who((1, 3, "ann"), (3.1, 3.5, "bob"), (3.6, 6, "ann")), ["ann"])
         self.assertEqual(self.who((4, 4.5, "bob")), ["ann", "bob"])  # alone, one word is worth it
 
     def test_back_and_forth_leaves_time_to_look(self):
-        from studio import focus
         found = self.rests(*((k*.9, k*.9+.8, ("ann", "bob")[k % 2]) for k in range(11)))
         self.assertGreater(len(found), 2)
         for one, after in zip(found, found[1:]):
-            self.assertGreaterEqual(after.start-one.there, focus.REST-2*focus.TICK-focus.LATE)
+            self.assertGreater(after.start-one.there, .85)
 
     def test_no_move_into_a_cut(self):
         self.assertEqual(self.who((.5, 4, "ann"), (9.5, 14, "bob")), ["ann"])

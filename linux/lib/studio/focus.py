@@ -43,7 +43,7 @@ LOOK = .25        # steps in which people are looked at. Longer in shots with mo
 LOOKS = 120
 # Shares of the picture, and sizes.
 SOFT = .016       # width of a blurred point far behind the subject, as a share of the picture height
-CRISP = .0016     # the same at the ears and the nose
+CRISP = .002      # the same at the ears and the nose
 NEARER = 3.       # how much wider the lens may open for a background close behind the subject
 WIDEST = 100000.  # mm
 BUSY = .35        # m/s of a head or a hand that count as doing something, for an adult of common height
