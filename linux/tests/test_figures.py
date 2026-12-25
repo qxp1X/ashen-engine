@@ -237,6 +237,71 @@ class Figures(Bench):
             self.assertEqual(im.convert("L").getextrema(), (0, 255))
             self.assertEqual(im.convert("L").getpixel((128, 5)), 128)
 
+    def test_every_way_to_use_a_picture_reads_sixteen_bits_of_grey_alike(self):
+        """What is drawn after a picture, painted from it or shown beside it is the same whether its grey has 8 bits or 16."""
+        from types import SimpleNamespace
+        from studio import around, clay, eyes, pictures, sculpture, sides, whole
+        low = np.repeat(np.linspace(40, 200, 400).round().astype("u1")[None], 400, 0)
+        for folder, data in (("eight", low), ("deep", low.astype("u2")*257), ("low", low.astype("u2"))):       # `low` has 8-bit numbers in 16 bits
+            (self.folder/folder).mkdir()
+            Image.fromarray(data).save(self.folder/folder/"front.png")
+        spots = {"left": [-3, -2.6, 5], "right": [3, -2.6, 5], "top": [0, -2.6, 8], "low": [0, -2.6, 2], "nose": [0, -4, 5]}
+        points = {k: [200+40*x, 400-40*z] for k, (x, _, z) in spots.items()}
+
+        def ball(file):
+            doc = {"parts": {"body": {"color": "#808080", "ball": {"add": "ball", "at": [0, 0, 5], "size": 4}}}, "spots": spots, "match": {"front": {"picture": str(file), "points": points, "paint": True}}}
+            return doc, sculpture.build(doc)
+
+        def colours(call, *q):
+            """The pictures as the colours of a sculpture are read from them."""
+            seen = {}
+            with patch.object(whole.match_, "colours", lambda images, *q, **k: seen.update(images) or {}):
+                call(*q)
+            return next(iter(seen.values()))
+
+        def painted(file):
+            doc, made = ball(file)
+            (self.folder/"kept").rename(self.folder/f"kept-{file.parent.name}")     # it was painted when it was built
+            return colours(sculpture.tinted, doc, made.made, made.shape, made.views)
+
+        def sheet(file):
+            return np.asarray(sculpture.matching("ball", ball(file)[1], 200))
+
+        def dressed(file):
+            one = np.zeros((1, 3))
+            fig = SimpleNamespace(tied=lambda: {"a": [one]}, meshes={"a": SimpleNamespace(positions=one, normals=one)})
+            with patch.object(whole, "stood"), patch.object(whole, "bent", lambda p, *q: p), patch.object(whole.match_, "View"):
+                return colours(whole.painted, {"parts": {"a": {"from": "body"}}, "match": {"body": {"picture": str(file), "paint": True}}}, {"a": (one, one, np.zeros((1, 6)))}, fig, {"body": dict(view=0, far=0, mid=0, pose={})})
+
+        def face(file):
+            seen = []
+            with patch.object(eyes, "head_of", lambda im: seen.append(np.asarray(im))):
+                eyes.agree({"parts": {}}, {"face": {"picture": str(file)}})
+            return seen[0]
+
+        def side(file):
+            with patch.object(around, "notice", lambda rgb: ([], {})):
+                return around.Picture(file, 0).rgb
+
+        def brought(file):
+            with patch.object(sides, "nobody", None):
+                sides.advance(str(file.parent), None, None, "cli", lambda *q, **k: {}, None)
+            with Image.open(self.folder/"figures"/file.parent.name/"around/front.jpg") as im:
+                return np.asarray(im.convert("RGB"))
+
+        def panel(file):
+            with Image.open(file) as im:
+                return pictures.dots(im)
+
+        plain = lambda shot, tile, **more: Image.new("RGB", (tile, tile))
+        with patch.object(clay, "KEPT", self.folder/"kept"), patch.object(sculpture, "draw", plain):
+            for way in (painted, sheet, dressed, face, side, brought, panel):
+                with self.subTest(way.__name__):
+                    eight, deep, low = (np.asarray(way(self.folder/name/"front.png")).astype(float) for name in ("eight", "deep", "low"))
+                    self.assertGreater(np.ptp(eight), .1)
+                    np.testing.assert_array_equal(deep, eight)
+                    np.testing.assert_array_equal(low, eight)
+
     def test_what_is_kept_is_opened_as_a_picture_and_nothing_else(self):
         """A file in takes says png and may be anything. No message holds a word of it."""
         from studio import figures

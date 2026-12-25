@@ -301,9 +301,10 @@ class Places(Bench):
         self.assertEqual(sorted(names), ["view", "view-2", "view-3", "view-4"])
 
     def other(self, call, stops):
-        """Another process on the places of this test. Each time it is about to call one of `stops` it says so and waits until it is told to go on."""
+        """Another process on the places of this test. Each time it is about to call one of `stops` it says so and waits until it is told to go on.
+        With "waits" among them it says that when it has to wait for a lock."""
         code = f"""if 1:
-            import sys
+            import fcntl, sys
             sys.path[:0] = {[str(ROOT/"linux"), str(ROOT/"linux/lib"), str(ROOT/"mac")]!r}
             from pathlib import Path
             from PIL import Image
@@ -319,7 +320,16 @@ class Places(Bench):
                     if sys.stdin.readline() == "refuse\\n": raise Problem("place", "refused")
                     return usual(*q, **k)
                 return stop
-            for name in {stops!r}: setattr(places, name, stopping(name, getattr(places, name)))
+            for name in {[s for s in stops if s != "waits"]!r}:
+                whose = places.Place if name.startswith("Place.") else places
+                setattr(whose, name.split(".")[-1], stopping(name, getattr(whose, name.split(".")[-1])))
+            def waits(lock, how, usual=fcntl.flock):
+                try: return usual(lock, how | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    if how & fcntl.LOCK_NB: raise
+                print("waits", flush=True)
+                usual(lock, how)
+            if {"waits" in stops}: fcntl.flock = waits
             bring = lambda picture, **q: agent.run("bring", dict(picture=str(picture), **q), backend=OpenGLStudio(), local=True)
             {call}
             print("done", flush=True)
@@ -349,10 +359,10 @@ class Places(Bench):
     def read(self, name="view"):
         return json.loads((self.folder/"places"/name/"reading.json").read_text())
 
-    def free(self):
-        """Whether nobody holds the lock."""
+    def free(self, of=""):
+        """Whether nobody holds the lock of all places, or that of the layers of one."""
         import fcntl
-        lock = os.open(self.folder/"places", os.O_RDONLY)
+        lock = os.open(self.folder/"places"/of/"picture.png" if of else self.folder/"places", os.O_RDONLY)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return True
@@ -427,6 +437,154 @@ class Places(Bench):
         self.until(bad, "done")
         self.finish(good, "Place")
         self.assertEqual((self.read()["horizon"], sorted(p.name for p in (self.folder/"places").iterdir())), (101, ["view"]))
+
+    def change(self, **q):
+        """Put a place right without painting it. Returns how to undo that."""
+        from studio import places
+        here = places.HOME/"view"
+        old = self.read()
+        places.keep(here, places.edit(self.read(), deepcopy(q), (320, 200)))
+        return lambda: places.keep(here, old)
+
+    def layers(self):
+        """What a place shows, dot by dot."""
+        from studio import place, places
+        place._ready.cache_clear()
+        return {k: s.paint.pictures[0].copy() for k, s in places.ready(places.HOME/"view").solids.items()}
+
+    def same(self, a, b):
+        self.assertEqual(list(a), list(b))
+        for k in a:
+            np.testing.assert_array_equal(a[k], b[k], str(k))
+
+    HERE = 'places.ready(places.HOME/"view")'
+
+    def test_who_comes_second_uses_the_layers_the_first_one_painted(self):
+        self.bring()
+        self.change(post={"outline": [[100, 40], [190, 40], [190, 170], [100, 170]]})
+        first = self.other(self.HERE, ["Place.build"])
+        self.until(first, "Place.build")                                        # its layers are about to be written
+        rest = [self.other(self.HERE, ["waits", "Place.build"]) for _ in range(2)]
+        for one in rest:
+            self.until(one, "waits")
+        self.assertTrue(self.free())                                            # and nobody else has to
+        (self.folder/"more").mkdir()
+        view().rotate(180).save(self.folder/"more/view.png")
+        self.until(self.other('bring(folder/"more/view.png", kind="place"); places.ready(places.HOME/"view-2")', ["waits"]), "done")
+        self.go(first)
+        self.until(first, "done")
+        for one in rest:
+            self.until(one, "done")                                             # without painting them again
+        self.assertTrue(self.free("view"))
+
+    def test_layers_do_not_change_under_who_reads_them(self):
+        self.bring()
+        both = [self.other(self.HERE, ["waits", "Place.ready"]) for _ in range(2)]
+        for one in both:
+            self.until(one, "Place.ready")                                      # they are painted, so two can read them at once
+        self.change(post=None)
+        late = self.other(self.HERE, ["waits", "Place.build"])
+        self.until(late, "waits")
+        for one in both:
+            self.go(one)
+            self.until(one, "done")
+        self.until(late, "Place.build")
+        self.go(late)
+        self.until(late, "done")
+
+    def test_a_painter_that_is_killed_leaves_no_lock_and_nothing_that_counts(self):
+        self.bring()
+        right = self.layers()
+        undo = self.change(post={"outline": [[100, 40], [190, 40], [190, 170], [100, 170]]})
+        one = self.other("""
+            usual = places.Place.save
+            def half(self, name, rgb, alpha):
+                usual(self, name, rgb, alpha); file = self.here/f"layer-{name}.png"; file.write_bytes(file.read_bytes()[:2000])
+                print("half", flush=True); sys.stdin.readline()
+            places.Place.save = half
+            """+self.HERE, [])
+        self.until(one, "half")
+        self.assertFalse(self.free("view"))
+        one.kill()
+        one.wait()
+        self.assertTrue(self.free("view"))
+        undo()                                                                  # what lies there says it was painted from this reading, and was once
+        self.same(self.layers(), right)
+
+    def test_two_paths_through_a_place_at_once_are_both_kept(self):
+        self.bring()
+        call = """
+            usual = Path.replace
+            def swap(self, to):
+                if self.name.startswith(".shots"): print("swap", flush=True); sys.stdin.readline()
+                return usual(self, to)
+            Path.replace = swap
+            places.shot("view", seconds={})
+            """
+        for name, long in (("the same", (4, 4)), ("two", (5, 6))):
+            with self.subTest(name):
+                file = self.folder/"places/view/shots.json"
+                had = len(json.loads(file.read_text())) if file.is_file() else 0
+                first = self.other(call.format(long[0]), [])
+                self.until(first, "swap")                                       # its path is written and about to be kept
+                second = self.other(call.format(long[1]), ["waits"])
+                self.until(second, "waits")
+                self.go(first)
+                self.until(first, "done")
+                self.until(second, "swap")
+                self.go(second)
+                self.until(second, "done")
+                self.assertEqual(len(json.loads(file.read_text())), had+len(set(long)))
+
+    def test_a_painter_that_fails_lets_go(self):
+        from studio import places
+        self.bring()
+        self.change(horizon=103)
+        with patch.object(places.Place, "build", side_effect=MemoryError), self.assertRaises(MemoryError):
+            self.layers()
+        self.assertTrue(self.free("view"))
+        self.assertEqual(set(self.layers()), {("room", ""), ("post", "")})
+
+    def test_a_place_that_is_put_right_while_it_is_opened_fits_its_layers(self):
+        from studio import places
+        self.bring()
+        places._ready.cache_clear()
+        usual, sign = places._ready, {"outline": [[200, 50], [230, 50], [230, 90], [200, 90]]}
+        def late(*q):
+            if "sign" not in self.read()["things"]:
+                self.change(sign=sign)
+            return usual(*q)
+        with patch.object(places, "_ready", late), patch.object(late, "cache_clear", usual.cache_clear, create=True):
+            seen = places.ready(places.HOME/"view")
+        self.assertEqual((set(seen.things), {n for n, _ in seen.solids}), ({"post", "sign"}, {"room", "post", "sign"}))
+
+    def test_what_is_painted_is_not_painted_again(self):
+        from studio import place, places
+        self.bring()
+        place._ready.cache_clear()
+        with patch.object(places.Place, "build", side_effect=AssertionError):
+            self.assertEqual(set(places.ready(places.HOME/"view").things), {"post"})
+
+    def test_a_sheet_shows_the_layers_as_they_were_read(self):
+        """Not those on disk, which another process may be painting anew."""
+        from studio import places, render
+        eyes = [[[140, 70], [156, 70]], [[164, 70], [180, 70]]]
+        self.bring(True, post={"outline": POST, "does": ["blink"], "eyes": eyes})
+        here = places.HOME/"view"
+        place = places.ready(here)
+        for name, word in (("post", ""), ("post.eye0", "shut"), ("post.eye1", "shut")):
+            with Image.open(here/f"layer-{name}{'.'*bool(word)}{word}.png") as im:
+                np.testing.assert_array_equal(np.asarray(im), np.asarray(places.layer(place, name, word)))
+        def drawn(*q):
+            (self.folder/"drawn").mkdir()
+            Image.new("RGB", (960, 540)).save(self.folder/"drawn/one.png")
+            return {"file": str(self.folder/"drawn/one.png")}
+        with patch.object(render, "render", drawn):
+            before = np.asarray(places.views("view", place))
+            self.assertGreater(np.ptp(before[-400:, 10:400]), 100)
+            for p in here.glob("layer-*.png"):
+                p.write_bytes(b"")
+            np.testing.assert_array_equal(np.asarray(places.views("view", place)), before)
 
     def test_light_runs_along_the_streaks_of_a_picture(self):
         """And nowhere else, and not where nothing lives. Only the program for these layers knows how."""

@@ -3,7 +3,8 @@
 The same law that shapes a face, seen through the bones: a joint is one place. Where the picture has the joints gives
 the pose and the proportions, the outlines of its limbs say how full each one is, and only then are its colours taken.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: names of parts never name files."""
+Modified 2026-12-25 by qxp1X, unofficial Linux work: names of parts never name files,
+and 16 bits of grey in a picture are read as they look."""
 import hashlib
 import json
 from copy import copy
@@ -15,6 +16,7 @@ from PIL import Image, ImageOps
 from . import human, match as match_
 from .bones import bent, told
 from .clay import held, keep, shelf
+from .figures import upright
 from .match import JOINTS
 from .schema import Problem
 
@@ -106,7 +108,7 @@ def painted(doc, made, fig, found):
     todo = {k: q for k, q in pictures(doc).items() if q.get("paint") and k in found}; images, views, posed = {}, {}, {}; binds = fig.tied(); parts = doc["parts"]
     skip = [n for n in made if "eye" in parts.get(n, {}) or parts.get(n, {}).get("grow") in ("lashes", "brows") or parts.get(n, {}).get("from") == "teeth" or n == "glasses"]; pick = [n for n in made if n in parts and n not in skip]
     for k, q in todo.items():
-        d = found[k]; images[k] = (np.asarray(ImageOps.exif_transpose(Image.open(Path(q["picture"]).expanduser())).convert("RGB"), "f4")/255)**2.2; views[k] = match_.View(d["view"], d["far"], d["mid"]); bones = stood(fig, d["pose"]); posed[k] = {}
+        d = found[k]; images[k] = (np.asarray(upright(Image.open(Path(q["picture"]).expanduser())).convert("RGB"), "f4")/255)**2.2; views[k] = match_.View(d["view"], d["far"], d["mid"]); bones = stood(fig, d["pose"]); posed[k] = {}
         for n in {*pick, *skip}:
             f, b = fig.meshes[n], binds[n][0]; at = np.concatenate([bent(f.positions[i:i+60000], b[i:i+60000], bones) for i in range(0, len(b), 60000)]); tip = np.concatenate([bent(f.positions[i:i+60000]+f.normals[i:i+60000]*.002, b[i:i+60000], bones) for i in range(0, len(b), 60000)])-at
             posed[k][n] = (at*100).astype("f4"), (tip/np.maximum(np.linalg.norm(tip, axis=1, keepdims=True), 1e-9)).astype("f4")

@@ -377,6 +377,11 @@ def begun(path, formats):
         warnings.simplefilter("ignore", Image.DecompressionBombWarning); Image.init(); return Image.open(path, formats=[k for k in formats if k in Image.OPEN])      # MPO comes through JPEG and has no name of its own there
 
 
+def upright(im):
+    """An opened picture turned the right way up. Pillow would cut 16 bits of grey to white, so they become 8 first."""
+    im = ImageOps.exif_transpose(im); return Image.fromarray(eight_bit(im)[..., 0]) if im.mode.startswith("I;16") or im.mode == "I" else im
+
+
 def opened(path, sent=False, cut=False):
     """The picture in a file, upright. What its first bytes say about its size is judged before its dots are read.
     A path that was `sent` by a client opens nothing but the three kinds the guide names. No message holds more than the file's name.
@@ -387,9 +392,7 @@ def opened(path, sent=False, cut=False):
             w, h = im.size
             if w*h > WHOLE: k = next((k for k in (2, 4) if w*h <= WHOLE*k*k), 8); im.draft("RGB", (w//k, h//k))        # a JPEG can be opened at a part of its size
             if im.size[0]*im.size[1] <= WHOLE:
-                im = ImageOps.exif_transpose(im)
-                if not cut and (im.mode.startswith("I;16") or im.mode == "I"): im = Image.fromarray(eight_bit(im)[..., 0])
-                im = im.convert("RGBA")
+                im = (ImageOps.exif_transpose(im) if cut else upright(im)).convert("RGBA")
                 if not MAC and im.size[0]*im.size[1] > 1 << 24: im.thumbnail((4096, 4096), Image.LANCZOS)      # what follows takes a hundred bytes a dot
                 return im
             many = f"{w:,} by {h:,}"

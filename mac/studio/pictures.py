@@ -1,4 +1,6 @@
-"""A picture on a flat panel: a print, a poster, a logo or a screen."""
+"""A picture on a flat panel: a print, a poster, a logo or a screen.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: 16 bits of grey are read as everywhere else."""
 from collections import OrderedDict
 from pathlib import Path
 from weakref import ref
@@ -8,7 +10,7 @@ from PIL import Image, ImageOps
 from scipy.ndimage import maximum_filter, minimum_filter
 
 from .model import Solid
-from .paint import MOST, ROOM, Paint, bleed, straight
+from .paint import MOST, ROOM, Paint, bleed, eight_bit, straight
 
 DARK = 0xff000000                                    # the back and the edge of a panel, as packed RGBA
 _files, _arrays = OrderedDict(), {}
@@ -91,7 +93,7 @@ def dots(source):
         source = Image.fromarray(a)
     im = source
     if im.mode.startswith("I"):                       # 16 bits of grey
-        im = Image.fromarray((np.asarray(im).astype("f4")/257+.5).clip(0, 255).astype("u1"))
+        im = Image.fromarray(eight_bit(im)[..., 0])
     im = im.convert("RGBA")
     if max(im.size) > MOST:
         im.thumbnail((MOST, MOST), Image.LANCZOS)

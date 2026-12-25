@@ -2,7 +2,9 @@
 
 The same eyes read both: what this Mac finds in the picture, it looks for in the drawing too, seen from the same
 place. Whatever habit those eyes have, they have it twice and it cancels. What is left is how the figure differs,
-and that goes back into its shape. Nobody has to mark anything."""
+and that goes back into its shape. Nobody has to mark anything.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: 16 bits of grey in a picture are read as they look."""
 import json
 
 import numpy as np
@@ -11,6 +13,7 @@ from scipy.ndimage import gaussian_filter1d
 from scipy.spatial.transform import Rotation
 
 from . import match as match_
+from .figures import upright
 from .schema import Problem
 
 NAMES = {"contour": 17, "left_brow": 6, "right_brow": 6, "left_eye": 6, "right_eye": 6, "left_pupil": 1, "right_pupil": 1, "nose": 8, "crest": 6, "middle": 10, "lips": 14, "mouth": 6}
@@ -124,7 +127,7 @@ def agree(doc, pictures, rounds=6, tell=None):
     say = tell or (lambda *a: None); bare = json.loads(json.dumps({k: v for k, v in doc.items() if k not in ("match", "spots")})); bare["parts"] = {k: v for k, v in bare["parts"].items() if v.get("from") == "body" or v.get("grow") in ("brows", "lashes") or "eye" in v}
     faces, sides, lost = {}, {}, []
     for n, q in pictures.items():
-        im = sc.ImageOps.exif_transpose(Image.open(sc.Path(q["picture"]).expanduser())).convert("RGB"); turn = SIDE.get(q.get("from"), q.get("from") if isinstance(q.get("from"), (int, float)) else 0)
+        im = upright(Image.open(sc.Path(q["picture"]).expanduser())).convert("RGB"); turn = SIDE.get(q.get("from"), q.get("from") if isinstance(q.get("from"), (int, float)) else 0)
         if abs(turn) > 65: sides[n] = im, turn; continue
         at = head_of(im); L = at and face(im, *at)
         if L is None: lost.append(n); continue

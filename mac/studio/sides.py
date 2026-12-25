@@ -5,7 +5,8 @@
 The names say which side each picture shows, such as `front.jpg`, `right-90.jpg` or `back_left_135.png`. Ashen works out
 the rest, says which side it has not seen and hands over the words to have that picture drawn.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: without a Mac's eyes it says so and what to do instead."""
+Modified 2026-12-25 by qxp1X, unofficial Linux work: without a Mac's eyes it says so and what to do instead,
+and 16 bits of grey in a picture are read as they look."""
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -18,6 +19,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from . import around
 from .around import MOST, POOL, Around, Limb, side_of, turned
+from .figures import upright
 from .place import nobody
 from .schema import Problem
 
@@ -172,7 +174,7 @@ def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *
         def bring_in(n):
             p, to = names[n], here/"around"/n
             if to.is_file() and to.stat().st_mtime >= p.stat().st_mtime: return
-            im = ImageOps.exif_transpose(Image.open(p)); im = Image.alpha_composite(Image.new("RGBA", im.size, "black"), im.convert("RGBA")).convert("RGB"); im.thumbnail((2048, 2048), Image.LANCZOS); im.save(to, quality=96, subsampling=0)
+            im = upright(Image.open(p)); im = Image.alpha_composite(Image.new("RGBA", im.size, "black"), im.convert("RGBA")).convert("RGB"); im.thumbnail((2048, 2048), Image.LANCZOS); im.save(to, quality=96, subsampling=0)
         list(POOL.map(bring_in, names)); reading = {"from": str(path.resolve()), "height": (reading or {}).get("height", 1.7), "around": {n: old.get(n, side_of(Path(n).stem)) for n in names if n not in out}, "without": out}
     if height: reading["height"] = height
     for n, q in (change or {}).items():

@@ -8,8 +8,8 @@ A part is made in one of four ways. Named strokes sculpt it (clay.py), `worn` ha
 parts, `grow` covers a part in hair or fur, and `eye` sets eyes. `from` starts a part from ready strokes,
 such as a person's body. Lengths are centimetres: x to the right of the front view, y away, z up.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: sheets in the best light of the renderer at hand, and numbers that
-are none get a message."""
+Modified 2026-12-25 by qxp1X, unofficial Linux work: sheets in the best light of the renderer at hand, numbers that are
+none get a message, and 16 bits of grey in a picture are read as they look."""
 import hashlib
 import json
 import re
@@ -19,7 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw
 from scipy.sparse import coo_matrix, csr_matrix, diags
 from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
@@ -27,7 +27,7 @@ from scipy.spatial import cKDTree
 from . import bones as bones_, clay as clay_, human, match as match_, rig, strands, whole as whole_
 from .bones import BIND, Bent, Binding, lumps, outer, smooth, told
 from .clay import DETAIL, LOOKS, READ, VERBS, VIEWS, Clay, coat, held, keep, normals, pieces, sane, shelf
-from .figures import font
+from .figures import font, upright
 from .schema import Problem
 from .sculpt import Figure, indices
 
@@ -131,7 +131,7 @@ def tinted(doc, made, shape, views, known=()):
     told = json.dumps([doc["match"], doc["parts"], doc.get("measures"), doc.get("spots"), sorted(pick), list(known), [Path(q["picture"]).expanduser().stat().st_mtime_ns for q in todo.values()], {n: len(q[0]) for n, q in made.items()}, CODE, Path(match_.__file__).stat().st_mtime_ns]); kept = held(hashlib.sha1(("tint"+told).encode()).hexdigest()[:20]); lead = main(doc, made)
     try: got = {n: np.load(kept/f"{shelf(n)}.npy") for n in json.loads(np.load(kept/"text.npy").tobytes().decode())}
     except (OSError, ValueError, EOFError):
-        images = {k: (np.asarray(ImageOps.exif_transpose(Image.open(Path(q["picture"]).expanduser())).convert("RGB"), "f4")/255)**2.2 for k, q in todo.items()}; home = places(doc, made, human.settled({**human.MEASURES, **doc.get("measures", {})})); at = np.array([z for q in todo.values() for z in [*(home[k] for k in q.get("points") or () if k in home), *(q.get("read") or {}).get("at", ())]], float); at = shape(at)
+        images = {k: (np.asarray(upright(Image.open(Path(q["picture"]).expanduser())).convert("RGB"), "f4")/255)**2.2 for k, q in todo.items()}; home = places(doc, made, human.settled({**human.MEASURES, **doc.get("measures", {})})); at = np.array([z for q in todo.values() for z in [*(home[k] for k in q.get("points") or () if k in home), *(q.get("read") or {}).get("at", ())]], float); at = shape(at)
         got = match_.colours(images, views, {n: (made[n][0], made[n][1], made[n][2][:, :3], float(made[n][2][0, 5])) for n in made if n in pick or n == lead}, shape, {k: np.array([*(q.get("points") or {}).values(), *(q.get("read") or {}).get("to", ())], float) for k, q in todo.items()}, (at.min(0)+at.max(0))/2, match_.spread(at), lead, [n for n in made if doc["parts"].get(n, {}).get("grow") == "brows"], known, before={n: pushed(q, match_.Mover(shape), whole=doc["parts"].get(n, {}).get("whole"))[0] for n, q in made.items() if n == "glasses" and n not in pick}); got = {n: c for n, c in got.items() if n in pick}
         if person(doc) and lead in got: size = human.settled({**human.MEASURES, **doc.get("measures", {})})["nose"]; far = np.linalg.norm((np.abs(made[lead][0]*[1, 0, 0])+made[lead][0]*[0, 1, 1]-[.54*size, -10.3, human.EYES-3.95])/[.27, .48, .31], axis=1); got[lead] = got[lead]*(1-.9*(1-smooth(.8, 1.3, far)))[:, None].astype("f4")      # no picture lights the inside of a nose
         keep(kept, {**{shelf(n): c for n, c in got.items()}, "text": np.frombuffer(json.dumps(list(got)).encode(), "u1")})
@@ -629,7 +629,7 @@ def matching(name, sculpture, tile=700):
     from .scene import Shot
     doc = sculpture.doc; home = places(doc, sculpture.made, human.settled({**human.MEASURES, **doc.get("measures", {})})); still = sculpture.still(); rows = []
     for n, q in (doc.get("match") or {}).items():
-        file = Path(q.get("picture") or "").expanduser(); seen = ImageOps.exif_transpose(Image.open(file)).convert("RGB") if q.get("picture") and file.is_file() else None; marks = q.get("points") or {}; view = sculpture.views.get(n)
+        file = Path(q.get("picture") or "").expanduser(); seen = upright(Image.open(file)).convert("RGB") if q.get("picture") and file.is_file() else None; marks = q.get("points") or {}; view = sculpture.views.get(n)
         if view is None:                                                 # nothing to go by yet: a ruler over the picture, and where the places are
             if seen is None: continue
             a = ruled(seen, q.get("box"), tile)
