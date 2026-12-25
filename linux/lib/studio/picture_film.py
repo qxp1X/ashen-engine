@@ -105,10 +105,11 @@ def turned(image):
 
 
 def measure(file):
-    """Width and height as a person sees the picture, and whether one can see through it."""
+    """Width and height as a person sees the picture, and whether the file holds an animation."""
     with opened(file) as image:
         w, h = image.size
-        return (h, w) if turned(image) in (5, 6, 7, 8) else (w, h), image.has_transparency_data
+        moves = image.format in ("PNG", "WEBP") and getattr(image, "is_animated", False)      # phones add a small second picture to a JPEG
+        return (h, w) if turned(image) in (5, 6, 7, 8) else (w, h), moves
 
 
 def decode(file, size=None):
@@ -305,7 +306,7 @@ def harmony(film):
     """Parts for the score: a new chord where a shot begins, and one in between in a long shot. Home at the end."""
     end = round(1000*film.seconds)
     begins = [round(1000*(s["start"]+s["fade"]/2)/film.fps) if i else 0 for i, s in enumerate(film.shots)]
-    times, longest = [], max(6500, end/300)
+    times, longest = [], max(6500, end/330)
     for a, b in zip(begins, [*begins[1:], end]):
         if not times or a-times[-1] >= 700:
             times.append(a)
@@ -376,9 +377,10 @@ def listing(folder):
 
 def facts(file, stamp):
     """What the film needs to know about a picture. Decodes all of it, so a damaged one is found before anything is drawn."""
-    (w, h), clear = measure(file)
-    tiny = on(decode(file, (max(1, min(w, 256)), max(1, min(h, 256)))), BACKGROUND).resize((12, 12), Image.BOX)
-    return dict(mark=stamp, size=[w, h], clear=clear, tiny=tiny.tobytes().hex())
+    (w, h), moves = measure(file)
+    image = decode(file, (max(1, min(w, 256)), max(1, min(h, 256))))
+    clear = image.mode == "RGBA" and image.getextrema()[3][0] < 255
+    return dict(mark=stamp, size=[w, h], clear=clear, moves=moves, tiny=on(image, BACKGROUND).resize((12, 12), Image.BOX).tobytes().hex())
 
 
 def copies(seen):
@@ -776,6 +778,8 @@ def remarks(finished, seen, names):
             out.append(f"{said} is small, {w} x {h}. The finished film enlarges it {larger:.1f} times, which looks soft.")
         if way.whole and "fit" not in s:
             out.append(f"{said} is shown whole on a plain background, because only {way.filled:.0%} of it would be seen at a time if it filled the frame. fit fill changes that.")
+        if seen[n]["moves"]:
+            out.append(f"{said} is an animation. Only its first picture is used.")
         if seen[n]["clear"]:
             out.append(f"{said} is see-through and stands on {s.get('background', BACKGROUND)}. background changes that.")
     if len({w for n in names for w in words(n) & SIDES}) > 2:

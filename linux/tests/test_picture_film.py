@@ -339,6 +339,16 @@ class Folder(Pictures):
         self.assertIn("Our-trip", str(report["change"])+self.own._told({"film": "Our-trip", "do": ""}, report)["change"])
         self.assertTrue(all(n.isprintable() for n in map(self.own.spoken, strange)))
 
+    def test_what_a_person_should_know_is_said(self):
+        self.save("1.png", squares((1920, 1080)).convert("RGBA"))
+        self.assertEqual(self.follow()[0]["notes"], [])               # it has room for transparency and uses none
+        self.save("2.webp", squares((1920, 1080)), save_all=True, append_images=[plain(RED, (1920, 1080))], lossless=True)
+        for k, side in enumerate(("front", "left", "back")):
+            self.save(f"{k+3} {side}.png", squares((1920, 1080), (80+40*k, 90, 100)))
+        notes = " ".join(self.follow()[0]["notes"])
+        self.assertIn("2.webp is an animation", notes)
+        self.assertIn("one figure seen from several sides", notes)
+
     def test_the_same_film_goes_on(self):
         for k, name in enumerate(("1.png", "2.png", "4.png", "5.png")):
             self.save(name, squares((320, 180), (80+30*k, 90, 100)))
