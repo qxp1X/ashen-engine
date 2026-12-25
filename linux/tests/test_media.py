@@ -114,13 +114,14 @@ class Trimmed(Fresh):
         """An AAC track starts with a packet that nobody hears. It carries the same mark."""
         loud = self.folder / "loud.mp4"
         media.join([self.whole], loud, np.zeros((48000*2, 2), "f4"))
-        self.assertRegex(media._probe(loud).stdout.decode(), r"(?m)^1,.*F=0x[45]")
+        packets = media.run(["-i", loud, "-map", "0:v", "-map", "0:a", "-c", "copy", "-f", "framecrc", "-"]).stdout
+        self.assertRegex(packets.decode(), r"(?m)^1,.*F=0x[45]")
         media.join([loud, loud], self.folder / "twice.mp4")
         self.assertEqual(media.info(self.folder / "twice.mp4")["frames"], 96)
 
     def test_a_file_with_nothing_to_show(self):
         """Every frame hidden, or none in it."""
-        with patch.object(media, "HIDDEN", media.re.compile("^0,")), self.assertRaisesRegex(media.Problem, "nothing in it to show"):
+        with patch.object(media, "HIDDEN", media.re.compile(b"^0,")), self.assertRaisesRegex(media.Problem, "nothing in it to show"):
             media.info(self.whole)
 
 

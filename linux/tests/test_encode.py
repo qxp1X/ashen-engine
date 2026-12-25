@@ -1,4 +1,8 @@
-"""Checks for movie export. Run with ./run.sh test. Real encodes use the CPU only."""
+"""Checks for movie export. Run with ./run.sh test. Real encodes use the CPU only.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: nirzaf's (M.F.M Fazrin) tests of embwl0x/ashen-engine pull request 39
+were brought in, for the packet index.
+"""
 import os
 from pathlib import Path
 import shutil
@@ -165,6 +169,24 @@ class FilmFades(unittest.TestCase):
         self.assertLess(peak, 2*result.nbytes)
 
 
+class PacketIndex(unittest.TestCase):
+    def test_metadata_keeps_final_presentation_duration_with_reordered_packets(self):
+        # Two packets share the last presentation time. Neither is last in decode order.
+        lines = [b"#media_type 0: video\n", b"#media_type 1: audio\n",
+                 b"#tb 0: 1/1000\n", b"#dimensions 0: 64x36\n", b"#codec_id 0: h264\n",
+                 b"0, 0, 120, 40, 1\n", b"0, 1, 0, 40, 1\n", b"1, 0, 500, 10, 1\n",
+                 b"0, 2, 120, 10, 1\n", b"0, 3, 40, 80, 1\n"]
+        for indexed in (False, True):
+            with self.subTest(indexed=indexed):
+                data = media._timestamps(iter(lines), indexed)
+                found, times, clock, _ = media._index(*data, b"")
+                self.assertEqual((found["frames"], found["fps"], clock), (4, 25, 1000))
+                self.assertAlmostEqual(found["seconds"], .13)
+                self.assertTrue(found["sound"])
+                expected = [0, .04, .12, .12] if indexed else [0, .12]
+                np.testing.assert_array_equal(times, expected)
+
+
 class RealMovies(Fresh):
     def test_release_frame_before_drawing_the_next(self):
         def frames():
@@ -273,6 +295,30 @@ class RealMovies(Fresh):
             self.assertIs(reel.at(times[42]+.002), reel.at(times[42]+.003))
             np.testing.assert_array_equal(reel.at(info["seconds"]+.002), full_rgb[0])
             self.assertEqual(look.call_count, 1)
+
+    def test_matroska_index_keeps_b_frames_after_a_cut(self):
+        encode.ffmpeg()
+        data = np.repeat(np.arange(1, 25, dtype=np.uint8)*9, 64*64*3)
+        for b in (0, 3):
+            media.run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "64x64", "-framerate", 24,
+                       "-i", "pipe:0", "-c:v", "libx265", "-pix_fmt", "yuv420p", "-x265-params",
+                       f"pools=1:bframes={b}:b-adapt=0:scenecut=0:repeat-headers=1",
+                       "-tag:v", "hev1", self.folder / f"{b}.mov"], input=data.tobytes())
+        # The first clip plays in decode order, the second does not.
+        reel = self.folder / "clips.txt"
+        reel.write_text("file 0.mov\nfile 3.mov\n")
+        movie = self.folder / "cut.mkv"
+        media.run(["-f", "concat", "-i", reel, "-c", "copy", movie])
+        times = np.arange(48)/24
+        np.testing.assert_allclose(media.look(movie)[1], times, atol=.0005, rtol=0)
+        full = list(media.frames(movie, 64, 64))
+        selected = list(media.frames(movie, 64, 64, at=times[25:29]+.001))
+        np.testing.assert_array_equal(selected, full[25:29])
+
+        # One tick per frame leaves no room to use packet numbers as DTS.
+        coarse = self.folder / "coarse.mp4"
+        media.run(["-i", self.folder / "3.mov", "-c", "copy", "-video_track_timescale", 24, coarse])
+        np.testing.assert_array_equal(media.look(coarse)[1], times[:24])
 
     def test_watch_uses_source_neighbours_and_elapsed_black_time(self):
         from PIL import Image

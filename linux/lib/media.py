@@ -4,11 +4,13 @@ The same five functions as mac/media.py, which a Mac runs on its own encoders.
 linux/main.py puts the pinned FFmpeg on PATH.
 
 Modified 2026-12-25 by qxp1X, unofficial Linux work: clips that were trimmed without encoding them again, and
-join() names a full disk and leaves no FFmpeg behind after Ctrl-C.
+join() names a full disk and leaves no FFmpeg behind after Ctrl-C. The packet index that streams and keeps the times of
+Matroska is nirzaf's (M.F.M Fazrin), from embwl0x/ashen-engine pull request 39.
 """
 from itertools import chain, pairwise
 from math import lcm
 from pathlib import Path
+import array
 import re
 import subprocess
 import tempfile
@@ -25,7 +27,7 @@ START = ["ffmpeg","-nostdin","-hide_banner","-y","-protocol_whitelist","file,pip
 SAID = 8192  # last bytes of FFmpeg's errors that are kept while it reads sound
 # A clip cut without encoding it again keeps the frames back to the last keyframe, and its edit list says that they are
 # not shown. FFmpeg decodes them and gives them to nobody. framecrc marks them with AV_PKT_FLAG_DISCARD, which is 4.
-HIDDEN = re.compile(r"^0,.*, F=0x[0-9A-F]*[4-7C-F]\b", re.M)
+HIDDEN = re.compile(rb", F=0x[0-9A-F]*[4-7C-F]\b")
 
 
 def run(args, level="error", **options):
@@ -38,61 +40,117 @@ def run(args, level="error", **options):
     return result
 
 
-def _probe(path):
+def _framecrc(path, maps, consume, level="error"):
+    """Drain packet lines as FFmpeg writes them. Keep diagnostics off the pipe."""
+    # Matroska can supply presentation times without decode times. When
+    # B-frames start after a cut, framecrc may clamp out-of-order PTS to
+    # its inferred DTS. For the report only, give decode times one second
+    # of headroom for reordering and keep them nondecreasing. The index
+    # uses the original presentation times and never reads the DTS column.
+    args = [*START, "-v", level, "-nostats", "-i", str(path.absolute()), *maps, "-c", "copy",
+            "-bsf:v", r"setts=pts=PTS:dts=max(PREV_OUTDTS\,DTS-1/TB)", "-f", "framecrc", "-"]
+    with tempfile.TemporaryFile() as errors:
+        try:
+            process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=errors)
+        except FileNotFoundError:
+            raise RuntimeError("Install FFmpeg to use movies and sound here") from None
+        with process:
+            result = consume(process.stdout)
+        errors.seek(0)
+        diagnostics = errors.read()
+    if process.returncode:
+        raise RuntimeError("FFmpeg could not finish. "+diagnostics.decode(errors="replace").strip()[-300:])
+    return result, diagnostics
+
+
+def _shown(lines, hidden):
+    """Leave out the pictures or sounds of the first stream that a player does not show, and note that there were some."""
+    for line in lines:
+        if line.startswith(b"0,") and HIDDEN.search(line):
+            hidden[:] = [True]
+        else:
+            yield line
+
+
+def _timestamps(lines, indexed):
+    headers = bytearray()
+    stamps = array.array("q")
+    count = 0
+    first = last = duration = None
+    for line in lines:
+        if line.startswith(b"#"):
+            headers.extend(line)
+        elif line.startswith(b"0,"):
+            fields = line.split(b",", 4)
+            pts = int(fields[2])
+            count += 1
+            if indexed:
+                stamps.append(pts)
+            elif first is None or pts < first:
+                first = pts
+            # Packets may arrive out of presentation order. For a tie keep
+            # the final duration, as in a stable sort by presentation time.
+            if last is None or pts >= last:
+                last, duration = pts, int(fields[3])
+    # Metadata and joins only need the endpoints and packet count.
+    if count and not indexed:
+        stamps.extend((first, last))
+    return headers.decode(), np.frombuffer(stamps, np.int64), duration, count
+
+
+def _probe(path, *, indexed=False):
     path = Path(path)
     if not path.is_file():
         raise Problem("file", f"There is no file at {path}")
+    hidden = []
     try:
-        return run(["-i",path.absolute(),"-map","0:V:0?","-map","0:a:0?","-c","copy","-f","framecrc","-"], "info")
+        data, diagnostics = _framecrc(path, ["-map", "0:V:0?", "-map", "0:a:0?"],
+                                      lambda lines: _timestamps(_shown(lines, hidden), indexed), "info")
     except RuntimeError as exc:
         if "Install" in str(exc):
             raise
         raise Problem("file", f"{path.name} is not a movie or sound file that FFmpeg can open") from None
-
-
-def _shown(text):
-    """The packets of the first stream that a player shows."""
-    return [line for line in text.splitlines() if line.startswith("0,") and not HIDDEN.match(line)]
+    text, stamps, duration, count = data
+    if not count:
+        raise Problem("file", f"{path.name} has nothing in it to show")
+    return _index(text, stamps, duration, count, diagnostics), diagnostics, bool(hidden)
 
 
 def look(path):
     """Read a file's index: `info`, the time of every frame, the clock they use and the codec's settings."""
-    return _index(_probe(path))
+    return _probe(path, indexed=True)[0]
 
 
-def _index(result):
-    text = result.stdout.decode()
+def _index(text, stamps, duration, count, diagnostics):
     kinds = re.findall(r"#media_type \d+: (\w+)", text)
     head = lambda key: re.search(rf"#{key} 0: (\S+)", text)[1]
     up,down = map(int, head("tb").split("/"))
-    rows = np.array([[int(x) for x in line.split(",")[2:4]] for line in _shown(text)])
-    if not len(rows):
-        raise Problem("file", "This movie or sound file has nothing in it to show")
-    order = rows[np.argsort(rows[:,0],kind="stable")]*up/down
-    times,end = order[:,0], order[:,0].max()+order[-1,1]
+    stamps.sort()
+    times = stamps/down if up == 1 else stamps*up/down
+    end = times[-1]+duration*up/down
     found = dict(seconds=float(end), width=0, height=0, fps=0, frames=0, codec=head("codec_id").split("_")[0],
                  sound="audio" in kinds)
     if kinds[0]=="video":
         w,h = map(int, head("dimensions").split("x"))
-        if re.search(r"rotation of -?(90|270)", result.stderr.decode(errors="replace")):
+        if re.search(r"rotation of -?(90|270)", diagnostics.decode(errors="replace")):
             w,h = h,w
-        fps = (len(times)-1)/(times[-1]-times[0]) if len(times)>1 else 1/end
+        fps = (count-1)/(times[-1]-times[0]) if count>1 else 1/end
         for exact in (round(fps), round(fps*1.001)/1.001):
             if exact and abs(fps/exact-1)<.0004:
                 fps = exact
                 # An exact average can hide variable frame durations. Snap
                 # only a missing duration or rounding to the nearest clock tick.
-                nominal = float(times[0]+len(times)/fps)
-                if not order[-1,1] or abs(nominal-end) <= .5*up/down+1e-9:
+                nominal = float(times[0]+count/fps)
+                if not duration or abs(nominal-end) <= .5*up/down+1e-9:
                     found["seconds"] = nominal
                 break
         fps = round(float(fps),5)
-        found.update(width=w, height=h, fps=int(fps) if fps==int(fps) else fps, frames=len(times))
+        found.update(width=w, height=h, fps=int(fps) if fps==int(fps) else fps, frames=count)
     return found, times, down//up, re.findall(r"#extradata 0: .+", text)
 
 
 def info(path):
-    return look(path)[0]
+    return _probe(path)[0][0]
 
 
 def frame_index(path):
@@ -198,9 +256,9 @@ def join(paths, dest, sound=None):
     video_first = []
     hidden = False
     for path in paths:
-        probe = _probe(path)
-        movies.append(_index(probe))
-        if HIDDEN.search(probe.stdout.decode()):
+        index, diagnostics, unseen = _probe(path)
+        movies.append(index)
+        if unseen:
             hidden = True
             # Between two movies nothing can hide them: they would be seen.
             if len(paths)>1:
@@ -208,9 +266,8 @@ def join(paths, dest, sound=None):
                                    "Encode it again before joining it with others.")
         # Concat matches streams by position. If FFmpeg cannot confirm that
         # the selected picture is stream zero, isolate it before joining.
-        mapping = probe.stderr.rpartition(b"Stream mapping:")[2]
+        mapping = diagnostics.rpartition(b"Stream mapping:")[2]
         video_first.append(mapping.lstrip().startswith(b"Stream #0:0 -> #0:0 (copy)"))
-        del probe
     if not movies or not movies[0][0]["width"]:
         raise RuntimeError("There are no frames to join.")
     first,_,_,settings = movies[0]
@@ -303,8 +360,8 @@ def join(paths, dest, sound=None):
             # containers cannot hide any. Count the staged video packets
             # without decoding or building another index.
             expected = sum(m["frames"] for m, *_ in movies)
-            packets = run(["-i", staging.absolute(), "-map", "0:V:0", "-c:v", "copy", "-f", "framecrc", "-"])
-            actual = len(_shown(packets.stdout.decode()))
+            actual, _ = _framecrc(staging, ["-map", "0:V:0"], lambda lines: sum(
+                line.startswith(b"0,") for line in _shown(lines, [])))
             if actual != expected:
                 raise RuntimeError(f"FFmpeg joined {actual} of {expected} video frames.")
 
