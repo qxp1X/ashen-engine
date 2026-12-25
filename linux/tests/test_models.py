@@ -1470,6 +1470,32 @@ class ImportedModels(unittest.TestCase):
         _, root = fbx.binary(memoryview(data+bytes(1 << 20)))
         self.assertEqual(len(root.numbers("a"))+len(root.numbers("b")), 10 << 20)       # a large file may hold more
 
+    def test_large_tangled_polygon_is_cut_in_time(self):
+        import signal
+        from studio.model import clip_ears
+        # Lines that cross themselves, with points in the way of most ears and at times no ear at all.
+        small = np.array([[7,2], [0,2], [3,7], [4,0], [3,5], [7,6], [8,1], [7,0], [5,2], [1,5], [2,5], [2,1]], float)
+        cut = [[2,3,4], [6,7,8], [6,8,9], [6,9,10], [11,0,1], [4,5,6], [4,6,10], [2,4,10], [1,2,10], [1,10,11]]
+        np.testing.assert_array_equal(clip_ears(np.column_stack((small, np.zeros(12)))), cut)
+
+        def late(*_):
+            raise TimeoutError("one polygon took a minute")
+
+        large = np.column_stack((np.random.default_rng(1).normal(size=(4000, 2)), np.zeros(4000)))
+        before = signal.signal(signal.SIGALRM, late)
+        signal.alarm(60)
+        try:
+            tri = np.array(clip_ears(large))
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, before)
+        self.assertEqual(tri.shape, (3998, 3))
+        # Every edge of the polygon is on one triangle, and every cut between two.
+        edges = np.concatenate((tri[:, :2], tri[:, 1:], tri[:, ::-2]))
+        order = {tuple(e) for e in edges.tolist()}
+        self.assertEqual(len(order), len(edges))
+        self.assertEqual({e for e in order if e[::-1] not in order}, {(k, (k+1) % 4000) for k in range(4000)})
+
     def test_remote_requests_use_saved_models(self):
         from studio import agent
         from studio.opengl import OpenGLStudio
