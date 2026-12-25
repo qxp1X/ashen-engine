@@ -1,4 +1,8 @@
-"""Checks for movie export. Run with ./run.sh test. Real encodes use the CPU only."""
+"""Checks for movie export. Run with ./run.sh test. Real encodes use the CPU only.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: nirzaf's (M.F.M Fazrin) tests of embwl0x/ashen-engine pull requests 39
+and 40 were brought in, for the packet index and for joining.
+"""
 import os
 from pathlib import Path
 import shutil
@@ -165,6 +169,24 @@ class FilmFades(unittest.TestCase):
         self.assertLess(peak, 2*result.nbytes)
 
 
+class PacketIndex(unittest.TestCase):
+    def test_metadata_keeps_final_presentation_duration_with_reordered_packets(self):
+        # Two packets share the last presentation time. Neither is last in decode order.
+        lines = [b"#media_type 0: video\n", b"#media_type 1: audio\n",
+                 b"#tb 0: 1/1000\n", b"#dimensions 0: 64x36\n", b"#codec_id 0: h264\n",
+                 b"0, 0, 120, 40, 1\n", b"0, 1, 0, 40, 1\n", b"1, 0, 500, 10, 1\n",
+                 b"0, 2, 120, 10, 1\n", b"0, 3, 40, 80, 1\n"]
+        for indexed in (False, True):
+            with self.subTest(indexed=indexed):
+                data = media._timestamps(iter(lines), indexed)
+                found, times, clock, _ = media._index(*data, b"")
+                self.assertEqual((found["frames"], found["fps"], clock), (4, 25, 1000))
+                self.assertAlmostEqual(found["seconds"], .13)
+                self.assertTrue(found["sound"])
+                expected = [0, .04, .12, .12] if indexed else [0, .12]
+                np.testing.assert_array_equal(times, expected)
+
+
 class RealMovies(Fresh):
     def test_release_frame_before_drawing_the_next(self):
         def frames():
@@ -273,6 +295,30 @@ class RealMovies(Fresh):
             self.assertIs(reel.at(times[42]+.002), reel.at(times[42]+.003))
             np.testing.assert_array_equal(reel.at(info["seconds"]+.002), full_rgb[0])
             self.assertEqual(look.call_count, 1)
+
+    def test_matroska_index_keeps_b_frames_after_a_cut(self):
+        encode.ffmpeg()
+        data = np.repeat(np.arange(1, 25, dtype=np.uint8)*9, 64*64*3)
+        for b in (0, 3):
+            media.run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "64x64", "-framerate", 24,
+                       "-i", "pipe:0", "-c:v", "libx265", "-pix_fmt", "yuv420p", "-x265-params",
+                       f"pools=1:bframes={b}:b-adapt=0:scenecut=0:repeat-headers=1",
+                       "-tag:v", "hev1", self.folder / f"{b}.mov"], input=data.tobytes())
+        # The first clip plays in decode order, the second does not.
+        reel = self.folder / "clips.txt"
+        reel.write_text("file 0.mov\nfile 3.mov\n")
+        movie = self.folder / "cut.mkv"
+        media.run(["-f", "concat", "-i", reel, "-c", "copy", movie])
+        times = np.arange(48)/24
+        np.testing.assert_allclose(media.look(movie)[1], times, atol=.0005, rtol=0)
+        full = list(media.frames(movie, 64, 64))
+        selected = list(media.frames(movie, 64, 64, at=times[25:29]+.001))
+        np.testing.assert_array_equal(selected, full[25:29])
+
+        # One tick per frame leaves no room to use packet numbers as DTS.
+        coarse = self.folder / "coarse.mp4"
+        media.run(["-i", self.folder / "3.mov", "-c", "copy", "-video_track_timescale", 24, coarse])
+        np.testing.assert_array_equal(media.look(coarse)[1], times[:24])
 
     def test_watch_uses_source_neighbours_and_elapsed_black_time(self):
         from PIL import Image
@@ -395,6 +441,45 @@ class RealMovies(Fresh):
             np.testing.assert_allclose(times, expected, rtol=0, atol=1e-6)
             self.assertAlmostEqual(info["seconds"], 2*a[2]+b[2])
             np.testing.assert_array_equal(list(media.frames(joined, 64, 36)), a[3]+b[3]+a[3])
+
+    def test_join_starts_each_clip_at_its_first_picture(self):
+        source = self.folder / "plain.mp4"
+        encode.write(source, list(moving())[:12], FPS, WIDTH, HEIGHT)
+        expected = list(media.frames(source, 64, 36))
+        for i, streams in enumerate((("0:v", "1:a"), ("1:a", "0:v"))):
+            with self.subTest(first=streams[0]):
+                delayed = self.folder / f"delayed-{i}.mp4"
+                media.run(["-itsoffset", "0.5", "-i", source, "-f", "s16le", "-ar", 48000,
+                           "-ac", 1, "-i", "pipe:0", "-map", streams[0], "-map", streams[1],
+                           "-c:v", "copy", "-c:a", "aac", delayed], input=bytes(2*48000*2))
+                # Standalone playback retains the half-second audio lead.
+                self.assertAlmostEqual(media.look(delayed)[1][0], .5)
+                joined = self.folder / f"joined-{i}.mp4"
+                media.join([delayed, source, delayed], joined)
+                info, times, *_ = media.look(joined)
+                np.testing.assert_allclose(times, np.arange(36)/FPS, atol=1e-6, rtol=0)
+                self.assertAlmostEqual(info["seconds"], 3)
+                np.testing.assert_array_equal(list(media.frames(joined, 64, 36)), expected*3)
+
+    def test_join_keeps_hevc_parameter_sets_across_cuts(self):
+        encode.ffmpeg()
+        # Both tracks have the same dimensions and rate, but the decoder
+        # needs each sequence header to know its coding tree unit size.
+        clips = []
+        data = np.stack(list(moving())[:6]).tobytes()
+        for size in (64, 32):
+            clip = self.folder / f"blocks-{size}.mp4"
+            media.run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{WIDTH}x{HEIGHT}",
+                       "-framerate", FPS, "-i", "pipe:0", "-c:v", "libx265", "-pix_fmt", "yuv420p",
+                       "-x265-params", f"pools=1:bframes=0:ctu={size}", "-tag:v", "hvc1", clip], input=data)
+            clips.append(clip)
+        for i, order in enumerate((clips, clips[::-1])):
+            with self.subTest(first=order[0].name):
+                joined = self.folder / f"mixed-{i}.mp4"
+                media.join(order, joined)
+                expected = [frame for clip in order for frame in media.frames(clip, WIDTH, HEIGHT)]
+                np.testing.assert_array_equal(list(media.frames(joined, WIDTH, HEIGHT)), expected)
+                np.testing.assert_allclose(media.look(joined)[1], np.arange(12)/FPS, atol=1e-6, rtol=0)
 
     def test_join_preserves_frames_with_different_track_clocks(self):
         def decoded(path):
