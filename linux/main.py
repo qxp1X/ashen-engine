@@ -1,6 +1,8 @@
 """Isolated launcher for Linux checkouts. Run via ./run.sh (or linux/run.sh).
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: doctor names the kind of device.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: doctor names the kind of device, and a shot
+given to `script` or an agent command given to Bridge is told where it belongs. A question is
+answered without asking for FFmpeg.
 """
 import importlib.util
 from pathlib import Path
@@ -23,6 +25,26 @@ def prepare_gallery():
     mac = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mac)
     mac.prepare_gallery()
+
+
+def only_builds(path):
+    """Whether a script does nothing but define build(s, t), so that running it shows nothing."""
+    import ast
+    body = ast.parse(path.read_bytes()).body
+    plain = (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.ClassDef, ast.Assign, ast.AnnAssign)
+    return (any(isinstance(node, ast.FunctionDef) and node.name == "build" for node in body)
+            and all(isinstance(node, plain) or isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) for node in body))
+
+
+def misplaced(args):
+    """What to say when Bridge gets a command that belongs to the agent, or a shot."""
+    import re
+    if args[0].endswith(".py"):
+        return f"To draw a Python shot use ./run.sh shot {args[0]}"
+    table = (MAC / "studio/agent.py").read_text().partition("\nACTIONS = {")[2].partition("\n}")[0]
+    if args[0] in (*re.findall(r'^    "(\w+)": \(', table, re.M), "describe", "serve", "call"):
+        return f"{args[0]} is a command of the agent: ./run.sh agent {' '.join(args)}"
+    return 'For a question use ./run.sh agent describe "how do I ..."'
 
 
 def execute(path, args):
@@ -70,7 +92,7 @@ def main(args):
         sys.path[1:1] = [str(LINUX / "lib"), str(PACK)]
     # Shared Mac modules such as frame_rates come last, so linux/ wins on names both have.
     sys.path.append(str(MAC))
-    if command in ("agent", "shot", "doctor", "setup", "test"):
+    if command in ("agent", "shot", "doctor", "setup", "test") and rest[:1] != ["describe"]:
         import encode
         try:
             encode.ffmpeg()  # Puts the pinned FFmpeg on PATH for soundtracks.
@@ -112,7 +134,10 @@ def main(args):
         if path.parent == CORE and path.name in ("shot.py", "scene.py", "gallery.py"):
             prepare_gallery()
             path = GALLERY / path.name
-        return execute(path, rest[1:])
+        execute(path, rest[1:])
+        if path.is_file() and only_builds(path):
+            print(f"{path.name} defines build(s, t), and nothing in it calls that. Draw it with ./run.sh shot {rest[0]}", file=sys.stderr)
+        return
     if command == "gallery":
         if rest and rest[0] not in ("shot", "scene"):
             raise SystemExit("Usage: ./run.sh gallery [shot|scene TAKE [--film]]")
@@ -122,7 +147,12 @@ def main(args):
         raise SystemExit("Bridge needs the full repository with its terrain and artwork: "
                          "https://github.com/embwl0x/ashen-engine")
     from bridge import main as bridge
-    return bridge(args or ["photo"])
+    try:
+        return bridge(args or ["photo"])
+    except SystemExit as exc:
+        if exc.code == 2 and args and not args[0].startswith("-") and args[0] not in ("still", "preview", "photo", "gate", "crossing", "full"):
+            print(misplaced(args), file=sys.stderr)
+        raise
 
 
 if __name__ == "__main__":
