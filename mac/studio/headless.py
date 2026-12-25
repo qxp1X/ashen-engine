@@ -1,4 +1,6 @@
-"""Shared SDR settings for the standalone OpenGL and Warp launchers."""
+"""Shared SDR settings for the standalone OpenGL and Warp launchers.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: whether a backend draws models."""
 from functools import partial
 
 from frame_rates import STUDIO_FPS

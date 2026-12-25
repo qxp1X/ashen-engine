@@ -1,4 +1,6 @@
-"""Local CLI and MCP tools share one operation table and error format."""
+"""Local CLI and MCP tools share one operation table and error format.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: bring takes models where the backend draws them."""
 import argparse
 import base64
 from hashlib import sha256

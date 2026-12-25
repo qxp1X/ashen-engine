@@ -1042,6 +1042,7 @@ void main() {
 //// facet
 // Only a program for a model from a file holds this section and the three after it, where a line
 // with a plus and the name stands. Every other program is what it was without them.
+// Added 2026-12-25 by qxp1X, unofficial Linux work. It says so here, as the first lines go into every program.
 flat out int vFacet;
 
 //// facets
