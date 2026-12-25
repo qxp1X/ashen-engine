@@ -9,6 +9,9 @@ New on 25 December 2026:
 | You want to | Start with |
 | --- | --- |
 | [Bring in a 3D model](#3d-models-from-files) with its pictures, bones and clips | `./run.sh agent bring robot.glb` |
+| [Turn a picture into a figure or a place](#figures-and-places-from-pictures) | `./run.sh agent bring PICTURE` |
+| [Sculpt something, or hang up cloth](#cloth-sculptures-and-hair) | `./run.sh agent sculpt smaug --start dragon` |
+| [Stand letters in a scene](#letters-in-the-scene) | `./run.sh shot examples/titles.py --at 4` |
 | [Make a film from a folder of pictures](#a-film-from-a-folder-of-pictures) | `./run.sh agent film FOLDER` |
 | [Keep whoever speaks in focus](#focus-that-follows-who-speaks) | `./run.sh agent render SCENE.json --subject auto` |
 | [Ask how to do something](#ask-in-plain-words) | `./run.sh agent describe "how do I ..."` |
@@ -164,6 +167,21 @@ Finished pieces are kept, and `ASHEN_ENCODER` is part of what a piece is made fr
 
 Titles use the fonts in `/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts` and `~/.fonts`, by name. A name close to one you have is an error that lists the close ones. A font with nothing like it here, such as Futura from a film made on a Mac, is replaced by a plain one such as Liberation Sans or DejaVu Sans, and a line on stderr says so (for a film, in `pieces/log.txt`). A computer with no fonts uses the one Pillow carries, which has English letters only. Arabic, Hebrew and Indic titles need FriBidi: `sudo apt install libfribidi0`.
 
+### Letters in the scene
+
+`s.text` in a Python shot and the shape `text` in a JSON scene work as in [STUDIO.md](STUDIO.md#letters-and-pictures): `font`, `size`, `depth`, `bevel`, `align`, `spacing`, `line`, and `letters=True` for a word in motion letter by letter.
+
+```sh
+./run.sh shot examples/titles.py render --quality film
+./run.sh agent describe object text
+```
+
+Fonts are found by name as for titles, and a line is exactly as long as the same title. The outlines come from the font file: TrueType, OpenType with CFF, collections (`.ttc`) and the named styles of variable TrueType fonts. A variable font with CFF2 outlines and a font that holds only pictures of its letters cannot be cut, and the message names a font that can. A letter the font lacks is taken from another font.
+
+Letters are kept while the program runs. With a bevel wider than the strokes of the font they take longer to cut, and close up small nicks can show along the ridge. Letters that touch are joined, up to 10,000 corners together, and one text has at most 2,000,000 triangles. A JSON scene has room for 750,000.
+
+`spacing` in Arabic and Hebrew keeps the letters joined and in order here. Titles draw such letters one by one, so leave `spacing` out there.
+
 ### A film from a folder of pictures
 
 ```sh
@@ -262,6 +280,40 @@ Focus keys (`camera.focus` in `tracks`) win over `auto`, and `plan.lens.note` sa
 - Mirrored surroundings come from what is on the screen, not from traced rays as on the Mac.
 - A picture may have up to 8192 × 8192 pixels in all. Larger JPEGs are opened smaller. Larger pictures of other kinds are left out with a note.
 - Reading one file may take a twelfth of the computer's memory, at least 0.75 GB and at most 1.5 GB. A file that needs more is refused with a message.
+
+## Cloth, sculptures and hair
+
+`./run.sh agent sculpt`, the shape `sculpture`, `s.sculpt`, cloth from `studio.cloth` and hair work here as in [Sculpting](SCULPTING.md):
+
+```sh
+./run.sh agent sculpt smaug --start dragon
+./run.sh shot examples/standard.py preview --at 2.2
+```
+
+The first of them builds a small library from the two C++ files the Mac uses, in a few seconds. That needs a C++ compiler, `clang++` or `g++`: `sudo apt install g++` on Debian or Ubuntu. `CXX` names another one. Nothing is downloaded. Apart from [places from pictures](#figures-and-places-from-pictures), nothing else asks for a compiler on x86_64. The library stays in `.build/native`, in a folder only you can write to, or in `~/.cache/ashen-engine` where `.build` cannot be one. When the sources, the settings or the compiler change, a new one is built.
+
+Sculpting uses every processor. `ASHEN_THREADS=2` sets another number, and the result is the same. Finished parts stay in `.build/clay`, up to 600 MB for all sculptures together. The oldest go first. The dragon takes 112 MB with its bones, the traveler 264 MB.
+
+The first time a large sculpture is made can take a minute or more. After that it is read back.
+
+Sculptures are coarser here than on the Mac, because OpenGL takes every triangle by itself: the dragon has 2.2 million triangles, the traveler 4.4 million. Of long hair and fur every third strand is drawn, three times as wide. Skin, lips, eyes and cloth are shaded like those of a built-in character, without the light that travels under the skin on the Mac. Soft shadows can show a fine pattern at their edges.
+
+A sculpture from somebody else is checked before it is built. Numbers that are none, sizes and counts out of range, and names of parts that are more than small letters, numbers, `-` and `_` end in a message. One step may take up to 4 GB, never more than 60% of the free memory, and 15 minutes.
+
+## Figures and places from pictures
+
+```sh
+./run.sh agent bring PICTURE
+./run.sh agent bring fox
+./run.sh agent bring citadel
+```
+
+One figure on a plain backdrop becomes a figure that walks and waves, and a whole scene becomes a place a camera flies through. [PICTURES.md](PICTURES.md) is the guide, and the steps and answers are the same. The joints of a figure are proposed here too. These things differ:
+
+- **Nothing here finds people, things or eyes in a whole scene by itself.** On a Mac Apple's Vision does that. Draw round each thing that stands in front, as the answer asks, and send the two corners of each eye that should blink.
+- **What was hidden** behind a thing is painted in by the Mac's own code, which is built here once with the same C++ compiler as [sculptures](#cloth-sculptures-and-hair). Without a compiler it is filled with soft colours, and the answer says so.
+- A picture for a place is kept with up to 2,000 pixels along its longer side, on a Mac with 3,000.
+- Without a graphics card the sheet of a figure is drawn smaller and coarser.
 
 ## Movies
 
@@ -374,13 +426,12 @@ Shots and agent scenes have not been timed on a card since they gained lamp shad
 - Metal, mirrors and clear glass show what is in the picture. Where a ray leaves the picture or passes behind something, they show the sky, or below the horizon the colour at the picture's lower edge. The Mac traces rays through the whole scene. Glass seen through glass is left out.
 - Lamp shadows come from shadow maps instead of rays. A spotlight takes one map and any other lamp six, and 48 fit at a time. When a scene needs more, the lamps take turns of four subframes, so use `--subframes 24` or more for many bulbs. The weakest lamps that get no turn cast no shadow. Spread a spotlight up to 120 degrees to keep it at one map.
 - High stands in for cinema with screen-space passes, so mirrors, glass and lit rooms look different from the Mac's traced rays.
-- Letters that stand in the scene, `s.text` and the shape `text`, need the Mac. Use `s.title`, or a picture of the words with `s.picture`.
+- Letters that stand in the scene are cut by code of their own. The Mac's fonts are not here, so `s.text` with Futura or the default Helvetica Neue uses a plain font such as Liberation Sans, as titles do.
 - `./run.sh agent film` and `watch` work as on the Mac. The [NVIDIA backend](gpu/README.md) draws single shots only.
-- [Bringing in a picture](PICTURES.md), as a figure or a place, and [sculpting](SCULPTING.md) need the Mac. A figure that was brought in from a picture also bends, moves and draws here. [3D models](#3d-models-from-files) come in and draw here too.
-- [Studio Places](https://github.com/qxp1X/ashen-engine/blob/main/LINUX-PORT.md#what-does-not-work-on-linux) stops with a message, also for the bundled `citadel`.
-- Without a graphics card, panels with a picture, `s.picture` and the shape `picture`, may stay plain. We saw this with llvmpipe from Mesa 26.0.8. Other versions of Mesa were not tried. On an RTX 5060 the picture is there. Models from files are not affected.
+- Finding people, things and eyes in a whole scene by itself needs a Mac, because Apple's Vision does it. Use outlines of your own for a [place](#figures-and-places-from-pictures).
+- [Sculptures](#cloth-sculptures-and-hair) are coarser, and long hair and fur have fewer and wider strands.
 - Dialogue uses [Piper or eSpeak NG](#spoken-lines) instead of the macOS voice, and is off by default.
-- Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
+- Swarms become ordinary triangles, up to 8 million in a scene. Sculptures and models count too.
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with the standard, film and high presets and `--geometry auto` or `--geometry original`. Ray-traced lighting, the cinema and master presets, HDR and MetalFX are Metal only; high is the closest Linux setting.
 - Plan a movie without rendering frames with `./run.sh agent render start --size 4k --fps 60 --dry-run`.
 - For Core scenes and shots on an NVIDIA CUDA worker there is also the separate Warp backend in [gpu/README.md](gpu/README.md). It does not render Bridge.

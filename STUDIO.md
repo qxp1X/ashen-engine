@@ -164,7 +164,7 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `s.model(model,pos,clip="Walk")` | Add a [model](MODELS.md) by its name, or by the path of its `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply` file. Takes `clip`, `shapes`, `pose`, `heading` and `scale`. N positions make a crowd. Returns its parts by name, each with the places of its `joints`. |
 | `s.place(place,pos,only="person_1")` | Add a [picture turned into a place](PICTURES.md#a-whole-picture-as-a-place) by its name. `only` takes one thing or a list out of it, `without` leaves some out, `life` from 0 to 1 sets how much it moves and `blinks` lists seconds. |
 | `s.sculpt(name,pos,do="walk")` | Add a [sculpture](SCULPTING.md) by its name, or straight from a dictionary of parts. Takes `do`, `pose`, `life`, `heading` and `scale` like `s.bring`. |
-| `s.text("ASHEN",pos,size,font="Futura Bold")` | Stand [solid letters](#letters-and-pictures) in the scene in any font on the Mac. |
+| `s.text("ASHEN",pos,size,font="Futura Bold")` | Stand [solid letters](#letters-and-pictures) in the scene in any font on this computer. |
 | `s.picture("poster.png",pos,width,glow=0)` | Stand a [picture](#letters-and-pictures) in the scene as a print, a cut-out logo or a screen. A movie plays. |
 | `s.title("ASHEN","bottom left",.05,opacity=1)` | Lay [words on the finished picture](FILMS.md#titles). |
 | `s.mesh(vertices,faces,color,...)` | Indexed triangles with zero-based indices. Use [Core constructors](Ashen%20Core/API.md#constructors-and-limits) for custom smooth normals, revolved profiles, prisms and other reusable meshes. |
@@ -187,7 +187,7 @@ s.picture("screen.png", (-2, 0, 0), 1.6, depth=.03, glow=1)
 Both stand upright and face -y, toward a camera placed there. Turn them with `heading` or `rot`.
 
 - **Letters** are closed solid meshes. `pos` is on the baseline and `size` is the height of a capital in metres. `depth`, `bevel` and `spacing` are shares of that height. `\n` starts a line, and `line` sets how far down in font sizes. `align` is `left`, `center` or `right`. The rest is what `s.add` takes.
-- **Fonts** go by the name you know, such as `Didot Bold`, `Menlo` or `SF Pro Heavy`. An unknown name is an error that lists close ones. When a font lacks a letter, such as Japanese in Futura, the Mac picks another font for that letter. Emoji have no outline, so show them with a picture.
+- **Fonts** go by the name you know, such as `Didot Bold`, `Menlo` or `SF Pro Heavy`. An unknown name is an error that lists close ones. When a font lacks a letter, such as Japanese in Futura, another font is picked for that letter. Emoji have no outline, so show them with a picture.
 - **One letter at a time**: `letters=True` returns a list with an object for each letter, already in place, with its own middle as its origin. Change `position` and `transform` to fly them in. [Titles](examples/titles.py) does this, then passes a light over the metal.
 - **Pictures** take a PNG or JPEG path, a movie, a Pillow image or a uint8 array of RGB or RGBA. A movie plays from its second `start` at `speed`, again and again. `pos` is the middle of the lower edge. `width`, `height`, `corner` and `depth` are metres, and the height follows from the picture. Clear parts are see-through. A picture with clear parts is one flat sheet, seen from both sides.
 - **`glow`** goes from 0, a print lit by the scene, to 1, a screen about as bright as the picture itself. Higher blooms. Add `--lighting gi` for its light to fall on the room.
@@ -210,7 +210,7 @@ Picture paths are read on the command line only. Relative paths start at the che
 ./run.sh shot examples/standard.py render --quality film --subframes 24 --size hd --fps 60
 ```
 
-`studio.cloth` simulates sheets and strands on the CPU. `sheet` makes a panel, `weave` joins its particles, `Cloth(...).record(seconds, wind=...)` runs the motion once and returns a function of time, and `Fabric(...).mesh(points, color)` turns a pose into a smooth two-sided mesh. Pins hold particles in place. Bodies are tapered capsules `[ax, ay, az, radius, bx, by, bz, radius]` that the cloth cannot pass through. Wind, pins and bodies can be functions of time. Cloth does not collide with itself. Both are for Python shots. Swarms also draw on [Linux and CUDA](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#what-differs-from-the-mac). Cloth needs a Mac.
+`studio.cloth` simulates sheets and strands on the CPU. `sheet` makes a panel, `weave` joins its particles, `Cloth(...).record(seconds, wind=...)` runs the motion once and returns a function of time, and `Fabric(...).mesh(points, color)` turns a pose into a smooth two-sided mesh. Pins hold particles in place. Bodies are tapered capsules `[ax, ay, az, radius, bx, by, bz, radius]` that the cloth cannot pass through. Wind, pins and bodies can be functions of time. Cloth does not collide with itself. Both are for Python shots. Both also work on [Linux](LINUX.md#cloth-sculptures-and-hair), and swarms with [CUDA](gpu/README.md).
 
 ### Custom Metal
 

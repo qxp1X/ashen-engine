@@ -183,7 +183,7 @@ CLIP = {"anyOf":[{"type":"string"}, array(record({"clip":{"type":"string"}, "fro
         "description":"What a model plays: the name of a clip in its file, or a list of clips with from in seconds. Leave out for its first clip. none holds it still."}
 LETTERING = {
     "text": {"type":"string", "description":"What a text object says, in solid letters that stand on position and face -y. \\n starts a line. Set font, size, depth, bevel, align, spacing and line beside it. The material colours it."},
-    "font": {"type":"string", "description":"Any font on this Mac by its name, such as Didot Bold, Futura or SF Pro Heavy. Default Helvetica Neue Bold. Another font on the Mac steps in for letters it does not have."},
+    "font": {"type":"string", "description":"Any font on this computer by its name, such as Didot Bold, Futura or SF Pro Heavy. Default Helvetica Neue Bold. Another font on it steps in for letters it does not have."},
     "size": {**number(.001,1000), "description":"Height of a capital letter in metres. Default 1."},
     "bevel": {**number(0,20), "description":"How far the front edge is rounded, as a share of size. Default 0.012."},
     "align": {**choice("left","center","right"), "description":"Which part of each line stands at position. Default center."},

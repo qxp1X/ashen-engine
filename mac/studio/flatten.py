@@ -7,13 +7,15 @@ another.
 
 Modified 2026-12-24 by qxp1X, unofficial Linux work: bodies with bones arrive bent, and
 sculptures in plain materials.
-Modified 2026-12-25 by qxp1X, unofficial Linux work: models from files arrive bent too, and
-OpenGL shades the skin, cloth, eyes and hair of a sculpture.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: models from files arrive bent too, OpenGL shades the skin,
+cloth, eyes and hair of a sculpture, and what keeps the light of its own picture says so in its finish.
+A shared vertex is worked out as a whole row before it is copied to its corners.
 """
 from copy import copy
 
 import numpy as np
 
+PICTURE = 8  # what a mesh says is `alive` when it is a layer of a picture, which keeps its own light. See place.py
 EYE = -4  # studio.sculpt surface kinds are negative. An eye runs down to -4.45.
 LIMIT = 8_000_000  # triangles, about 1.5 GB of rows
 BLOCK = 4096  # corners at a time, so that every step finds the last one's numbers in the processor's cache
@@ -44,19 +46,14 @@ def _unit(normals):
     return normals
 
 
-def _single(chunk, item, pick, optics):
+def _single(chunk, item, shared, optics):
     mesh, mat = item.mesh, item.material
     inverse = np.linalg.inv(item.transform)
-    # A vertex that several triangles share is worked out once and then copied to its corners.
-    shared = not isinstance(pick, slice)
-    placed = np.empty((len(mesh.positions), 6), "f4") if shared else chunk
     with np.errstate(invalid="ignore" if shared else None):  # a vertex without a triangle may have no normal
-        for start in range(0, len(placed), BLOCK):
+        for start in range(0, len(chunk), BLOCK):
             part = slice(start, start+BLOCK)
-            placed[part, :3] = mesh.positions[part] @ item.transform.T + item.position
-            placed[part, 3:6] = _unit(mesh.normals[part] @ inverse)
-    if shared:
-        chunk[:, :6] = placed[pick]
+            chunk[part, :3] = mesh.positions[part] @ item.transform.T + item.position
+            chunk[part, 3:6] = _unit(mesh.normals[part] @ inverse)
     chunk[:, 6:15] = (*mat.linear_rgb(), mat.roughness, mat.metallic, mat.grain, mat.reflection,
                       getattr(mat, "emission", 0), getattr(mat, "tag", 0))
     if optics:
@@ -105,6 +102,14 @@ def _strands(chunk, item, pick):
     chunk[:, :3], chunk[:, 3:6], chunk[:, 10] = (middle+side*half[:, None])[pick], along[pick], half[pick]
 
 
+def _corners(chunk, rows, order):
+    """Copy the rows of shared vertices to their corners."""
+    if order.min() >= 0 and order.max() < len(rows):
+        np.take(rows, order, axis=0, out=chunk, mode="clip")  # nothing to clip. The other modes copy twice
+    else:
+        chunk[:] = rows[order]
+
+
 def _bent(item, optics=False):
     """The Mac's GPU bends a body by its bones and shades a sculpture. Here points and colours have to be ready."""
     mesh = item.mesh.whole() if hasattr(item.mesh, "whole") else item.mesh
@@ -117,6 +122,8 @@ def _bent(item, optics=False):
             mesh.surface[own & (np.round(mesh.surface[:, 5]) == -10), 5] = EYE
             mesh.surface[own] = _figure(mesh.surface[own])
     if mesh is not item.mesh:
+        if hasattr(item.mesh, "alive"):
+            mesh.alive = item.mesh.alive
         item = copy(item)
         item.mesh = mesh
     return item
@@ -161,16 +168,27 @@ def flatten(scene, shadows=True, local=False, optics=False):
         start += size
         if not size:
             continue
-        (_swarm if hasattr(item, "records") else _single)(chunk, item, pick, optics)
+        # A vertex that several triangles share is worked out once and then copied to its corners.
+        shared = order is not None and not hasattr(item, "records")
+        if shared:
+            corner, chunk, pick = chunk, np.empty((len(mesh.positions), width), "f4"), slice(None)
+        if hasattr(item, "records"):
+            _swarm(chunk, item, pick, optics)
+        else:
+            _single(chunk, item, shared, optics)
         if hasattr(mesh, "surface"):
             surface = np.asarray(mesh.surface, "f4") if optics else _figure(mesh.surface)
             chunk[:, 6:12] = np.tile(surface[pick], (count, 1))
             if optics and count == 1 and len(surface) and surface[0, 5] == -11:
                 _strands(chunk, item, pick)
+        if getattr(mesh, "alive", 0) == PICTURE:
+            chunk[:, 11] = -PICTURE
         if hasattr(mesh, "smoke"):
             chunk[:, 11] = 2+np.asarray(mesh.smoke, "f4")[pick]
         if local:
             chunk[:, -3:] = np.tile(mesh.positions[pick], (count, 1))
+        if shared:
+            _corners(corner, chunk, np.asarray(order))
     casters = None
     if shadows:
         mask = np.repeat([item.casts_shadow for item in items], sizes)

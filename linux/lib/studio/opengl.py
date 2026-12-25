@@ -1,9 +1,9 @@
 """Connect headless OpenGL and FFmpeg to the shared Studio shot loop. quality.py holds the settings.
 
 Modified 2026-12-24 by qxp1X, unofficial Linux work: export.py settles the movie encoder.
-Modified 2026-12-25 by qxp1X, unofficial Linux work: it draws models from files, sculptures are made here too,
-and the lens can follow a subject, see focus.py. The guide names films from pictures. help.py answers questions
-and advice.py adds the next step to errors.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: it draws models from files, sculptures, figures and places from pictures, and
+the lens can follow a subject, see focus.py. The guide names films from pictures and offers only what works here. help.py
+answers questions and advice.py adds the next step to errors.
 """
 from ashen_core.renderer import Renderer
 from encode import stream
@@ -17,7 +17,10 @@ from .schema import CAMERA
 
 class OpenGLStudio(Export, HeadlessStudio):
     name = "ashen-opengl"
-    codecs, options, films, models, sculpts = CODECS, {**OPTIONS, "subject": CAMERA["subject"]}, True, True, True
+    codecs, options, films, models, sculpts, pictures = CODECS, {**OPTIONS, "subject": CAMERA["subject"]}, True, True, True, True
+    says = {"bring": ("Bring in a 3D model (.glb, .gltf, .fbx, .obj, .stl or .ply) with its pictures, bones and clips, or turn a picture into a place a camera "
+                      "flies through, or a picture of one figure on a plain backdrop into a figure that walks and waves. Pass the file, then run the `next` it "
+                      "answers with until ready is true. Every answer has the same fields. In a place you draw round people and things yourself.")}
     custom = "Use ./run.sh shot FILE.py for trusted Python geometry and GLSL hooks. See LINUX.md."
 
     def __init__(self):
@@ -62,5 +65,9 @@ class OpenGLStudio(Export, HeadlessStudio):
                             "and one diffuse bounce, about the Mac's cinema look without ray tracing. SDR H.264, HEVC or ProRes.")
         guide["photos"] = ("For a film from a folder of pictures run ./run.sh agent film FOLDER and follow next. A picture is also a shot of any film: "
                            "scene photo.jpg, with camera move and look. describe filmed lists the fields.")
-        guide["titles"] = "Words on the picture: titles in a film or s.title in a Python shot, in any font on this computer. Letters that stand in the scene need a Mac. See LINUX.md."
+        guide["shapes"] = (guide["shapes"].replace("Shape text stands solid letters in any font, shape picture shows", "Shape picture shows")
+                           .replace("Use agent describe object text and object picture.", "Use agent describe object picture.")+" Shape text needs a Mac.")
+        guide["picture"] += " Nothing here finds people, things or eyes in a whole scene by itself, as a Mac does: draw round each one that stands in front."
+        guide["titles"] = ("Words on the picture: titles in a film or s.title in a Python shot, in any font on this computer. Letters that stand in the scene: "
+                           "shape text, or s.text in a Python shot. describe object text lists the fields. See LINUX.md.")
         return guide

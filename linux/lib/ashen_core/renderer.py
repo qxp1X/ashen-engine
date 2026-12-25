@@ -15,7 +15,8 @@ light like the Metal renderer. lighting="reflections" and "gi" use screen-space
 passes in place of rays: ambient occlusion, reflections of what is on screen and,
 for "gi", one diffuse bounce.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: models from files with all their pictures.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: models from files with all their pictures, and
+pictures on panels without a graphics card too. A frame is fetched while the next one is prepared.
 """
 from contextlib import ExitStack
 from hashlib import sha256
@@ -29,6 +30,7 @@ import moderngl as gl
 import numpy as np
 
 from gl import create_standalone_context, describe
+from studio.fetch import Fetch
 from studio.flatten import bent, flatten
 from .scene import Camera, Scene, unit, vector, view_matrix
 
@@ -53,6 +55,7 @@ ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "
 LOCAL = " 3f", ("local",)  # only for a hook that reads in.local
 UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20)
 MAPS = dict(paintFinish=21, paintNormal=22, paintGlow=23)  # only in the programs of a model with such pictures
+PAINTED = "facet", "facets", "face", "kept"  # sections that every program with a picture holds, not only a model's
 SRGB, PLAIN = 0x8C43, 0x8058  # what the numbers of a picture stand for: colours as they look, or shares
 
 
@@ -93,9 +96,10 @@ def stage_source(parts, stage, defines=None, model=False):
     for name in SHARED.get(stage, ()):
         if not (name in ("trace", "looking") and stage == "surface.frag" and defines and defines["ASHEN_SCREEN"]):
             text += parts[name]
-    # A model's program holds more sections. In every other one the lines that stand for them are not there.
-    text = re.sub(r"(?m)^//// \+ (\S+)\n", lambda m: parts[m[1]] if model else "", text + parts[stage])
-    return text.replace("gl_PrimitiveID", "vFacet") if model and stage == "surface.frag" else text
+    # A program with pictures holds more sections. In every other one the lines that stand for them are not there.
+    painted = bool(defines and defines.get("ASHEN_PAINT"))
+    text = re.sub(r"(?m)^//// \+ (\S+)\n", lambda m: parts[m[1]] if model or painted and m[1] in PAINTED else "", text + parts[stage])
+    return text.replace("gl_PrimitiveID", "vFacet") if (model or painted) and stage == "surface.frag" else text
 
 
 def _explain(error, text, stage):
@@ -282,6 +286,7 @@ class Renderer:
                 self.glow.repeat_x = self.glow.repeat_y = False
                 self.glow_target = self._keep(ctx.framebuffer([self.glow]))
             self.output = self._keep(ctx.framebuffer([self._keep(ctx.renderbuffer((width, height), 4))]))
+            self._fetch = Fetch(ctx, self._size, self._keep, self._lock)
             self.dummy = self._keep(ctx.texture((1, 1), 4, bytes(4)))
             self.dummy.filter = gl.NEAREST, gl.NEAREST
         except BaseException:
@@ -417,8 +422,8 @@ class Renderer:
         with self._lock:
             geometry = self._geometry(scene, shadows)
             for i in range(self._subframes):
-                result = self._sample(scene, camera, shadows, i, scene.surface_time, geometry)
-            return lambda: result
+                pixels = self._sample(scene, camera, shadows, i, scene.surface_time, geometry)
+            return pixels
 
     def expose(self, poses, frame_time, *, shadows=True):
         return self.submit(poses, frame_time, shadows=shadows)()
@@ -429,8 +434,8 @@ class Renderer:
             it = iter(poses)
             for i in range(self._subframes):
                 scene, camera = next(it)
-                result = self._sample(scene, camera, shadows, i, frame_time, self._geometry(scene, shadows))
-            return lambda: result
+                pixels = self._sample(scene, camera, shadows, i, frame_time, self._geometry(scene, shadows))
+            return pixels
 
     def _geometry(self, scene, shadows):
         # Only immutable Studio geometry gets a token, as on the Mac. Every other
@@ -583,7 +588,8 @@ class Renderer:
                     texture.release()
         self._vaos = {}
         if len(geometry.vertices):
-            buffer = own(ctx.buffer(geometry.vertices.tobytes()))
+            buffer = own(ctx.buffer(geometry.vertices))
+            self._fetch.sent += geometry.vertices.nbytes
             # GLSL can optimise out any input unused by the shot (e.g. tag
             # without a SURFACE hook). Keep its slot in the packed stride.
             layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
@@ -637,6 +643,8 @@ class Renderer:
                 for unit_, texture in zip(MAPS.values(), maps):
                     texture.use(unit_)
             for first, count in _runs(chosen & (geometry.paint == k), geometry.starts, geometry.sizes):
+                if kind == " paint":
+                    _set(program, "firstVertex", first)
                 self._vaos[name+kind].render(vertices=count, first=first)
         plain = geometry.paint < 0
         if through and not plain.all():
@@ -868,8 +876,7 @@ class Renderer:
         self.output.use()
         image.use(3)
         self.post_vao.render(vertices=3)
-        raw = self.output.read(components=3, alignment=1)
-        return np.frombuffer(raw, np.uint8).reshape(self.height, self.width, 3)[::-1].copy()
+        return self._fetch(self.output)
 
     def _screen_passes(self, steps, glass=0):
         ctx = self.ctx

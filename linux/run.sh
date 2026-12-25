@@ -23,12 +23,15 @@ Use ./run.sh full --help for the available camera and output options.
 
   ./run.sh shot examples/observatory.py       Preview a trusted Python shot
   ./run.sh shot examples/observatory.py render --size 4k --fps 60
+  ./run.sh shot examples/titles.py --at 4    Letters that stand in the scene
   ./run.sh agent guide                       JSON scene and command guide
   ./run.sh agent describe "how do I ..."     Ask in plain words
   ./run.sh agent preview start               Render a data-only scene
   ./run.sh agent preview examples/two-voices.json --at 3.6
                                              Focus on who speaks
   ./run.sh agent bring robot.glb             Bring in a 3D model with its pictures, bones and clips
+  ./run.sh agent bring PICTURE               Turn a picture into a figure that walks, or a place
+  ./run.sh agent sculpt smaug --start dragon Sculpt something. Needs a C++ compiler once
   ./run.sh agent serve                       Local MCP over stdio
   ./run.sh agent film FOLDER                 Make a film from a folder of pictures
   ASHEN_EDIT_LOG=takes/edits.jsonl ./run.sh agent preview start
@@ -50,6 +53,7 @@ ASHEN_ENCODER picks the MP4 encoder: libx264, h264_nvenc, hevc_nvenc or auto, wh
 uses an NVIDIA card if a test encode works. Bridge movies and encode take --encoder too.
 ASHEN_SPEECH=piper or espeak speaks dialogue lines through an engine you install yourself.
 If something is missing, the message says what to run, how big it is and its licence.
+ASHEN_THREADS=N sets how many threads sculpting uses. The default is all processors.
 Use a new name for each take. Relative paths start at the checkout root. See LINUX.md.
 HELP
         exit 0

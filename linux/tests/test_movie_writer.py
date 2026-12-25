@@ -14,7 +14,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from threading import enumerate as threads
+from threading import enumerate as threads, main_thread
 from time import monotonic, sleep
 import unittest
 from unittest import mock
@@ -246,6 +246,33 @@ class Queue(Case):
                     self.write(range(40), body, Frames(make=make), name)
                 self.assertLess(monotonic() - start, 15)
                 self.assertEqual(self.left(), [])
+
+    def test_a_movie_that_appears_just_as_the_stop_arrives_is_removed(self):
+        """FFmpeg is done and the movie in its place, but nobody waits for it any more."""
+        write, there = encode.write, []
+        def late(destination, *args, **more):
+            write(destination, *args, **more)
+            there.append(destination.is_file())
+            signal.pthread_kill(main_thread().ident, signal.SIGTERM)
+            sleep(.3)  # the launcher is on its way out before this thread has ended
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):  # Stops leaves them ignored
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        said = io.StringIO()
+        with mock.patch.object(encode, "write", late), redirect_stderr(said), self.assertRaises(SystemExit) as caught, \
+                movie_writer.Stops() as stops:
+            stops.listen()
+            self.write(range(5))
+        self.assertEqual((caught.exception.code, there), (128 + signal.SIGTERM, [True]))
+        self.assertEqual(said.getvalue(), "\nStopped. This take is incomplete.\n")
+        self.assertEqual(self.left(), [])
+
+    def test_nohup_keeps_its_meaning(self):
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_IGN))
+        with movie_writer.Stops() as stops:
+            stops.listen()
+            self.assertEqual(signal.getsignal(signal.SIGTERM), stops.stop)
+            os.kill(os.getpid(), signal.SIGHUP)
+        self.assertEqual(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
 
     def test_no_frames_and_one_frame(self):
         with self.assertRaisesRegex(movie_writer.NotEncoded, "could not write the movie"):
@@ -486,9 +513,34 @@ class Interrupted(Case):
 
     def test_while_drawing(self):
         """Ctrl-C reaches FFmpeg too, kill and timeout only the launcher."""
-        for number, group in ((signal.SIGINT, True), (signal.SIGINT, False), (signal.SIGTERM, False), (signal.SIGTERM, True)):
+        for number, group in ((signal.SIGINT, True), (signal.SIGINT, False), (signal.SIGTERM, False), (signal.SIGTERM, True),
+                              (signal.SIGHUP, False), (signal.SIGHUP, True)):
             with self.subTest(number.name, group=group):
                 self.stop(number, group, "drawing")
+
+    def test_closed_terminal(self):
+        """The real thing: the launcher runs in a terminal that goes away, so its last words reach nobody."""
+        import fcntl
+        import pty
+        import termios
+        root = self.root / "terminal"
+        root.mkdir()
+        paths = [str(ROOT / p) for p in ("linux", "linux/lib", "linux/tests")] + [str(BRIDGE), str(ROOT / "mac")]
+        master, slave = pty.openpty()
+        child = subprocess.Popen([sys.executable, "-I", "-B", "-c", CHILD, str(root), "drawing", *paths], stdin=slave,
+                                 stdout=slave, stderr=slave, start_new_session=True,
+                                 preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        os.close(slave)
+        said = b""
+        try:
+            while b"DRAWING" not in said:
+                said += os.read(master, 4096)
+        finally:
+            os.close(master)
+        self.assertEqual(child.wait(30), 128 + signal.SIGHUP)
+        self.assertEqual([list(take.iterdir()) for take in root.glob("takes/*")], [[]])
 
     def test_pressed_twice(self):
         self.stop(signal.SIGINT, True, "drawing", again=True)

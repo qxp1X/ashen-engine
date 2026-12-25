@@ -378,6 +378,12 @@ def listing(folder):
 def facts(file, stamp):
     """What the film needs to know about a picture. Decodes all of it, so a damaged one is found before anything is drawn."""
     (w, h), moves = measure(file)
+    with opened(file) as image:
+        if image.format == "PNG":                                      # the only kind with checksums, and decoding skips them
+            try:
+                image.verify()
+            except Exception as exc:
+                raise Unusable("is damaged") from exc
     image = decode(file, (max(1, min(w, 256)), max(1, min(h, 256))))
     clear = image.mode == "RGBA" and image.getextrema()[3][0] < 255
     return dict(mark=stamp, size=[w, h], clear=clear, moves=moves, tiny=on(image, BACKGROUND).resize((12, 12), Image.BOX).tobytes().hex())

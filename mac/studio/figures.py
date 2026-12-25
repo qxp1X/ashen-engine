@@ -6,7 +6,10 @@ Every run goes as far as it can and answers the same way: `look` is a sheet to l
 `do` is the one thing to do and `next` is the line to run. Keep going until `ready`.
 
 The engine drafts the joints, measures how wide each limb is and works out what is in
-front. An agent only says where a joint is when the draft has it wrong."""
+front. An agent only says where a joint is when the draft has it wrong.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a picture is measured before it is opened, points have to
+be near it, and the sheet is lighter where no graphics card draws it."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
@@ -19,6 +22,7 @@ from scipy.ndimage import binary_dilation, binary_erosion, binary_opening, dista
 from scipy.spatial import cKDTree
 
 from .bring import bring, cut_out, part_from
+from .paint import MAC, OPENS, WHOLE
 from .schema import Problem
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -202,17 +206,45 @@ def cover_at(points, p):
 
 
 # ---- reading --------------------------------------------------------------------------
+MANY = 150                                        # points of a whole figure. All of them are settled at once, and the fox has 29
+
+
+def backdrop(q): return isinstance(q, list) and len(q) <= 100 and all(isinstance(c, list) and len(c) == 2 and all(number(v, -1e5, 1e5) for v in c) for c in q)
+
+
+def number(v, low, high): return isinstance(v, (int, float)) and not isinstance(v, bool) and low <= v <= high      # which nan and inf are not
+
+
+def sane(name, q, size):
+    """Look at everything a part may be told, before anything is made of it. Lengths are pixels of the picture."""
+    tall, wide = size[:2]; far = 4*max(tall, wide); say = lambda field, words: Problem(f"parts.{name}"+field, words)
+    if not isinstance(q.get("points", []), list) or not isinstance(q.get("on") or "", str) or not isinstance(q.get("like", ""), str): raise say("", "Give points as [[x, y], [x, y]], and on and like as the name of a part")
+    if len(q.get("points", ())) > 100: raise say("", "Use up to 100 points for a part")
+    for c in q.get("points", ()):
+        if not isinstance(c, list) or len(c) not in (2, 3, 4) or not all(isinstance(v, (int, float)) and np.isfinite(v) for v in c): raise say("", "Points are [x, y] in pixels of the picture. Add a third number to set how wide the limb is there")
+        if not all(number(v, -far, far) for v in c[:2]): raise say("", f"A point is far outside the picture, which is {wide} by {tall} pixels")
+        if len(c) > 2 and not number(c[2], .1, max(tall, wide)): raise say("", "The third number of a point is half as wide as the limb is there, in pixels")
+        if len(c) > 3 and not number(c[3], -.75*tall, .75*tall): raise say("", "The fourth number of a point is how many pixels it lies in front of the body")
+    if not number(q.get("near", 0), -.75*tall, .75*tall): raise say(".near", f"Use pixels in front of the body, up to {round(.75*tall)}")
+    if not number(q.get("flat", 1), .02, 20): raise say(".flat", "Use a number from 0.02 for a sheet to 1 for round and 20 for deep")
+    if "shift" in q and not (isinstance(q["shift"], list) and len(q["shift"]) == 2 and all(number(v, -far, far) for v in q["shift"])): raise say(".shift", "Use [x, y] in pixels of the picture")
+    if not isinstance(q.get("behind") or False, bool): raise say(".behind", "Use true or false")
+    if "back" in q and not re.fullmatch(r"#?[0-9a-fA-F]{6}", str(q["back"])): raise say(".back", "Use a colour such as #cc8844")
+
+
 def tidy(reading, size):
     """Every part spelled out: what it grows from, its shape, its points and a guess at how wide they are."""
     kind = reading.get("kind", "person"); usual = KINDS.get(kind)
     if usual is None: raise Problem("kind", "Choose "+", ".join(KINDS))
     parts = {}
     if not isinstance(reading.get("parts"), dict) or not reading["parts"]: raise Problem("parts", "Give at least a body, such as {\"body\": [[x, y], [x, y]]}")
+    if not backdrop(reading.get("background", [])): raise Problem("set.background", "Give up to 100 points of the picture that are not the figure, such as [[x, y]]. null starts them again")
+    if len(reading["parts"]) > 60: raise Problem("parts", "Use up to 60 parts")
     for name, q in reading["parts"].items():
+        if not isinstance(q, (list, dict)): raise Problem("parts."+name, "Give it points, such as [[x, y], [x, y]]")
         q = {"points": q} if isinstance(q, list) else dict(q); known = usual.get(name, {})
         if set(q)-set(OPTIONS): raise Problem("parts."+name, "Use "+", ".join(OPTIONS))
-        for c in q.get("points", ()):
-            if not isinstance(c, list) or len(c) not in (2, 3, 4) or not all(isinstance(v, (int, float)) and np.isfinite(v) for v in c): raise Problem("parts."+name, "Points are [x, y] in pixels of the picture. Add a third number to set how wide the limb is there")
+        sane(name, q, size)
         if "like" not in q and not q.get("points"): raise Problem("parts."+name, "Give it points, such as [[x, y], [x, y]]")
         parts[name] = {**{k: v for k, v in known.items() if k in ("on", "flat", "near") and "like" not in q}, **q}
     if "body" not in parts: raise Problem("parts", "One part has to be called body. Everything else grows from it")
@@ -221,6 +253,14 @@ def tidy(reading, size):
         q.setdefault("on", parts.get(q.get("like"), {}).get("on", "body"))
         if q["on"] not in parts: raise Problem(f"parts.{name}.on", "Choose "+", ".join(k for k in parts if k != name))
         if "like" in q and q["like"] not in parts: raise Problem(f"parts.{name}.like", "Choose "+", ".join(k for k in parts if k != name))
+    for name in parts:                                                 # every part leads to the body in the end
+        for field, words in (("on", "Parts cannot grow from each other in a ring"), ("like", "A part cannot be like itself")):
+            at, seen = name, set()
+            while at in parts and parts[at].get(field):
+                if at in seen: raise Problem(f"parts.{name}.{field}", words)
+                seen.add(at); at = parts[at][field]
+    held = lambda q: q.get("points") or held(parts[q["like"]])
+    if sum(len(held(q)) for q in parts.values()) > MANY: raise Problem("parts", f"Use up to {MANY} points for the whole figure")
     return parts
 
 
@@ -309,17 +349,44 @@ def stage(name, figure, spots, at=0., aspect="wide", duration=4.):
 
 def views(name, figure, moves):
     """Four sides, then the moves, drawn by the engine itself."""
+    from . import quality
     from .render import render
     from .scene import Shot
-    out = []
+    out = []; light = getattr(quality, "sheet", dict)()                # what a renderer without a graphics card would rather draw
     for spots, words, at in (([{"rotation": [0, 0, a], "life": 0} for a in (0, 45, 90, 180)], ("front", "turned", "side", "back"), 0), ([{"do": m, "position": (-figure.mover.at(m, .42)[1]*[1, 1, 0]).round(4).tolist()} for m in moves], moves, .42)):
-        take = render(Shot(stage(name, figure, spots)), "preview", {"at": at, "size": "hd", "quality": "film"}, "0"*20); im = Image.open(take["file"]).convert("RGB"); d = ImageDraw.Draw(im)
+        shot = Shot(stage(name, figure, spots)); shot.coarse = shot.coarse or bool(light); take = render(shot, "preview", {"at": at, "size": "hd", "quality": "film", **light}, "0"*20); im = Image.open(take["file"]).convert("RGB"); d = ImageDraw.Draw(im)
         for i, word in enumerate(words): d.text((im.width*(i+.5)/len(words), im.height-16), word, font=font(26), fill="white", stroke_width=3, stroke_fill="black", anchor="mb")
         out.append(im)
     return out
 
 
 # ---- the one command ----------------------------------------------------------------------
+FILES = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def unlinked(here):
+    """What is kept in takes is read and written where it is. A link in there could lead anywhere."""
+    if here.is_symlink() or here.is_dir() and any(p.is_symlink() for p in here.iterdir()): raise Problem("picture", "Use a local, unlinked takes/figures and takes/places directory")
+
+
+def opened(path, sent=False):
+    """The picture in a file, upright. What its first bytes say about its size is judged before its dots are read.
+    A path that was `sent` by a client opens nothing but the three kinds the guide names. No message holds more than the file's name."""
+    if sent and path.suffix.lower() not in FILES: raise Problem("picture", "Pass the path of a PNG, JPEG or WebP picture")
+    try:
+        with Image.open(path, formats=("PNG", "JPEG", "MPO", "WEBP") if sent else OPENS) as im:
+            w, h = im.size
+            if w*h > WHOLE: k = next((k for k in (2, 4) if w*h <= WHOLE*k*k), 8); im.draft("RGB", (w//k, h//k))        # a JPEG can be opened at a part of its size
+            if im.size[0]*im.size[1] <= WHOLE:
+                im = ImageOps.exif_transpose(im).convert("RGBA")
+                if not MAC and im.size[0]*im.size[1] > 1 << 24: im.thumbnail((4096, 4096), Image.LANCZOS)      # what follows takes a hundred bytes a dot
+                return im
+            many = f"{w:,} by {h:,}"
+    except Image.DecompressionBombError: many = "far more than 100 million"
+    except Exception: raise Problem("picture", f"{path.name} is not a picture Ashen can read. Use PNG, JPEG or WebP") from None
+    raise Problem("picture", f"{path.name} has {many} pixels, too many to open. Save it smaller")
+
+
 def folder(name):
     if not re.fullmatch(NAME, name): raise Problem("figure", "Name figures with small letters, numbers, - and _")
     for home in (HOME, SHIPPED):
@@ -333,7 +400,7 @@ def names():
 
 def load(name):
     """A figure by its name, ready for a scene."""
-    here = folder(name); reading = json.loads((here/"reading.json").read_text()); ready = here/"built.json"
+    here = folder(name); unlinked(here); reading = json.loads((here/"reading.json").read_text()); ready = here/"built.json"
     if ready.is_file() and (saved := json.loads(ready.read_text()))["from"] == reading: return bring(dict(saved["full"], **files(here)))
     return build(here, reading, *measure(reading, picture(here)))
 
@@ -346,7 +413,7 @@ def build(here, reading, full, mask):
 
 
 def picture(here):
-    return np.asarray(Image.open(here/"picture.png").convert("RGBA"), float)/255
+    return np.asarray(opened(here/"picture.png", True), float)/255
 
 
 def write(file, reading):
@@ -356,8 +423,9 @@ def write(file, reading):
 
 def advance(source, change=None, kind=None, height=None, way="cli", near=None):
     """Take a picture or a figure one step further and say what comes next, as a line to run, a JSON request or an MCP call."""
-    path = Path(source).expanduser(); fresh = path.is_file() or path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"); name = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:40] or "figure"; here = HOME/name
+    path = Path(source).expanduser(); fresh = path.is_file() or path.suffix.lower() in FILES; name = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:40] or "figure"; here = HOME/name
     if HOME.is_symlink() or HOME.parent.is_symlink() or here.is_symlink(): raise Problem("figure", "Use a local, unlinked takes/figures directory")
+    unlinked(here)
     def ask(action, **q):
         if way == "mcp": return {"tool": "ashen_"+action, "arguments": q}
         if way == "call": return {"action": action, **q}
@@ -365,9 +433,7 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
     say = lambda **q: ask("bring", picture=name, **q)
     if fresh and not path.is_file(): raise Problem("picture", f"No picture at {source}")
     from . import places                                              # a whole scene becomes a place, one plain figure a figure
-    if fresh:
-        try: whole = ImageOps.exif_transpose(Image.open(path)).convert("RGBA")
-        except Exception: raise Problem("picture", f"{path.name} is not a picture Ashen can read. Use PNG, JPEG or WebP") from None
+    if fresh: whole = opened(path, way != "cli")
     room, own = places.HOME/name/"reading.json", here/"reading.json"; known = [p.stat().st_mtime if p.is_file() else 0 for p in (room, own)]
     if kind == "place" or not kind and (known[0] > known[1] if any(known) and not fresh else not any(known) and name in places.names() if not fresh else known[0] > known[1] or not any(known) and not places.plain(np.asarray(whole, float)/255)):
         if not fresh and not (places.HOME/name/"picture.png").is_file() and name not in places.names() and (here/"picture.png").is_file(): fresh, whole = True, Image.open(here/"picture.png")
@@ -376,8 +442,8 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
     if near is not None: raise Problem("near", "Only a place and a sculpture have a closer look")
     if not fresh and not (here/"reading.json").is_file(): shipped = folder(name); here.mkdir(parents=True, exist_ok=True); [(here/k).write_bytes((shipped/k).read_bytes()) for k in ("picture.png", "reading.json")]
     if fresh:
-        im = whole; im.thumbnail((MOST, MOST), Image.LANCZOS); same = lambda p: np.asarray(Image.open(p).convert("RGBA")).tobytes() == np.asarray(im).tobytes(); base, n = name, 1
-        while (here/"picture.png").is_file() and not same(here/"picture.png"): n += 1; name = f"{base[:36]}-{n}"; here = HOME/name      # another picture keeps its own figure
+        im = whole; im.thumbnail((MOST, MOST), Image.LANCZOS); same = lambda p: np.asarray(opened(p, True)).tobytes() == np.asarray(im).tobytes(); base, n = name, 1
+        while (here/"picture.png").is_file() and not same(here/"picture.png"): n += 1; name = f"{base[:36]}-{n}"; here = HOME/name; unlinked(here)      # another picture keeps its own figure
         if not (here/"picture.png").is_file(): stands_out(np.asarray(im, float)/255); here.mkdir(parents=True, exist_ok=True); im.save(here/"picture.png")
     rgba, file = picture(here), here/"reading.json"; new = not file.is_file() or kind and json.loads(file.read_text()).get("kind") != kind
     if kind and kind not in KINDS: raise Problem("kind", "Choose "+", ".join(KINDS))
@@ -386,7 +452,7 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
     for part, q in (change or {}).items():
         if part == "background":
             if q is None: reading.pop("background", None); continue
-            if not isinstance(q, list) or not all(isinstance(c, list) and len(c) == 2 and all(isinstance(v, (int, float)) for v in c) for c in q): raise Problem("set.background", "Give points of the picture that are not the figure, such as [[x, y]]")
+            if not backdrop(q): raise Problem("set.background", "Give up to 100 points of the picture that are not the figure, such as [[x, y]]")
             reading["background"] = reading.get("background", [])+q
         elif q is None: reading["parts"].pop(part, None)
         elif isinstance(q, dict) and isinstance(reading["parts"].get(part), dict): reading["parts"][part] = {k: v for k, v in {**reading["parts"][part], **q}.items() if v is not None}
