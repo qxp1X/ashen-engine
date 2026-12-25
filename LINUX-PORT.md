@@ -70,7 +70,9 @@ The check of frames, times and size before a movie is published is nirzaf's ([#2
 
 - Questions in plain words and the next step beside an error. embw_l0x's `mac/studio/ask.py` gives the calls of a Python shot and their examples. On Linux this fork's search takes the place of the one in it: *Answer questions in plain words on Linux, with lines that work there*, *Name the next step beside an error, on the command line and over MCP* and *Say what has to be drawn by hand when a picture becomes a place*
 
-<!-- wave-5: warp. Its lines and files go here and in the table below. -->
+### The CUDA renderer
+
+- nirzaf's Warp renderer comes nearer to the OpenGL picture: pixel edges, the mirror image of a floor and the colours of painted figures. It stops with a message at lamps, pictures, places and models from files instead of leaving them out: *Bring Warp nearer to the OpenGL picture and stop at lamps, pictures and models*. Its pictures therefore differ from those of `aa6501ec`
 
 ## What gave way to embw_l0x's and nirzaf's work
 
@@ -105,6 +107,7 @@ Compared with embw_l0x's commit `aa6501ec`:
 | `linux/lib/studio/edit_log.py` | New. Compares a preview with the one before and writes the log |
 | `linux/lib/studio/speech.py` | New. Speech engines, approved voices and messages |
 | `linux/lib/studio/opengl.py`, `linux/lib/studio/quality.py` | Take the encoder from `export.py` and answers from `ask.py` and `advice.py`, say that sculptures and pictures draw here, and draw lighter sheets of figures without a graphics card |
+| `gpu/backend.py`, `gpu/kernels.py`, `gpu/studio_backend.py`, `gpu/test_backend.py` | The changes to the CUDA renderer above, with tests |
 | `linux/tests/` | New: `ffmpeg_stand_in.py`, `test_blends.py`, `test_bones.py`, `test_devices.py`, `test_edit_log.py`, `test_encoders.py`, `test_figures.py`, `test_flicker.py`, `test_fonts.py`, `test_help.py`, `test_media.py`, `test_model_files.py`, `test_picture.py`, `test_movie_writer.py`, `test_native.py`, `test_picture_film.py`, `test_pictures.py`, `test_places.py`, `test_png_writers.py`, `test_speech.py`, `test_stream.py`. Changed: `test_encode.py`, `test_linux.py` |
 | `mac/studio/found.py`, `gltf.py`, `fbx.py`, `plain.py`, `model.py`, `models.py` | Limits for damaged and hostile files, notes about what is left out, `transmissionTexture` and tangents on Linux |
 | `mac/studio/paint.py` | Pictures are measured before they are opened and packed one after another. TGA, TIFF, BMP and WebP open in a fresh process. An `.fbx` file no longer gets pictures from folders that are not its own. Glass from a picture |

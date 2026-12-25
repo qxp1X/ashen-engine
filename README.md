@@ -4,7 +4,7 @@
 
 Ashen Engine renders short 3D films on your own computer, from JSON scenes or Python shots. On Linux it draws with OpenGL and needs no display and no graphics card.
 
-This fork is based on embw_l0x's version at commit [`aa6501ec`](https://github.com/embwl0x/ashen-engine/commit/aa6501ec0b1c18a9a848bea27ff0da1689f4f11f) of 25 December 2026. **Studio is embw_l0x's work, and the Linux renderer is nirzaf's and embw_l0x's.** Without the options of this fork, the built-in scenes give the same pictures as that version. What is added here is mostly for the Windows graphics card under WSL2, movies on NVIDIA cards, sculptures and pictures on Linux. If you need none of [the additions](#what-this-fork-adds), use [embw_l0x's version](https://github.com/embwl0x/ashen-engine).
+This fork is based on embw_l0x's version at commit [`aa6501ec`](https://github.com/embwl0x/ashen-engine/commit/aa6501ec0b1c18a9a848bea27ff0da1689f4f11f) of 25 December 2026. **Studio is embw_l0x's work, and the Linux renderer is nirzaf's and embw_l0x's.** Without the options of this fork, the built-in scenes give the same pictures as that version. Only the separate CUDA renderer draws a little differently. What is added here is mostly for the Windows graphics card under WSL2, movies on NVIDIA cards, sculptures and pictures on Linux. If you need none of [the additions](#what-this-fork-adds), use [embw_l0x's version](https://github.com/embwl0x/ashen-engine).
 
 [Linux and WSL2 guide](LINUX.md) · [Who made what](LINUX-PORT.md) · [All features](FEATURES.md) · [CUDA renderer](gpu/README.md) · [Mac version and downloads](https://github.com/embwl0x/ashen-engine)
 
@@ -75,8 +75,7 @@ The choice of the card and the NVIDIA encoding of this fork have been tried on o
 | Measuring how much a finished movie flickers | `./run.sh flicker takes/NAME/film.mp4`. [More](LINUX.md#how-much-a-movie-flickers) |
 | Questions in plain words that know what works on Linux, and errors that name the next step | `./run.sh agent describe "how do I blur the background"`. Over MCP `ashen_describe`. [More](LINUX.md#ask-how) |
 | What an edit changed in the scene and in the picture, as a line of JSON for each preview | Set `ASHEN_EDIT_LOG=takes/edits.jsonl`. [More](LINUX.md#what-an-edit-changed) |
-
-<!-- wave-5: warp. A row for it goes here once its text is there. -->
+| A [CUDA renderer](gpu/README.md#how-it-differs-from-the-opengl-picture) whose pictures are nearer to those of OpenGL, and which stops at what it cannot draw | Always on when you use it |
 
 One measurement: 240 frames of the Bridge flight at 1080p took 204 s with embw_l0x's version, 174 s with this fork and 45 s with `--no-pngs` and the card's encoder. The first two times are without the movie, the third includes it. That is one run of each on 25 December 2026, on a GeForce RTX 5060 through WSL2 with one logical processor. [More times](LINUX.md#bridge)
 

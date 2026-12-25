@@ -464,9 +464,7 @@ Since 25 December 2026 this fork stands on embw_l0x's version `aa6501ec`. Where 
 | `"sound": {"harmony": "cuts"}` | Gone. Use `"sound": {"soundtrack": "auto"}` |
 | `s.text`, the shape `text` | The same names, now drawn by nirzaf's code. See [solid letters](#solid-letters) |
 | Models from files | The same commands, now drawn by nirzaf's code. Files in glTF format are read again once |
-| Corrections to the CUDA renderer: water, pixel edges, painted figures, a stop at `lamps` | Not in this version. [The CUDA renderer](gpu/README.md) leaves lamps out without a message |
-
-<!-- wave-5: warp. Change the last row if the corrections come back. -->
+| Corrections to the CUDA renderer: water, pixel edges, painted figures, a stop at `lamps` | The same, and it also stops at pictures, places and models from files. [How far it is from OpenGL](gpu/README.md#how-it-differs-from-the-opengl-picture) |
 
 From versions before 24 December 2026:
 
