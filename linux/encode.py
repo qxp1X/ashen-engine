@@ -12,9 +12,10 @@ the same kind: libx265 for libx264 and hevc_nvenc for h264_nvenc.
 Modified 2026-12-24 by qxp1X, unofficial Linux work: the encoder choice and an error
 when FFmpeg does not finish a movie.
 Modified 2026-12-25 by qxp1X, unofficial Linux work: write() can tell who draws the frames that
-FFmpeg runs, and an odd size is refused in words that also fit ProRes.
+FFmpeg runs, and an odd size is refused in words that also fit ProRes. stream() draws while FFmpeg works.
 """
 import argparse
+from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import cache
@@ -271,7 +272,7 @@ def write(destination, frames, fps, width, height, codec="h264", encoder=None, s
                 rgb = np.ascontiguousarray(rgb)
                 if rgb.shape != (height, width, 3) or rgb.dtype != np.uint8:
                     raise ValueError("Expected RGB8 frames at the requested dimensions")
-                process.stdin.write(rgb.tobytes())
+                process.stdin.write(rgb)
                 process.stdin.flush()
                 count += 1
             process.stdin.close()
@@ -301,11 +302,23 @@ def write(destination, frames, fps, width, height, codec="h264", encoder=None, s
 
 
 def stream(path, draw, frames, fps, width, height, *, hdr=False, hevc=False, encoder=None):
-    """Draw and encode the frames of a Studio render. The same call as in mac/encode.py."""
+    """Draw and encode the frames of a Studio render. The same call as in mac/encode.py.
+
+    The device draws one frame while this thread prepares the next, and a thread of its own hands
+    the finished ones to FFmpeg. draw(time) starts a frame and returns a function that waits for its pixels.
+    """
     if hdr:
         raise ValueError("The OpenGL backend exports SDR only")
+    from movie_writer import Feed  # it needs this module
     codec = "prores" if path.suffix == ".mov" else "hevc" if hevc else "h264"
-    write(path, (draw(index / fps)() for index in range(frames)), fps, width, height, codec, encoder)
+    ahead = deque()
+    with Feed(path, fps, (width, height), encoder, codec, waiting=2) as movie:
+        for index in range(frames):
+            ahead.append(draw(index / fps))
+            if index:
+                movie.put(ahead.popleft()())
+        while ahead:
+            movie.put(ahead.popleft()())
 
 
 def _plain(path: Path) -> bool:
