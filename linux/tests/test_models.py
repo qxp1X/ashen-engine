@@ -1571,6 +1571,93 @@ class ImportedModels(unittest.TestCase):
         self.assertEqual(len(order), len(edges))
         self.assertEqual({e for e in order if e[::-1] not in order}, {(k, (k+1) % 4000) for k in range(4000)})
 
+    def test_damaged_files_end_in_words(self):
+        from studio import models
+        from studio.schema import Problem
+        good = """; FBX 7.4.0 project file
+FBXHeaderExtension: {
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Properties70: {
+        P: "UpAxis", "int", "Integer", "", 2
+    }
+}
+Objects: {
+    Geometry: 1, "Geometry::flag", "Mesh" {
+        Vertices: 0,0,0,1,0,0,0,0,1
+        PolygonVertexIndex: 0,1,-3
+    }
+    Geometry: 2, "Geometry::wave", "Shape" {
+        Indexes: 2
+        Vertices: 0,1,0
+    }
+    Model: 3, "Model::flag", "Mesh" {
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A", 0.0,0,0
+        }
+    }
+    Material: 4, "Material::red", "" {
+    }
+    Texture: 5, "Texture::cloth", "" {
+        RelativeFilename: "cloth.png"
+        ModelUVScaling: 2.0,2
+    }
+    Deformer: 6, "Deformer::face", "BlendShape" {
+    }
+    Deformer: 7, "SubDeformer::wave", "BlendShapeChannel" {
+    }
+}
+Connections: {
+    C: "OO", 3, 0
+    C: "OO", 1, 3
+    C: "OO", 4, 3
+    C: "OP", 5, 4, "DiffuseColor"
+    C: "OO", 6, 1
+    C: "OO", 7, 6
+    C: "OO", 2, 7
+}
+"""
+        binary = b"Kaydara FBX Binary  \0\x1a\0"+struct.pack("<I", 7400)
+        cut = binary+struct.pack("<IIIB", 43, 1, 2, 1)+b"XL\0"       # its last number has one byte of eight
+        odd = binary+struct.pack("<IIIB", 43, 1, 2, 1)+b"X?\0"
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        doc["meshes"][0]["primitives"][0]["material"] = [0]
+        path.write_text(json.dumps(doc))
+        files = {"flag.fbx": good.encode(), "cut.fbx": cut, "odd.fbx": odd}
+        for name, was, now in (("axis", '"", 2', '"", 1e999'), ("channel", '"BlendShapeChannel"', '"Cluster"'), ("setting", '"DiffuseColor"', "8"),
+                               ("size", "ModelUVScaling: 2.0", 'ModelUVScaling: "x"'), ("place", '"A", 0.0', '"A", 1e999')):
+            self.assertEqual(good.count(was), 1)
+            files[name+".fbx"] = good.replace(was, now).encode()
+        for name, data in files.items():
+            (self.folder/name).write_bytes(data)
+        self.assertEqual(models.take_in(self.folder/"flag.fbx")[1]["meta"]["shapes"], ["wave"])
+        for name, words in {"cut.fbx": "damaged or not complete", "odd.fbx": r"unknown value type b'\?'", "axis.fbx": "damaged or not complete",
+                            "channel.fbx": "damaged or not complete", "setting.fbx": "damaged or not complete", "size.fbx": "damaged or not complete",
+                            "place.fbx": "a point is nowhere", "panel.gltf": "no whole number"}.items():
+            with self.subTest(name), np.errstate(all="ignore"):
+                with self.assertRaisesRegex(Problem, words) as told:
+                    models.take_in(self.folder/name)
+                self.assertEqual(told.exception.path, "model")
+        self.assertEqual(models.names(), ["flag"])
+
+    def test_a_clip_that_goes_nowhere_is_named(self):
+        """Every number of the file can be kept, but not where the clip takes the points."""
+        from studio import models
+        from studio.schema import Problem
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        doc["nodes"].append(dict(name="root", scale=[10, 10, 10], children=[1]))
+        doc["scenes"][0]["nodes"] = [0, 2]
+        path.write_text(json.dumps(doc))
+        view = doc["bufferViews"][doc["accessors"][doc["animations"][0]["samplers"][0]["output"]]["bufferView"]]
+        data = bytearray((self.folder/"panel.bin").read_bytes())
+        data[view["byteOffset"]:view["byteOffset"]+view["byteLength"]] = np.array([[0, 0, 0], [3e38, 0, 0]], "<f4").tobytes()
+        (self.folder/"panel.bin").write_bytes(data)
+        with np.errstate(all="ignore"), self.assertRaisesRegex(Problem, "a point is nowhere in the clip slide"):
+            models.advance(path)
+
     def test_remote_requests_use_saved_models(self):
         from studio import agent
         from studio.opengl import OpenGLStudio

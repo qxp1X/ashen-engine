@@ -614,6 +614,8 @@ def read(data, path):
         if len(shapes) < len(parts):
             skipped["points and lines"] = skipped.get("points and lines", 0)+len(parts)-len(shapes)
         for p in shapes:
+            if p.get("material") is not None:
+                whole(p["material"])
             if "KHR_draco_mesh_compression" in p.get("extensions", {}) and "bufferView" not in file.one("accessors", p["attributes"]["POSITION"]):
                 raise Broken(CLOSED["KHR_draco_mesh_compression"])
             drawn.append(Drawn(str(mesh.get("name") or ""), where, lambda p=p, skin=skin, own=own: form(file, p, skins.get(skin), own), lambda _, m=p.get("material"): [m], split=len(shapes) > 1))

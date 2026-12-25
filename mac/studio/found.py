@@ -5,6 +5,7 @@ fbx.py, gltf.py and plain.py each read their own kind of file and hand over a
 """
 from dataclasses import dataclass, field
 from functools import wraps
+import struct
 from urllib.parse import unquote
 
 import numpy as np
@@ -28,7 +29,7 @@ def careful(work):
             return work(*args, **more)
         except Broken:
             raise
-        except (KeyError, IndexError, TypeError, AttributeError, ValueError, OverflowError, RecursionError, OSError):
+        except (KeyError, IndexError, TypeError, AttributeError, ValueError, OverflowError, RecursionError, OSError, struct.error):
             raise Broken("The file is damaged or not complete") from None
         except MemoryError:
             raise Broken("The file asks for more memory than this Mac has") from None

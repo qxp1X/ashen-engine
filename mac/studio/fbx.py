@@ -11,7 +11,7 @@ import zlib
 
 import numpy as np
 
-from .found import Broken, Drawn, Form, Found, clip, held, turn
+from .found import Broken, Drawn, Form, Found, careful, clip, held, turn
 from .paint import straight, told
 
 MAGIC = b"Kaydara FBX Binary  \x00"
@@ -115,7 +115,7 @@ def binary(data):
                 found.append(raw.decode("utf-8", "replace") if code == b"S" else raw)
                 at += size
             else:
-                raise Broken(f"The file is damaged: unknown value type {code!r}")
+                raise Broken(f"The file is damaged: unknown value type {bytes(code)!r}")
         return found
 
     def entry(at, deep):
@@ -758,6 +758,7 @@ def clips(file, models, channels, second, stem):
     return out
 
 
+@careful
 def look(file, thing, shelf):
     """What the file says about one material."""
     blender = "blender" in file.maker.lower()
@@ -808,6 +809,7 @@ def look(file, thing, shelf):
                 rough=rough, metal=metal, glow=glow, bright=np.full(3, k if k > 0 else 1.), **more)
 
 
+@careful
 def form(file, geo, at, channels):
     """The surface of one Geometry with everything its corners carry, or None when there is nothing to see."""
     P, index = geo.node.numbers("Vertices", "f8"), geo.node.numbers("PolygonVertexIndex", "i4")
@@ -835,6 +837,7 @@ def form(file, geo, at, channels):
                 skin=skins(file, geo, at, len(P)), looks=faces(file, geo, len(P), channels))
 
 
+@careful
 def read(data, path):
     file = File(data)
     header = file.root.get("FBXHeaderExtension")

@@ -265,6 +265,8 @@ def taken_in(path, change, height, name):
         meta, arrays, paints = model_.read(data, path, options, map_transforms=LOCAL_IMPORT)
         plain = model_.Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*len(paints))
         place, size = stand(plain, own)
+        if not np.isfinite(size).all():
+            raise Broken("The file is damaged: a point is nowhere")
         if size.max() == 0:
             raise Broken("There is no surface to see in this file: it has no size")
         token = os.urandom(6).hex()
@@ -320,6 +322,8 @@ def bounds(made, clip=None, times=(0,)):
     ends = []
     for t in times:
         p = made.points(t, clip, 20000)
+        if not np.isfinite(p).all():
+            raise Problem("model", "The file is damaged: a point is nowhere"+(f" in the clip {clip}" if clip not in (None, "none") else ""))
         ends += p.min(0), p.max(0)
     return np.min(ends, 0), np.max(ends, 0)
 
