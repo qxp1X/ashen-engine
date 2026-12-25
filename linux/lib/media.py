@@ -2,12 +2,17 @@
 
 The same five functions as mac/media.py, which a Mac runs on its own encoders.
 linux/main.py puts the pinned FFmpeg on PATH.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: clips that were trimmed without encoding them again, and
+join() names a full disk and leaves no FFmpeg behind after Ctrl-C.
 """
+from itertools import chain, pairwise
 from math import lcm
 from pathlib import Path
 import re
 import subprocess
 import tempfile
+from threading import Thread
 
 import numpy as np
 
@@ -17,6 +22,10 @@ from studio.schema import Problem
 # FFmpeg's sound encoder overshoots hard hits. Without these tools it does so far less.
 AAC = ["-c:a","aac","-aac_tns","0","-aac_is","0","-aac_ms","0","-aac_pns","0"]
 START = ["ffmpeg","-nostdin","-hide_banner","-y","-protocol_whitelist","file,pipe"]
+SAID = 8192  # last bytes of FFmpeg's errors that are kept while it reads sound
+# A clip cut without encoding it again keeps the frames back to the last keyframe, and its edit list says that they are
+# not shown. FFmpeg decodes them and gives them to nobody. framecrc marks them with AV_PKT_FLAG_DISCARD, which is 4.
+HIDDEN = re.compile(r"^0,.*, F=0x[0-9A-F]*[4-7C-F]\b", re.M)
 
 
 def run(args, level="error", **options):
@@ -41,6 +50,11 @@ def _probe(path):
         raise Problem("file", f"{path.name} is not a movie or sound file that FFmpeg can open") from None
 
 
+def _shown(text):
+    """The packets of the first stream that a player shows."""
+    return [line for line in text.splitlines() if line.startswith("0,") and not HIDDEN.match(line)]
+
+
 def look(path):
     """Read a file's index: `info`, the time of every frame, the clock they use and the codec's settings."""
     return _index(_probe(path))
@@ -51,7 +65,9 @@ def _index(result):
     kinds = re.findall(r"#media_type \d+: (\w+)", text)
     head = lambda key: re.search(rf"#{key} 0: (\S+)", text)[1]
     up,down = map(int, head("tb").split("/"))
-    rows = np.array([[int(x) for x in line.split(",")[2:4]] for line in text.splitlines() if line.startswith("0,")])
+    rows = np.array([[int(x) for x in line.split(",")[2:4]] for line in _shown(text)])
+    if not len(rows):
+        raise Problem("file", "This movie or sound file has nothing in it to show")
     order = rows[np.argsort(rows[:,0],kind="stable")]*up/down
     times,end = order[:,0], order[:,0].max()+order[-1,1]
     found = dict(seconds=float(end), width=0, height=0, fps=0, frames=0, codec=head("codec_id").split("_")[0],
@@ -84,15 +100,33 @@ def frame_index(path):
     return look(path)[:2]
 
 
-def frames(path, width, height, *, at=None, fps=None, gray=False, index=None, crop=None):
-    """Yield pictures as uint8 arrays: every frame, one per `fps` step, or those on screen at the seconds in `at`."""
+def _requests(times, at, lookahead):
+    """Pair each frame number with whether the decoder must keep its pixels."""
+    if at is None:
+        for k in range(len(times)):
+            yield k, False
+        return
+    # A tenth of a millisecond forgives a time rounded just below its frame.
+    wanted = (max(int(np.searchsorted(times, float(t)+1e-4, "right"))-1, 0) for t in at)
+    if not lookahead:
+        # Interactive reels choose the next time only after receiving this frame.
+        for k in wanted:
+            yield k, True
+        return
+    for k, following in pairwise(chain(wanted, (None,))):
+        yield k, k == following
+
+
+def frames(path, width, height, *, at=None, fps=None, gray=False, index=None, crop=None, lookahead=False):
+    """Yield uint8 pictures in order, at `fps`, or at the requested times.
+    Set lookahead only for fixed timelines that can supply the next timestamp early.
+    """
     found,times = frame_index(path) if index is None else index
     if not found["width"]:
         raise RuntimeError("This file has no picture.")
     if at is None and fps is not None:
         at = np.arange(int(np.ceil(found["seconds"]*fps-1e-6)))/fps
-    # A tenth of a millisecond forgives a time rounded just below its frame.
-    wanted = range(len(times)) if at is None else (max(int(np.searchsorted(times, float(t)+1e-4, "right"))-1, 0) for t in at)
+        lookahead = True
     look_like = "out_range=pc,format=yuv444p,extractplanes=y" if gray else "out_range=pc,format=rgb24"
     # Crop after RGB conversion so an odd offset keeps the same chroma as
     # slicing the scaled frame in Python. Only pipe the pixels the film uses.
@@ -113,7 +147,7 @@ def frames(path, width, height, *, at=None, fps=None, gray=False, index=None, cr
             movie.communicate()
 
     try:
-        for k in wanted:
+        for k, keep in _requests(times, at, lookahead):
             if movie is None or not shown<=k<=shown+found["fps"]+1:
                 close()
                 # FFmpeg returns the first frame at or after the seek point.
@@ -130,14 +164,12 @@ def frames(path, width, height, *, at=None, fps=None, gray=False, index=None, cr
                 if movie.stdout.readinto(image) != image.nbytes:
                     raise RuntimeError("FFmpeg could not decode this movie to its end.")
                 shown += 1
-            if at is None:
-                # Sequential readers own the buffer. Never overwrite it.
+            if keep:
+                # Callers can edit a frame before requesting it again.
+                yield image.copy()
+            else:
                 yield image
                 image = None
-            else:
-                # A later request may repeat this frame, even after the caller
-                # edits its copy. Reuse the original buffer for skipped frames.
-                yield image.copy()
     finally:
         close()
 
@@ -152,14 +184,28 @@ def sound(path, rate=48000, *, start=0, seconds=np.inf):
     return np.frombuffer(raw, "<f4").reshape(-1,2).copy()
 
 
+def _listen(pipe, said):
+    """Keep the end of what FFmpeg says while it works. A full pipe would stop it, and a file needs room on the disk."""
+    while data := pipe.read1(65536):
+        said += data
+        del said[:-SAID]
+
+
 def join(paths, dest, sound=None):
     """Put movies end to end without touching a frame. `sound` is stereo at 48 kHz, whole or in blocks."""
     dest = Path(dest)
     movies = []
     video_first = []
+    hidden = False
     for path in paths:
         probe = _probe(path)
         movies.append(_index(probe))
+        if HIDDEN.search(probe.stdout.decode()):
+            hidden = True
+            # Between two movies nothing can hide them: they would be seen.
+            if len(paths)>1:
+                raise RuntimeError(f"{Path(path).name} was trimmed without encoding it again and still holds the frames before its start. "
+                                   "Encode it again before joining it with others.")
         # Concat matches streams by position. If FFmpeg cannot confirm that
         # the selected picture is stream zero, isolate it before joining.
         mapping = probe.stderr.rpartition(b"Stream mapping:")[2]
@@ -211,47 +257,54 @@ def join(paths, dest, sound=None):
             args += ["-tag:v","hvc1"]
         if dest.suffix.lower() in (".mp4",".mov"):
             args += ["-video_track_timescale",scale,"-movflags","+faststart"]
-        # Stderr must drain even while a soundtrack block fills the input pipe.
-        with tempfile.TemporaryFile(dir=staging.parent) as errors, subprocess.Popen(
-                [*START[:1],*START[2:],"-v","error",*map(str,args),str(staging)],
-                stdin=subprocess.PIPE, stderr=errors) as movie:
+        said, broken = bytearray(), False
+        with subprocess.Popen([*START[:1],*START[2:],"-v","error",*map(str,args),str(staging)],
+                              stdin=subprocess.PIPE, stderr=subprocess.PIPE) as movie:
             left = round(ends[-1]*48000)
-            broken = False
             try:
-                for block in [sound] if isinstance(sound,np.ndarray) else sound if sound is not None else ():
-                    block = np.asarray(block, "<f4")
-                    if block.ndim!=2 or block.shape[1]!=2:
-                        raise ValueError("Sound needs two channels")
-                    # Only pipe errors from FFmpeg itself are encoder failures.
+                # Stderr must drain even while a soundtrack block fills the input pipe.
+                listener = Thread(target=_listen, args=(movie.stderr,said), daemon=True)
+                listener.start()
+                try:
+                    for block in [sound] if isinstance(sound,np.ndarray) else sound if sound is not None else ():
+                        block = np.asarray(block, "<f4")
+                        if block.ndim!=2 or block.shape[1]!=2:
+                            raise ValueError("Sound needs two channels")
+                        # Only pipe errors from FFmpeg itself are encoder failures.
+                        try:
+                            movie.stdin.write(block[:left].tobytes())
+                        except BrokenPipeError:
+                            broken = True
+                            break
+                        left -= min(left,len(block))
+                        if not left:
+                            break
+                except BaseException:
+                    movie.kill()
+                    raise
+                finally:
                     try:
-                        movie.stdin.write(block[:left].tobytes())
+                        movie.stdin.close()
                     except BrokenPipeError:
                         broken = True
-                        break
-                    left -= min(left,len(block))
-                    if not left:
-                        break
+                listener.join()
+                movie.wait()
             except BaseException:
-                movie.kill()
+                movie.kill()  # also after all of the sound, while it finishes its file
                 raise
-            finally:
-                try:
-                    movie.stdin.close()
-                except BrokenPipeError:
-                    broken = True
-            if movie.wait() or broken or not staging.is_file() or not staging.stat().st_size:
-                errors.seek(max(0, errors.tell()-8192))
-                reason = errors.read(8192).decode(errors="replace").strip()
-                if broken and not reason:
-                    reason = "The encoder stopped accepting sound early."
-                raise RuntimeError(("FFmpeg could not join these movies. "+reason[-300:]).strip())
+        if movie.returncode or broken or not staging.is_file() or not staging.stat().st_size:
+            reason = said.decode(errors="replace").strip()
+            if broken and not reason:
+                reason = "The encoder stopped accepting sound early."
+            raise RuntimeError(("FFmpeg could not join these movies. "+reason[-300:]).strip())
 
-        if len(movies) > 1:
-            # A successful concat can still silently drop packets. Count the
-            # staged video packets without decoding or building another index.
+        if len(movies) > 1 or hidden:
+            # A successful concat can still silently drop packets, and some
+            # containers cannot hide any. Count the staged video packets
+            # without decoding or building another index.
             expected = sum(m["frames"] for m, *_ in movies)
             packets = run(["-i", staging.absolute(), "-map", "0:V:0", "-c:v", "copy", "-f", "framecrc", "-"])
-            actual = packets.stdout.count(b"\n0,")
+            actual = len(_shown(packets.stdout.decode()))
             if actual != expected:
                 raise RuntimeError(f"FFmpeg joined {actual} of {expected} video frames.")
 

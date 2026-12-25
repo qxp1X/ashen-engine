@@ -1,5 +1,10 @@
-"""Cloth and strands: particles, lengths, wind and bodies, stepped natively."""
+"""Cloth and strands: particles, lengths, wind and bodies, stepped natively.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: one library holds cloth and clay on Linux, and links, faces and
+freedom have to fit the particles.
+"""
 import ctypes as ct
+import importlib.util
 import sys
 from functools import cache
 from pathlib import Path
@@ -10,6 +15,14 @@ from scipy import sparse
 from .sculpt import Figure
 
 LIBRARY = Path(__file__).resolve().parents[2] / ".build/ashen.dylib"
+native = None                                        # what builds the C++ files on Linux
+if sys.platform == "linux":
+    try:
+        from . import native
+    except ImportError:                              # Warp has only this folder on its path
+        _spec = importlib.util.spec_from_file_location(__package__+".native", LIBRARY.parents[1]/"linux/lib/studio/native.py")
+        native = sys.modules[_spec.name] = importlib.util.module_from_spec(_spec)
+        _spec.loader.exec_module(native)
 PTR = ct.c_void_p
 
 
@@ -22,62 +35,23 @@ class _Step(ct.Structure):
                [("steps", ct.c_int)]
 
 
-def _linux_build():
-    """Resolve the same inputs and cache key for discovery and compilation."""
-    import hashlib
-    import platform
-    import shutil
-
-    root = LIBRARY.parents[1]
-    source = root / "mac/metal/Cloth.cpp"
-    include = root / "linux/native"
-    header = include / "simd/simd.h"
-    key = hashlib.sha256(source.read_bytes() + header.read_bytes()).hexdigest()[:16]
-    target = LIBRARY.parent / f"cloth-{platform.machine()}-{key}.so"
-    compiler = shutil.which("g++") or shutil.which("clang++")
-    return source, include, target, compiler
-
-
 def linux_status():
     """Inspect prerequisites without compiling or loading native code."""
-    try:
-        _, _, target, compiler = _linux_build()
-    except OSError:
-        return {"status": "source_unavailable"}
-    if target.is_file():
-        return {"status": "cached"}
-    if compiler:
-        return {"status": "build_on_use", "compiler": Path(compiler).name}
-    return {"status": "compiler_required"}
+    return native.status(LIBRARY.parents[1])
 
 
 def _linux_library():
-    """Compile only when a shot first steps cloth. Other Studio tools share LIBRARY."""
-    import subprocess
-    import tempfile
-
-    source, include, target, compiler = _linux_build()
-    if not target.is_file():
-        if not compiler:
-            raise RuntimeError("Linux cloth needs a C++17 compiler. Install g++ or clang++ and retry")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # Concurrent shots must never open a partially linked library.
-        with tempfile.TemporaryDirectory(dir=target.parent) as work:
-            output = Path(work) / "cloth.so"
-            build = subprocess.run([compiler, "-std=c++17", "-O3", "-fPIC", "-shared",
-                                    "-I", include, source, "-o", output], capture_output=True, text=True)
-            if build.returncode:
-                raise RuntimeError(f"Could not build Linux cloth with {compiler}. {build.stderr.strip()}")
-            output.replace(target)
-    return target
+    """Compile only when a shot first steps cloth or clay. Other Studio tools share LIBRARY."""
+    return native.build(root=LIBRARY.parents[1])
 
 
 @cache
 def _native():
-    library = _linux_library() if sys.platform == "linux" else LIBRARY
-    if not library.exists():
+    if native:
+        return native.library().ashen_cloth
+    if not LIBRARY.exists():
         raise RuntimeError("Cloth needs the Mac renderer. Run ./run.sh setup on an Apple Silicon Mac")
-    call = ct.CDLL(str(library)).ashen_cloth
+    call = ct.CDLL(str(LIBRARY)).ashen_cloth
     call.argtypes, call.restype = [ct.POINTER(_Step)], None
     return call
 
@@ -99,6 +73,10 @@ class Cloth:
         self.links = np.ascontiguousarray(links, "u4")
         self.faces = np.zeros((0, 3), "u4") if faces is None else np.ascontiguousarray(faces, "u4")
         self.freedom = np.ones(len(self.p), "f4") if freedom is None else np.ascontiguousarray(freedom, "f4")
+        n = len(self.p)
+        if self.p.shape != (n, 3) or self.freedom.shape != (n,) or any(
+                a.ndim != 2 or a.shape[1] != k or a.max(initial=0) >= max(n, 1) for a, k in ((self.links, 2), (self.faces, 3))):
+            raise ValueError("Cloth takes N points, pairs of them as links, three for a face and one freedom each")
         self.give = np.ascontiguousarray(np.broadcast_to(np.float32(give), len(self.links)))
         self.rest = np.linalg.norm(self.p[self.links[:, 0]]-self.p[self.links[:, 1]], axis=1).astype("f4")
         self.weight, self.lift, self.damping, self.grip, self.gust, self.floor = weight, lift, damping, grip, gust, floor
@@ -115,6 +93,8 @@ class Cloth:
             bodies = bodies.reshape(0, 8)
         if bodies.ndim != 2 or bodies.shape[1] != 8:
             raise ValueError("Expected eight values per cloth capsule")
+        if steps < 1:
+            raise ValueError("Expected at least one step of cloth")
         before = bodies if self.bodies is None else self.bodies
         if len(before) < len(bodies):
             # Match by row. New capsules start at their supplied position.

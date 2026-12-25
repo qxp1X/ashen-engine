@@ -4,11 +4,17 @@ The Metal renderer uploads each mesh once and places it in the vertex stage.
 OpenGL and Warp take one packed row per corner instead: position, normal,
 albedo, finish, reflection, emission and tag. A swarm becomes one copy after
 another.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: sculptures arrive bent by their bones, with their eyes, cloth
+and hair in the kinds that OpenGL shades. A vertex that several triangles share is worked out once as a whole row.
 """
+from copy import copy
+
 import numpy as np
 
 BATCH = 16384  # corners per batch of temporary transforms and normal lengths
 EYE = -4  # studio.sculpt surface kinds are negative. An eye runs down to -4.45.
+STRAND = -11  # and this is a hair of a sculpture
 LIMIT = 8_000_000  # triangles, about 1.5 GB of rows
 
 
@@ -22,12 +28,46 @@ def _figure(surface):
     out = np.array(surface, "f4")
     kind = out[:, 5]
     figure = kind < 0
-    eye = figure & (np.round(kind) == EYE)
+    eye = figure & ((np.round(kind) == EYE) | (np.round(kind) == -10))  # -10 is that of a sculpture
     radius = np.hypot(out[eye, 3], out[eye, 4])[:, None]
     colour = np.where(radius < .38, (.003, .002, .005), out[eye, :3])
     out[eye, :3] = np.where(radius > .97, (.54, .50, .47), colour)
     out[figure, 3:] = .57, 0, 0
     return out
+
+
+def _known(surface):
+    """The eyes and the cloth of a sculpture as those of a character. Its skin and its hair have programs of their own."""
+    kind = surface[:, 5]
+    eye, cloth = (kind < -9.6) & (kind >= -10.5), kind < -11.5
+    if eye.any() or cloth.any():
+        surface = surface.copy()
+        surface[eye, 5], surface[cloth, 5] = EYE, -5
+    return surface
+
+
+def _strands(chunk, item, mesh, pick):
+    """Hairs in the scene: two corners across each, along it as the normal, and half its width with a sign.
+
+    The vertex shader finds the middle from that and turns the hair to the eye. mesh has the two corners in turn.
+    """
+    turn = item.transform.T.astype("f4")
+    p = mesh.positions @ turn+np.asarray(item.position, "f4")
+    middle, half = np.repeat((p[::2]+p[1::2])/2, 2, 0), np.repeat(np.linalg.norm(p[::2]-p[1::2], axis=1)/2, 2)
+    along = np.asarray(mesh.normals @ turn, "f4")
+    _normalize(along)
+    side = np.cross(along, np.where(np.abs(along[:, 2:]) < .95, (0, 0, 1), (0, 1, 0)).astype("f4"))
+    _normalize(side)
+    half[1::2] *= -1
+    chunk[:, :3], chunk[:, 3:6], chunk[:, 10] = (middle+side*half[:, None])[pick], along[pick], half[pick]
+
+
+def bent(item):
+    """A sculpture in its pose. The Mac's GPU bends one by its bones, here its points have to be ready."""
+    if hasattr(item.mesh, "whole"):
+        item = copy(item)
+        item.mesh = item.mesh.whole()
+    return item
 
 
 def material_row(mat):
@@ -104,6 +144,7 @@ def flatten(scene, shadows=True, local=False, optics=False):
     items = [item for item in scene.objects if optics or not hasattr(item.mesh, "smoke")]
     if not optics and any(getattr(item.mesh, "paint", None) for item in items):
         raise RuntimeError("Pictures need the Metal or the OpenGL renderer")
+    items = [bent(item) for item in items]
     if not items:
         return np.empty((0, width), "f4"), None
     corners = [getattr(item.mesh, "corners", None) for item in items]
@@ -120,7 +161,15 @@ def flatten(scene, shadows=True, local=False, optics=False):
             continue
         end = start + size
         chunk = vertices[start:end]
-        if hasattr(item, "records"):
+        shared = order is not None and not hasattr(item, "records") and len(order) > len(mesh.positions)
+        if shared:
+            _normalize(vertices[pending:start, 3:6])
+            pending = end
+            corners_, chunk, pick = chunk, np.empty((len(mesh.positions), width), "f4"), slice(None)
+            _single(chunk, item, pick, optics)
+            with np.errstate(invalid="ignore"):  # a vertex without a triangle may have no normal
+                _normalize(chunk[:, 3:6])
+        elif hasattr(item, "records"):
             # Normalize consecutive single objects together. A swarm already
             # normalizes its directions while they are contiguous in cache.
             _normalize(vertices[pending:start, 3:6])
@@ -129,12 +178,18 @@ def flatten(scene, shadows=True, local=False, optics=False):
         else:
             _single(chunk, item, pick, optics)
         if hasattr(mesh, "surface"):
-            surface = np.asarray(mesh.surface, "f4") if optics else _figure(mesh.surface)
+            surface = _known(np.asarray(mesh.surface, "f4")) if optics else _figure(mesh.surface)
             chunk.reshape(count, -1, width)[..., 6:12] = surface[pick]
+            if optics and count == 1 and len(surface) and surface[0, 5] == STRAND:
+                _strands(chunk, item, mesh, pick)
         if hasattr(mesh, "smoke"):
             chunk[:, 11] = 2+np.asarray(mesh.smoke, "f4")[pick]
         if local:
             chunk.reshape(count, -1, width)[..., -3:] = mesh.positions[pick]
+        if shared:
+            if np.max(order) >= len(chunk) or np.min(order) < 0:
+                raise IndexError("A triangle names a vertex that its mesh does not have")
+            np.take(chunk, order, axis=0, out=corners_, mode="clip")  # nothing to clip. The other modes copy twice
         start = end
     _normalize(vertices[pending:, 3:6])
     casters = None
