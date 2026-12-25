@@ -18,15 +18,16 @@ MAGIC = b"Kaydara FBX Binary  \x00"
 SCALARS = {b"Y": "<h", b"C": "<B", b"B": "<B", b"I": "<i", b"F": "<f", b"D": "<d", b"L": "<q"}
 ARRAYS = {b"f": "<f4", b"d": "<f8", b"l": "<i8", b"i": "<i4", b"b": "u1", b"c": "u1"}
 DEEP, LARGE = 48, 1 << 33
+ROOM, TIMES = 1 << 26, 100                          # bytes that all arrays of a file may unpack to, or so many times the file. A plain grid with everything on it takes 20
 TICKS = 46186158000
 
 
 class Array:
     """Numbers of a node, unpacked the first time somebody asks for them."""
-    __slots__ = ("kind", "count", "packed", "raw", "made")
+    __slots__ = ("kind", "count", "packed", "raw", "room", "made")
 
-    def __init__(self, kind, count, packed, raw):
-        self.kind, self.count, self.packed, self.raw, self.made = kind, count, packed, raw, None
+    def __init__(self, kind, count, packed, raw, room=None):
+        self.kind, self.count, self.packed, self.raw, self.room, self.made = kind, count, packed, raw, room, None
 
     def numbers(self):
         if self.made is None:
@@ -35,6 +36,9 @@ class Array:
                 raise Broken("An array in this file is larger than 8 GB")
             raw = self.raw
             if self.packed:
+                self.room[0] -= size
+                if self.room[0] < 0:
+                    raise Broken("The file is damaged: its arrays unpack to far more than a model needs")
                 try:
                     raw = zlib.decompressobj().decompress(raw, size) if size else b""
                 except zlib.error:
@@ -81,6 +85,7 @@ def binary(data):
     version = struct.unpack_from("<I", data, 23)[0]
     head, wide = ("<QQQB", 25) if version >= 7500 else ("<IIIB", 13)
     total = len(data)
+    room = [max(ROOM, TIMES*total)]                     # what is left of it, for all arrays together
 
     def values(at, count, end):
         found = []
@@ -99,7 +104,7 @@ def binary(data):
                 size = size if packed else count_*np.dtype(ARRAYS[code]).itemsize
                 if at+size > end:
                     raise Broken("The file is damaged: an array runs past its entry")
-                found.append(Array(ARRAYS[code], count_, packed, data[at:at+size]))
+                found.append(Array(ARRAYS[code], count_, packed, data[at:at+size], room))
                 at += size
             elif code in (b"S", b"R"):
                 size = struct.unpack_from("<I", data, at)[0]

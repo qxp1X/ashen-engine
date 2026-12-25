@@ -1,9 +1,11 @@
 """Linux Studio imports, poses and paints files with the shared model reader."""
 import json
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
+import zlib
 
 import numpy as np
 from PIL import Image
@@ -1435,6 +1437,21 @@ class ImportedModels(unittest.TestCase):
                 self.assertEqual(notes, [])
                 self.assertEqual(rows.shape, (8,16,3))
                 self.assertLess(np.abs(rows.astype(int)-(20,200,40)).max(), 12)
+
+    def test_small_fbx_cannot_unpack_to_gigabytes(self):
+        from studio import fbx
+        zeros = zlib.compress(bytes(40 << 20))              # two of these are more than any file of this size may hold
+        data = b"Kaydara FBX Binary  \0\x1a\0"+struct.pack("<I", 7400)
+        for name in (b"a", b"b"):
+            packed = b"d"+struct.pack("<III", 5 << 20, 1, len(zeros))+zeros
+            data += struct.pack("<IIIB", len(data)+14+len(packed), 1, len(packed), 1)+name+packed
+        _, root = fbx.binary(memoryview(data))
+        self.assertEqual(len(root.numbers("a")), 5 << 20)
+        self.assertEqual(len(root.numbers("a")), 5 << 20)   # asked for again it is not counted again
+        with self.assertRaisesRegex(fbx.Broken, "unpack to far more"):
+            root.numbers("b")
+        _, root = fbx.binary(memoryview(data+bytes(1 << 20)))
+        self.assertEqual(len(root.numbers("a"))+len(root.numbers("b")), 10 << 20)       # a large file may hold more
 
     def test_remote_requests_use_saved_models(self):
         from studio import agent
