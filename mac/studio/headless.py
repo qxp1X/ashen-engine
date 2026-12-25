@@ -1,4 +1,6 @@
-"""Shared SDR settings for the standalone OpenGL and Warp launchers."""
+"""Shared SDR settings for the standalone OpenGL and Warp launchers.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: whether a backend draws models."""
 from functools import partial
 
 from frame_rates import STUDIO_FPS
@@ -12,6 +14,7 @@ class HeadlessStudio:
     options = {key: OPTIONS[key] for key in ("geometry", "samples", "dry_run")}
     options["quality"] = choice("standard")
     films = False                                    # whether its helpers can draw a whole film
+    models = False                                   # whether it draws models from files with their pictures
 
     def __init__(self, renderer, writer):
         self.render = partial(render, renderer_type=renderer, writer=writer, resolve_settings=self.resolve)

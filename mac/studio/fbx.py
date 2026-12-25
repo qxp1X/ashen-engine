@@ -2,6 +2,8 @@
 
 Binary and text files from FBX 6.0 (2004) to 7.7. The file is data. Nothing in
 it is run, and every length it states is checked against what is really there.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: files made to do harm end in words sooner.
 """
 import base64
 from pathlib import Path, PureWindowsPath
@@ -11,7 +13,7 @@ import zlib
 
 import numpy as np
 
-from .found import Broken, Drawn, Form, Found, clip, held, turn
+from .found import MANY, Broken, Drawn, Form, Found, budget, careful, clip, held, turn
 from .paint import straight, told
 
 MAGIC = b"Kaydara FBX Binary  \x00"
@@ -35,6 +37,9 @@ class Array:
                 raise Broken("An array in this file is larger than 8 GB")
             raw = self.raw
             if self.packed:
+                if size > 1100*len(raw)+64:              # more than zlib can ever make of so little
+                    raise Broken("The file is damaged: an array cannot be unpacked")
+                budget.spend(size)
                 try:
                     raw = zlib.decompressobj().decompress(raw, size) if size else b""
                 except zlib.error:
@@ -122,6 +127,7 @@ def binary(data):
         first = at+wide+letters
         if not first+size <= end <= total:
             raise Broken("The file is damaged or not complete")
+        budget.spend(256)                                # an entry of thirteen bytes is this large once read
         node = Node(bytes(data[at+wide:first]).decode("utf-8", "replace"), values(first, count, first+size))
         at = first+size
         while at < end:
@@ -156,6 +162,7 @@ def text(data):
                 raise Broken(f"The file is damaged near line {line}")
             break
         at = m.end()
+        budget.spend(32)
         words, name, count, number, bare, sign = m.groups()
         if name is not None:
             if name == b"a" and expect is not None:
@@ -164,6 +171,7 @@ def text(data):
                 if close < 0:
                     raise Broken("The file is damaged: an array does not end")
                 raw = data[at:close]
+                budget.spend(48*raw.count(b","))
                 real = re.search(rb"[.eEnN]", raw)
                 try:
                     found = np.array(raw.split(b","), "f8") if raw.strip() else np.empty(0)
@@ -176,6 +184,7 @@ def text(data):
                 open_[-1].values = [whole]
                 at, expect = close, None
                 continue
+            budget.spend(224)
             last = Node(name.decode())
             open_[-1].inside.append(last)
         elif words is not None:
@@ -262,7 +271,7 @@ def lift(root):
                 link(shape.values[0], channel.values[0])
                 shapes[name][q.values[0]] = channel.values[0]
 
-    pairs = []
+    pairs, benders = [], {o.values[0] for o in objects.inside if o.name == "Deformer"}
     for c in (root.get("Connections") or Node("")).inside:
         words = [v for v in c.values if isinstance(v, str)]
         if len(words) < 3:
@@ -270,7 +279,7 @@ def lift(root):
         child, parent, where = words[1], words[2], words[3] if len(words) > 3 else None
         if child not in ids:
             continue
-        if parent in meshes and ids[child] in {o.values[0] for o in objects.inside if o.name == "Deformer"}:
+        if parent in meshes and ids[child] in benders:
             link(ids[child], meshes[parent])
         elif child in pictures and parent in meshes and where is None:
             pairs.append((child, parent))                        # told below, once every material is known
@@ -679,6 +688,7 @@ def skins(file, geo, at, points):
                     continue
                 bind = np.linalg.inv(link)
             good = (index >= 0) & (index < points) & (weight > 1e-6) & np.isfinite(weight)
+            budget.spend(24*len(index))
             who.append(index[good])
             share.append(weight[good])
             bones.append(bone)
@@ -704,6 +714,7 @@ def faces(file, geo, points, channels):
                     continue
                 move = move[:3*len(index)].reshape(-1, 3)
                 tilt = tilt.reshape(-1, 3) if tilt is not None and len(tilt) == 3*len(index) else np.zeros_like(move)
+                budget.spend(60*len(index))
                 good = (index >= 0) & (index < points) & np.isfinite(move).all(1)
                 steps.append((float(full[k]) if full is not None and k < len(full) else 100., index[good], move[good], tilt[good]))
             if steps:
@@ -737,6 +748,7 @@ def clips(file, models, channels, second, stem):
                     linked = set()
                     for c, slot in file.under(node, "AnimationCurve"):
                         if slot in axis and (keys := curve(c, second)):
+                            budget.spend(56*len(keys[0]))
                             linked.add(slot)
                             rows.append((base+axis[slot], k, keys))
                     for slot in set(axis)-linked:        # a constant the file did not write as a curve
@@ -749,6 +761,7 @@ def clips(file, models, channels, second, stem):
     return out
 
 
+@careful
 def look(file, thing, shelf):
     """What the file says about one material."""
     blender = "blender" in file.maker.lower()
@@ -799,6 +812,7 @@ def look(file, thing, shelf):
                 rough=rough, metal=metal, glow=glow, bright=np.full(3, k if k > 0 else 1.), **more)
 
 
+@careful
 def form(file, geo, at, channels):
     """The surface of one Geometry with everything its corners carry, or None when there is nothing to see."""
     P, index = geo.node.numbers("Vertices", "f8"), geo.node.numbers("PolygonVertexIndex", "i4")
@@ -826,6 +840,7 @@ def form(file, geo, at, channels):
                 skin=skins(file, geo, at, len(P)), looks=faces(file, geo, len(P), channels))
 
 
+@careful
 def read(data, path):
     file = File(data)
     header = file.root.get("FBXHeaderExtension")
@@ -834,6 +849,8 @@ def read(data, path):
     models = file.of("Model")
     if not models:
         raise Broken("There is nothing to see in this file: it has no models")
+    if len(models) > 4*MANY or len(file.of("AnimationStack")) > MANY >> 4:
+        raise Broken(f"The file has more than {4*MANY:,} models or {MANY >> 4:,} clips. Join some of its parts, or export fewer clips")
     at = {m.id: i for i, m in enumerate(models)}
     T = tree(file, models)
     three = lambda name, other=(0, 0, 0): np.array([m.three(name, other) for m in models])

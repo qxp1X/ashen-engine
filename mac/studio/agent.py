@@ -1,4 +1,6 @@
-"""Local CLI and MCP tools share one operation table and error format."""
+"""Local CLI and MCP tools share one operation table and error format.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: bring takes models where the backend draws them."""
 import argparse
 import base64
 from hashlib import sha256
@@ -247,7 +249,7 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
             raise Problem("film","Pass a movie path or the take ID returned by render")
         return sound.create(TAKES,action,params,film=film)
     if action == "bring":
-        if backend: raise Problem("action", "Bring pictures and models in on a Mac. This backend does not draw them yet")
+        if backend and not backend.models: raise Problem("action", "Bring models in with the Linux OpenGL launcher or on a Mac, and pictures on a Mac. This backend does not draw them")
         what = params.get("model") or params.get("picture")
         if not what: raise Problem("picture", "Pass a picture, a model file such as robot.glb, or the name of one that is here")
         from . import models
@@ -256,6 +258,7 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
         if "model" in params or what.lower().endswith(models.KINDS) or what in models.names():
             if params.get("kind"): raise Problem("kind", "Only pictures need a kind")
             return models.advance(what, params.get("set"), params.get("height"), way)
+        if backend: raise Problem("picture", "Bring pictures in on a Mac. This backend draws models from files but does not turn pictures into figures yet")
         from .figures import advance
         return advance(params["picture"], params.get("set"), params.get("kind"), params.get("height"), way, params.get("near"))
     if action == "sculpt":
