@@ -32,7 +32,7 @@ On Mac, over MCP call `ashen_bring` with `{"model": "/path/robot.glb"}`. `./run.
 
 ## Pictures
 
-Pictures inside the file are used as they are. Others are looked for beside the file and in folders there such as `textures`. For an `.fbx` file Ashen also looks where the file says they were. All other kinds only get pictures from their own folder and from the one you name.
+Pictures inside the file are used as they are. Others are looked for beside the file and in folders there such as `textures`. For an `.fbx` file Ashen also looks in folders such as `textures` next to its own. Pictures from anywhere else need the folder you name with `--set`.
 
 For `.fbx` and `.obj` files Ashen also finds the rest of a set by its names: `Robot_BaseColor.png` brings `Robot_Normal.png`, `Robot_Roughness.png`, `Robot_Metallic.png`, `Robot_AO.png`, `Robot_Emission.png` and `Robot_Opacity.png` with it.
 
@@ -42,7 +42,7 @@ If some are missing, the answer lists them and asks for their folder.
 ./run.sh agent bring robot --set '{"pictures": "/path/to/textures"}'
 ```
 
-PNG, JPEG, TGA, TIFF, PSD, DDS, BMP and WebP work, up to 8192 pixels a side. Larger ones are scaled down.
+PNG, JPEG, TGA, TIFF, PSD, DDS, BMP and WebP work, up to 8192 pixels a side. Larger ones are scaled down. On Linux a picture of more than 67 million pixels opens only when it is a JPEG, at a part of its size. Other kinds are left out with a note.
 
 ## Set it right
 
@@ -114,7 +114,11 @@ When an `.obj`, `.stl` or `.ply` file does not say which edges are smooth, faces
 - On Linux, `KHR_materials_unlit` keeps the base color, texture and vertex colors independent of scene lights. Cutouts and translucent surfaces keep their alpha settings. Fog, exposure and finishing effects still apply. This is useful for scans with baked lighting. Mac still lights these surfaces.
 - For glTF `MASK` materials on Linux, the surface and its shadow compare `alphaCutoff` with the product of texture, material and vertex opacity. The default threshold is 0.5. Equal values are visible. Use `BLEND` for partial transparency.
 - All pictures of one glTF material lie on the shape the same way here. A picture that uses other places than the first is left out, and `notes` names it. On Linux, each map can repeat, clamp to its edge or mirror on each axis. Linux also follows the file’s filters when enlarging or shrinking a texture. For sharp pixel art, set both `magFilter` and `minFilter` to `9728` (nearest) in the glTF sampler. Occlusion shares wrapping and filters with the metallic and roughness map when packed together. On Mac, pictures repeat and use Ashen’s filters.
-- Clear coat, sheen, rainbow shine and materials that ignore light are drawn as plain ones, with a note. Glass is see-through but does not bend light.
+- Clear coat, sheen, rainbow shine and any other extension of a material that Ashen does not draw are left out, and `notes` names them. It says so once more when the file calls one of them required. Glass is see-through but does not bend light.
+- On Linux, `transmissionTexture` says which part of a glTF material is glass. On Mac all of it is, with a note.
+- On Linux, a normal map follows the tangents of a glTF file where they turn up and down over for a whole material. Where they differ in another way, `notes` says so.
+- Both sides of every surface show, whatever `doubleSided` says. When a closed shape is turned inside out, like the outline of a drawn figure, `notes` names it. Set its `see_through` to 1 to leave it out.
+- A damaged file, or one that asks for more than the computer should hold, ends with a message. On Linux a model can have up to 8 million triangles. While it is read it may take a twelfth of the memory, but at least 0.8 GB and at most 1.6 GB, and 10 minutes.
 - A `.ply` file with only points or a Gaussian splat has no surface to draw. Make a mesh from it first.
 
 - Skinning is linear. A file made for dual quaternions says so in `notes` and may look thinner at a twisted joint.
