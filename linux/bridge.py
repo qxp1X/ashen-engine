@@ -6,6 +6,8 @@ Ashen Core renderer on an EGL context. Adds the Mac fork's 60 fps frame plan,
 take folders, receipts and MP4 export.
 """
 import argparse
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from importlib import metadata
 import json
@@ -92,6 +94,44 @@ class RenderAudit:
         raise PermissionError(event)
 
 
+class Saving:
+    """Save the PNGs on other threads while the next frame is drawn, as the Mac does.
+
+    Core's render draws and saves in turn. Inside this block its save_png hands the frame
+    to a thread instead, and Core's own function writes the file there.
+    """
+    def __init__(self, core):
+        self.core, self.save = core, core.save_png
+        self.seconds, self.writes = [], deque()  # how long each file took, in the order of the frames
+
+    def __enter__(self):
+        self.pool = ThreadPoolExecutor(max_workers=4)
+        self.core.save_png = self.hand_over
+        return self
+
+    def __exit__(self, problem, *_):
+        self.core.save_png = self.save
+        try:
+            while self.writes and not problem:
+                self.finish_one()
+        finally:
+            # Files already being written are completed, the others are dropped.
+            self.pool.shutdown(cancel_futures=True)
+
+    def hand_over(self, path, rgb):
+        while len(self.writes) >= 6 or self.writes and self.writes[0].done():
+            self.finish_one()
+        self.writes.append(self.pool.submit(self.write, path, rgb))
+
+    def write(self, path, rgb):
+        start = perf_counter()
+        self.save(path, rgb)
+        return perf_counter() - start
+
+    def finish_one(self):
+        self.seconds.append(self.writes.popleft().result())
+
+
 def settings_for(path):
     settings = json.loads(path.read_bytes())
     def vector(a, low, high):
@@ -170,8 +210,7 @@ def main(argv):
     frames = frame_plan(args.mode, fps)
     size = (640,360) if draft else (1920,1080)
     sys.pycache_prefix = str(BASE / ".build/unused")
-    from ashen_core import Renderer
-    from ashen_core.ordered_v1 import render
+    from ashen_core import Renderer, ordered_v1
     scene = flight(settings, fps, draft)
     (BASE / "takes").mkdir(exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix=f"{args.mode}-{fps}fps-", dir=BASE / "takes"))
@@ -190,7 +229,8 @@ def main(argv):
         print(f"OpenGL · {name}{note} · {len(frames)} frames at {fps} fps", flush=True)
         audit = RenderAudit(scene, out)
         try:
-            trace = render(r, scene, zip(frames, paths))
+            with Saving(ordered_v1) as saved:
+                trace = ordered_v1.render(r, scene, zip(frames, paths))
         finally:
             audit.active = False
         if r.ctx.error != "GL_NO_ERROR":
@@ -200,6 +240,8 @@ def main(argv):
         (out / "Incomplete.html").write_text(f"<!doctype html><title>Incomplete take</title><p>{message}</p>")
         raise RuntimeError(f"{message} Denied {audit.denied}, missing {sorted(map(str, audit.inputs-audit.opened))}")
     elapsed = perf_counter() - start
+    for entry, seconds in zip(trace["frames"], saved.seconds, strict=True):
+        entry["save_s"] = seconds  # In its thread, with the wait while the next frame is drawn. Core only saw the handing over.
     trace.update(mode=args.mode, fps=fps, scene=scene.report, kit=pins["kit"], backend="OpenGL",
                  platform=f"{os.uname().sysname} {os.uname().machine}", software_rasteriser=software,
                  manifest=pins["manifest"], pins_sha256=hashlib.sha256((PACK/"pins.json").read_bytes()).hexdigest(),
