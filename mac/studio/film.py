@@ -539,7 +539,7 @@ class _Drawn:
                 yield min(self.first+i/self.fps, about["seconds"])
                 i += 1
         if index is not None:
-            yield from media.frames(self.file, *full, at=times(), index=index, crop=(x, y, w, h))
+            yield from media.frames(self.file, *full, at=times(), index=index, crop=(x, y, w, h), lookahead=True)
             return
         for image in media.frames(self.file, *full, at=times()):
             yield np.ascontiguousarray(image[y:y+h, x:x+w])

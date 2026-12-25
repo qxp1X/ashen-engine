@@ -36,6 +36,8 @@ if not, gpu stops if there is no GPU, and software uses llvmpipe even with one.
 On WSL2 auto and gpu ask for the Windows GPU.
 ASHEN_GL_BACKEND=x11 uses an X display instead of EGL. ASHEN_EGL_DEVICE=N picks
 an EGL device. ASHEN_FFMPEG=/path/to/ffmpeg replaces the bundled FFmpeg.
+ASHEN_ENCODER picks the MP4 encoder: libx264, h264_nvenc, hevc_nvenc or auto, which
+uses an NVIDIA card if a test encode works. Bridge movies and encode take --encoder too.
 Use a new name for each take. Relative paths start at the checkout root. See LINUX.md.
 HELP
         exit 0

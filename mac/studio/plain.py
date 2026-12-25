@@ -2,18 +2,21 @@
 
 A scan written as text can be gigabytes long, so the text is cut into pieces and
 every digit column of all its numbers is worked out at once.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a long text on Linux takes less memory.
 """
 from pathlib import PureWindowsPath
 import re
 
 import numpy as np
 
-from .found import BATCH, Broken, Form, Found, alone, careful, together
+from .found import BATCH, MAC, Broken, Form, Found, alone, budget, careful, together
 from .paint import straight
 
 PIECE = 1 << 24                                     # bytes of text that are read as one
 SMOOTH = 40.                                        # degrees between faces that still look round
 UPRIGHT, LYING = np.eye(4), np.array([[1., 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]])
+HANDS = 8 if MAC else 2                             # pieces that are read side by side, each eighteen times its size meanwhile
 MOST = 1000                                         # named groups that stay parts of their own
 
 
@@ -72,6 +75,7 @@ class Text:
     """A piece of a text as words, and the line each is on."""
 
     def __init__(self, data, at, end):
+        budget.need(18*(end-at))
         self.at, self.text = at, np.frombuffer(data, "u1", end-at, at)
         dark = np.empty(len(self.text)+2, bool)
         dark[0] = dark[-1] = False
@@ -152,7 +156,7 @@ def words(data, at, end):
 def obj(data, path):
     data = data.replace(b"\r", b"\n") if b"\n" not in data else data
     data = re.sub(rb"\\\r?\n", b" ", data) if b"\\\n" in data or b"\\\r\n" in data else data
-    read = together(lambda q: words(data, *q), pieces(data))
+    read = together(lambda q: words(data, *q), pieces(data), HANDS)
     counts = np.array([[len(r[k]) for k in (0, 1, 2)] for r in read]).reshape(-1, 3)
     before = np.cumsum(counts, 0)-counts
     corner = []
@@ -215,6 +219,7 @@ def obj(data, path):
         if where is None:
             notes.append(f"Its materials are in {name[:80]}, which is not beside it. Put it there and bring the model again")
         else:
+            budget.spend(8*where.stat().st_size)
             book.update(materials(where.read_bytes().decode("utf-8", "replace"), "blender" in maker.lower()))
     worn = {m: m for _, m in used if m is not None}
     form = Form(P, points, sizes, normals=normals, groups=smooth, soft=SMOOTH if smooth is None else None, sheets={} if places is None else {"": places},
@@ -249,6 +254,7 @@ def look(mat, shelf, inked):
         rest = next((mat[m] for m in marks if mat.get(m)), None)
         if rest is None:
             continue
+        rest = rest[:4096]                              # no path is longer, and each setting before it copies what is left
         lies = {}
         while m := re.match(r"-(\w+)((?:\s+(?:on|off|[-+.\deE]+(?=\s)|[rgbmlz](?=\s)|sphere|cube_\w+))+)\s+(.+)", rest):      # how it lies comes before its name
             lies[m[1]], rest = [float(x) for x in re.findall(r"(?<!\S)[-+]?\.?\d[\d.]*(?:[eE][-+]?\d+)?(?!\S)", m[2])], m[3]
@@ -323,7 +329,7 @@ def stl(data, path):
         lines = np.sort(np.concatenate([t.starts(w) for w in (b"vertex", b"VERTEX", b"Vertex")]))
         return t.rows(lines, 1, 3, "points").astype("f4")
 
-    P = np.concatenate(together(read, pieces(data)))
+    P = np.concatenate(together(read, pieces(data), HANDS))
     if len(P) % 3 or not re.search(rb"end\s*solid", data[-4096:], re.I):
         raise Broken("The file is damaged or not complete: it stops before its end")
     return corners(P, path.stem, "", "millimetres", .001)
@@ -384,7 +390,7 @@ def ply(data, path):
 
 def written(data, at, parts, _):
     """The elements of a file saved as text, one on each line."""
-    read = together(lambda q: Text(data, *q), pieces(data, at))
+    read = together(lambda q: Text(data, *q), pieces(data, at), HANDS)
     out, begin = {}, 0
     lines = np.cumsum([0]+[len(t.first) for t in read])
     for name, count, props in parts:
@@ -410,7 +416,7 @@ def written(data, at, parts, _):
                 raise Broken("The file is damaged: a face is not made of whole numbers")
             return sizes, corner.astype("i4")
 
-        got = [g for g in together(some, list(range(len(read)))) if g is not None]
+        got = [g for g in together(some, list(range(len(read))), HANDS) if g is not None]
         if name == "vertex" and got:
             table = np.concatenate(got)
             out[name] = {p: table[:, k].astype(kind) for k, (p, _, kind) in enumerate(props)}

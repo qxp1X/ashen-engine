@@ -1784,7 +1784,33 @@ vec3 coreThrough(vec3 p, vec3 v, vec3 dir, vec3 facing, vec3 tint, float wall, b
     vec2 uv = clip.xy / max(clip.w, 1e-6) * .5 + .5, edge = min(uv, 1.0 - uv);
     float lod = .7 * rough * log2(view.viewportAndFlags.y);
     // Far off along the ray lies what the picture shows there.
-    if (clip.w > 0.0) behind = mix(behind, coreTransmitted(clamp(uv, 0.0, 1.0), lod), smoothstep(0.0, .06, min(edge.x, edge.y)));
+    if (clip.w > 0.0) {
+        float weight = smoothstep(0.0, .06, min(edge.x, edge.y));
+        if (exiting && weight < 1.0 && hit.z < 1.0) {
+            // Continue a broad opaque backdrop to the edge where the
+            // projected ray leaves the frame. Check just inside as well
+            // so a thin object at the border does not fill the missing view.
+            vec2 start = gl_FragCoord.xy / view.viewportAndFlags.xy;
+            vec2 delta = uv - start;
+            vec2 room = mix(start, 1.0 - start, greaterThan(delta, vec2(0.0)));
+            vec2 travel = room / max(abs(delta), vec2(1e-6));
+            // Sample inside the trace fade band to skip the outermost sliver.
+            vec2 sampleUV = clamp(start + delta * min(1.0, min(travel.x, travel.y)), .06, .94);
+            float outer = textureLod(depthMap, sampleUV, 0.0).r;
+            vec2 inset = clamp(sampleUV, .12, .88);
+            float inner = textureLod(depthMap, inset, 0.0).r;
+            if (min(inner, outer) > gl_FragCoord.z && max(inner, outer) < 1.0) {
+                // A stripe on the wall itself can share its depth.
+                vec3 a = coreTaken(sampleUV, 0.0), b = coreTaken(inset, 0.0);
+                float contrast = length(a - b) / max(.01, length(a + b));
+                float change = abs(inner - outer) / (1.0 - outer);
+                float trust = 1.0 - smoothstep(.05, .2, max(change, contrast));
+                uv = mix(clamp(uv, 0.0, 1.0), sampleUV, trust);
+                weight = mix(weight, 1.0, trust);
+            }
+        }
+        behind = mix(behind, coreTransmitted(clamp(uv, 0.0, 1.0), lod), weight);
+    }
     if (hit.z > 0.0) behind = mix(behind, coreTransmitted(hit.xy, lod), hit.z);
     vec3 filterColor = glassFilter(tint, path);
     if (exiting) return filterColor * mix(behind, reflected, coreExitFresnel(slant));

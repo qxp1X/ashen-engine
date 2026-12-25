@@ -2,6 +2,7 @@
 
 Added 2026-12-25 by qxp1X, unofficial Linux work.
 """
+import re
 import unittest
 
 import numpy as np
@@ -81,7 +82,9 @@ class Panels(unittest.TestCase):
                 defines = dict(ASHEN_LINEAR=1, ASHEN_FILM=1, ASHEN_SCREEN=0, ASHEN_PAINT=paint)
                 text = renderer.stage_source(parts, stage, defines)
                 with self.subTest(stage=stage, paint=paint):
-                    self.assertTrue(text.endswith(parts[stage]) or paint and stage == "surface.frag")
+                    # Lines that stand for the hair and the skin of a sculpture are not in these programs.
+                    plain = re.sub(r"(?m)^//// \+ \S+\n", "", parts[stage])
+                    self.assertTrue(text.endswith(plain) or paint and stage == "surface.frag")
                     self.assertEqual("firstTriangle" in text, bool(paint) and stage == "surface.frag")
                     if paint and stage == "surface.frag":
                         self.assertNotRegex(text, r"\bgl_PrimitiveID\b")
