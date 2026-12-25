@@ -842,7 +842,7 @@ class Costs(Bench):
                     self.assertLessEqual(np.abs(got.astype(int)-value).max(), 1)
 
     def test_every_kind_of_picture_opens_in_a_fresh_process(self):
-        """Pillow learns most kinds when something asks it to. Until then all but PNG and JPEG were left out."""
+        """Pillow has no reader called MPO and stopped there, so every kind but PNG and JPEG was left out."""
         import subprocess
         import sys
         for kind in ("tga", "tiff", "webp", "bmp"):
