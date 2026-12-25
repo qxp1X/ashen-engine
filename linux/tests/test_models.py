@@ -154,6 +154,23 @@ class ImportedModels(unittest.TestCase):
         with self.assertRaisesRegex(gltf.Broken, "unsupported format"):
             gltf.read(json.dumps(doc).encode(), path)
 
+    def test_many_parts_are_measured_by_their_farthest_points(self):
+        """When a part can keep only a few points, they are its ends, also seen from the side the model is turned to."""
+        from studio import models
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        del doc["skins"], doc["animations"]
+        doc["nodes"] = [dict(mesh=0, translation=[k,0,0]) for k in range(20)]
+        doc["scenes"][0]["nodes"] = list(range(20))
+        path.write_text(json.dumps(doc))
+        made = models.load(models.take_in(path)[0])
+        whole, few = made.points(most=1 << 20), made.points(most=20)
+        self.assertAlmostEqual(np.ptp(whole[:, 2]), 2)
+        np.testing.assert_allclose([few.min(0), few.max(0)], [whole.min(0), whole.max(0)], atol=1e-6)
+        lean = models.model_.turn(np.array([[30., 20, 0]]), "XYZ")[0]
+        few, whole = made.points(most=20, turn=lean), whole @ lean.T
+        np.testing.assert_allclose([few.min(0), few.max(0)], [whole.min(0), whole.max(0)], atol=1e-6)
+
     def test_gltf_validates_each_table_once_per_file(self):
         from studio.gltf import File, Broken
 

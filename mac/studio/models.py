@@ -191,10 +191,9 @@ def checked(own):
 
 def stand(made, own):
     """Turn, size and place a model so it stands on the floor over the origin."""
-    p = made.points(0, "none")
     place = np.eye(4)
     place[:3, :3] = model_.turn(np.array([own.get("turn", [0, 0, 0])], float), "XYZ")[0]
-    p = p @ place[:3, :3].T
+    p = made.points(0, "none", turn=place[:3, :3])
     tall = float(np.ptp(p[:, 2]))
     if "height" in own and tall > 1e-9:
         place[:3] *= own["height"]/tall
@@ -318,8 +317,11 @@ def taken_in(path, change, height, name):
 
 
 def bounds(made, clip=None, times=(0,)):
-    p = np.concatenate([made.points(t, clip, 20000) for t in times])
-    return p.min(0), p.max(0)
+    ends = []
+    for t in times:
+        p = made.points(t, clip, 20000)
+        ends += p.min(0), p.max(0)
+    return np.min(ends, 0), np.max(ends, 0)
 
 
 def rests(clip):
@@ -367,7 +369,7 @@ def drawn(name, made):
     tiles = []
     for angle, word in ((0, "front"), (45, "turned"), (90, "side"), (180, "back")):
         a = np.radians(angle)
-        q = made.points(0, "none", 20000) @ np.array([[np.cos(a), np.sin(a), 0], [-np.sin(a), np.cos(a), 0], [0, 0, 1]])
+        q = made.points(0, "none", 20000, np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]]))
         tiles.append((word, (q.min(0), q.max(0)), {"rotation": [0, 0, angle], "clip": "none"}))
     for c in made.clips[:8]:
         at = round(.6*rests(c)+.4*c.length, 4)

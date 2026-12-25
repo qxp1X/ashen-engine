@@ -17,7 +17,7 @@ READERS = {".fbx": fbx.read, ".glb": gltf.read, ".gltf": gltf.read, ".obj": plai
 ORDERS = ("XYZ", "XZY", "YZX", "YXZ", "ZXY", "ZYX")
 QUATERNION = len(ORDERS)
 HIDDEN = ("ucx_", "ubx_", "usp_", "ucp_")            # shapes games use to test for collisions
-WIDE, MANY = 1e-6, 64
+WIDE, MANY, FEW = 1e-6, 64, 16
 
 
 # ---- geometry -----------------------------------------------------------------------------
@@ -856,13 +856,15 @@ class Model:
             out += [(int(s[2]), int(s[3]), float(w)) for s, w in zip(own, share) if abs(w) > 1e-5]
         return out
 
-    def points(self, t=0., clip=None, most=60000):
-        """Many points of the whole model in metres, where the GPU will draw them."""
+    def points(self, t=0., clip=None, most=60000, turn=np.eye(3)):
+        """Many points of the whole model in metres, where the GPU will draw them, and then turned.
+        With so many parts that each would keep a few points, they are the ones that reach farthest along the axes."""
         out = []
         parts, _ = self.at(t, clip)
+        ends = len(parts)*FEW > most
         for (_, mesh, M), q in zip(parts, self.parts):
             rest = getattr(mesh, "rest", mesh)
-            pick = slice(None, None, max(1, len(rest.positions)*len(parts)//most))
+            pick = slice(None, None, max(1, len(rest.positions)//2000 if ends else len(rest.positions)*len(parts)//most))
             p = rest.positions[pick]
             if isinstance(mesh, Moved):
                 if mesh.amounts:
@@ -873,5 +875,9 @@ class Model:
                     p = whole[pick]
                 if mesh.bones is not None:
                     p = bent(p, mesh.skin[pick], mesh.bones)
-            out.append(p @ M[:3, :3].T+M[:3, 3])
-        return np.concatenate(out)
+            p = p @ M[:3, :3].T+M[:3, 3]
+            if ends:
+                seen = p @ turn.T
+                p = p[np.concatenate((seen.argmin(0), seen.argmax(0)))]
+            out.append(p)
+        return np.concatenate(out) @ turn.T
