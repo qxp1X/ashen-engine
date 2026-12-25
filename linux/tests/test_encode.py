@@ -185,6 +185,17 @@ class FilmFades(unittest.TestCase):
         self.assertLess(peak, 2*result.nbytes)
 
 
+class FilmPictures(Fresh):
+    def test_a_raised_digit_in_a_name_is_no_number(self):
+        from studio import film
+        names = ["1²2.png", "2.png", "10.png"]
+        for name in names:
+            (self.folder / name).touch()
+        found, left = film.pictures_in(self.folder)
+        self.assertEqual([p.name for p in found], names)
+        self.assertEqual(left, [])
+
+
 class PacketIndex(unittest.TestCase):
     def test_metadata_keeps_final_presentation_duration_with_reordered_packets(self):
         # Two packets share the last presentation time. Neither is last in decode order.

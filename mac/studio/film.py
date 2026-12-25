@@ -196,7 +196,7 @@ def one_place(file):
 def pictures_in(folder):
     """The pictures of a folder in the order of their names, and what was left out: contact sheets and the like, and
     pictures without a number where most have one."""
-    number_ = lambda p: [int(q) if q.isdigit() else q.lower() for q in re.split(r"(\d+)", p.name)]
+    number_ = lambda p: [int(q) if q.isdecimal() else q.lower() for q in re.split(r"(\d+)", p.name)]
     every = sorted((p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in PICTURES and not p.name.startswith(".")), key=lambda p: [(isinstance(q, str), q) for q in number_(p)])
     own = [p for p in every if not re.search(r"contact.?sheet|storyboard|thumbnail|preview", p.name, re.I)]
     told_ = [p for p in own if p.name[0].isdigit()]
