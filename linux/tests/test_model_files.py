@@ -302,6 +302,51 @@ class Materials(Bench):
         g = self.covered(alphaMode="MASK", extensions={"KHR_materials_transmission": {"transmissionFactor": 1}})
         self.assertIn("cut out and glass at once", self.notes(g, "both.glb")[0])
 
+    def places(self, base, glow, turned=False, second=False):
+        """A wall with two pictures. The first can be turned by its own KHR_texture_transform, the second can lie on a second
+        set of places. Both ways take a point at u, v to other places of the picture."""
+        g = self.covered(pbr={"baseColorFactor": [1, 1, 1, 1]}, pictures={"baseColorTexture": base, "emissiveTexture": glow}, emissiveFactor=[1, 1, 1])
+        look = g.root["materials"][0]
+        if turned:                                        # 1-v, u
+            look["pbrMetallicRoughness"]["baseColorTexture"]["extensions"] = {"KHR_texture_transform": {"rotation": -np.pi/2, "offset": [1, 0]}}
+        if second:                                        # v, 1-u
+            u, v = np.array(wall()[2]).T
+            g.root["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_1"] = g.rows(np.stack((v, 1-u), 1))
+            look["emissiveTexture"]["texCoord"] = 1
+        return g
+
+    def maps_against_baked(self, turned, second):
+        """How far such a wall is from one whose pictures are turned themselves, and what is said about it."""
+        base, glow = quarters(), np.zeros((64, 64, 3), "u1")
+        glow[:32, :32], glow[32:, 32:] = (0, 0, 250), (0, 120, 0)
+        baked = self.places(np.rot90(base) if turned else base, np.rot90(glow, 3) if second else glow)
+        with_places = self.places(base, glow, turned, second)
+        return self.apart(with_places, baked), self.notes(with_places, "places.glb")
+
+    def apart(self, *models):
+        """The largest difference on any channel within the four quarters of the picture on a wall, away from where they meet."""
+        first, second = (self.draw(self.stage(g, name=name)) for g, name in zip(models, ("places.glb", "baked.glb")))
+        return max(np.abs(first-second)[y-6:y+7, x-6:x+7].max() for y, x in (UPPER_LEFT, UPPER_RIGHT, LOWER_LEFT, LOWER_RIGHT))
+
+    def test_a_map_alone_lies_its_own_way(self):
+        """What the next test needs to fail for the right reason: the pictures it compares with are turned the right way."""
+        base = quarters()
+        for name, want in (("turned", np.rot90(base)), ("second", np.rot90(base, 3))):
+            g = self.places(base, base, **{name: True})
+            look = g.root["materials"][0]
+            glow = look.pop("emissiveTexture")
+            del look["emissiveFactor"]
+            if name == "second":
+                look["pbrMetallicRoughness"]["baseColorTexture"] = glow
+            baked = self.covered(pbr={"baseColorFactor": [1, 1, 1, 1]}, pictures={"baseColorTexture": want})
+            with self.subTest(name):
+                self.assertLessEqual(self.apart(g, baked), 2)
+
+    @unittest.expectedFailure                             # a map that lies another way than the first is left out until pull request 45 of embwl0x/ashen-engine is in
+    def test_every_map_lies_its_own_way(self):
+        """One map turned by its own KHR_texture_transform and one on the second set of places."""
+        self.assertLessEqual(self.maps_against_baked(True, True)[0], 2)
+
     def test_a_glass_picture_and_what_the_user_sets(self):
         from studio import models
         g = self.covered()
