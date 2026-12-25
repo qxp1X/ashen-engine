@@ -2,7 +2,7 @@
 
 Modified 2026-12-24 by qxp1X, unofficial Linux work: a scene with lamps stops before the first frame.
 Modified 2026-12-25 by qxp1X, unofficial Linux work: so does one with a model from a file
-or a picture.
+or a picture or a place.
 """
 from functools import partial
 
@@ -27,8 +27,8 @@ class WarpStudio(HeadlessStudio):
         if shot.data.get("lamps"):
             raise Problem("lamps", LAMPS)
         for name, item in (shot.data.get("objects") or {}).items():
-            if item.get("shape") in ("model", "picture"):
-                raise Problem(f"objects.{name}", f"Warp does not draw {'models from files' if item['shape'] == 'model' else 'pictures'}. Draw the scene with ./run.sh, whose OpenGL renderer does")
+            if item.get("shape") in ("model", "picture", "place"):
+                raise Problem(f"objects.{name}", f"Warp does not draw {'models from files' if item['shape'] == 'model' else 'pictures or places'}. Draw the scene with ./run.sh, whose OpenGL renderer does")
         return self.draw(shot, action, args, revision)
 
     def capabilities(self):

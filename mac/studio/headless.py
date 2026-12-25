@@ -19,7 +19,7 @@ class HeadlessStudio:
     films = False                                    # whether its helpers can draw a whole film
     models = False                                   # whether it draws models from files with their pictures
     sculpts = False                                  # whether it draws sculptures
-    pictures = False                                 # whether it draws figures made of a picture
+    pictures = False                                 # whether it draws figures and places made of a picture
     says = {}                                        # what an action does here, where that differs from the Mac
 
     def __init__(self, renderer, writer):

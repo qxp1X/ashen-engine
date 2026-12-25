@@ -344,9 +344,9 @@ class Figures(Bench):
                 self.refused("unlinked", picture="doll", kind="person")
                 with self.assertRaisesRegex(ValueError, "unlinked"):
                     figures.load("doll")
-                with self.assertRaisesRegex(ValueError, "unlinked"), patch.object(places, "drawn", lambda: None):
+                with self.assertRaisesRegex(ValueError, "unlinked"):
                     places.load("doll")
-                with self.assertRaisesRegex(ValueError, "unlinked"), patch.object(places, "drawn", lambda: None):
+                with self.assertRaisesRegex(ValueError, "unlinked"):
                     places.advance("doll")
             here.unlink()
             if old is not None:
@@ -366,18 +366,6 @@ class Figures(Bench):
 class Offered(Bench):
     """What the guide, describe and the tools name is what works."""
 
-    def test_a_place_stops_with_words_and_never_becomes_a_grey_panel(self):
-        from studio import places
-        from studio.schema import Problem
-        words = "A whole scene as a place needs a Mac"
-        self.refused(words, picture="citadel")
-        self.refused(words, picture=str(ROOT/"examples/places/citadel/picture.png"))
-        with self.assertRaisesRegex(Problem, words):
-            places.load("citadel")
-        self.refused(words, "preview", scene={"version": "1", "duration": 1, "camera": {"eye": [0, -4, 1], "target": [0, 0, 1]}, "materials": {"m": {"color": "#888888"}},
-                                              "objects": {"p": {"shape": "place", "place": "citadel", "material": "m"}}})
-        self.assertFalse(list(self.folder.glob("places/*")))
-
     def test_the_guide_and_the_tools_offer_what_works(self):
         from studio import agent
         from studio.headless import HeadlessStudio
@@ -392,15 +380,15 @@ class Offered(Bench):
         self.assertEqual(set(agent.offered()), set(agent.ACTIONS))
         self.assertEqual(set(agent.offered(ours)), set(agent.ACTIONS))
         self.assertEqual(set(agent.ACTIONS)-set(agent.offered(plain)), {"film", "bring", "sculpt"})
-        self.assertIn("needs a Mac", agent.direct_request(["describe"], backend=ours)["actions"]["bring"])
-        self.assertIn("needs a Mac", agent.direct_request(["describe", "bring"], backend=ours)["description"])
+        self.assertIn("draw round people", agent.direct_request(["describe"], backend=ours)["actions"]["bring"])
+        self.assertIn("draw round people", agent.direct_request(["describe", "bring"], backend=ours)["description"])
         guide = ours.guide(agent.GUIDE)
         self.assertLessEqual({"model", "picture", "sculpture", "movie"}, set(guide))
         self.assertFalse({"model", "picture", "sculpture", "movie"} & set(plain.guide(agent.GUIDE)))
-        self.assertIn("Shapes place and text need a Mac", guide["shapes"])
-        self.assertNotIn("Shape place draws", guide["shapes"])
+        self.assertIn("Shape text needs a Mac", guide["shapes"])
+        self.assertIn("Shape place draws", guide["shapes"])
         self.assertNotIn("Shape text stands", guide["shapes"])
-        self.assertNotIn("citadel", guide["picture"])
+        self.assertIn("draw round each one", guide["picture"])
 
 
 if __name__ == "__main__":

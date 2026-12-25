@@ -34,14 +34,22 @@ smooth = lambda x, a, b: (lambda q: q*q*(3-2*q))(np.clip((x-a)/(b-a), 0, 1))
 
 
 # ---- the native helpers ------------------------------------------------------------------------
+try: from .painting import notice as nobody, touch                    # linux/lib/studio builds two of the helpers and has no eyes
+except ModuleNotFoundError: nobody, touch = None, ""
+
+
 def native():
     from .cloth import LIBRARY
     try: lib = ct.CDLL(str(LIBRARY)); lib.ashen_picture_fill; return lib
     except (OSError, AttributeError): raise Problem("place", "Pictures become places on a Mac. This computer cannot build one yet") from None
 
 
+def missing(): return touch().why if nobody else ""                   # what a softer painting is for want of
+
+
 def notice(rgb):
     """What this Mac sees by itself: a mask for each thing that stands out, and the joints and eyes of people."""
+    if nobody: return nobody(rgb)
     h, w = rgb.shape[:2]; a = np.dstack((np.round(rgb*255).astype("u1"), np.full((h, w), 255, "u1"))); masks = np.zeros((12, h, w), "f4"); words = ct.create_string_buffer(1 << 18)
     n = native().ashen_picture_notice(a.ctypes.data_as(ct.c_void_p), w, h, masks.ctypes.data_as(ct.c_void_p), 12, words, ct.c_size_t(len(words)))
     return masks[:max(0, n)], json.loads(words.value or b"{}")
@@ -56,7 +64,8 @@ def fill(rgb, hole, known, most=1300):
     ok = small[..., 3] > .5; a = np.zeros((*ok.shape, 4), "f4"); a[..., :3] = small[..., :3]/np.maximum(small[..., 3:], 1e-3); gap = (im(hole.astype("u1")*255, Image.BOX) > 0 if k < 1 else hole).copy(); ok = ok & ~gap
     if ok.sum() < 200: return rgb
     a, gap, ok = np.ascontiguousarray(a), np.ascontiguousarray(gap | (small[..., 3] <= .5) & gap, "u1"), np.ascontiguousarray(ok, "u1")
-    native().ashen_picture_fill(a.ctypes.data_as(ct.c_void_p), gap.ctypes.data_as(ct.c_void_p), ok.ctypes.data_as(ct.c_void_p), size[0], size[1])
+    if nobody: touch().fill(a, gap, ok)
+    else: native().ashen_picture_fill(a.ctypes.data_as(ct.c_void_p), gap.ctypes.data_as(ct.c_void_p), ok.ctypes.data_as(ct.c_void_p), size[0], size[1])
     big = np.stack([np.asarray(Image.fromarray(a[..., c]).resize((w, h), Image.BICUBIC)) for c in range(3)], 2) if k < 1 else a[..., :3]
     return np.where(hole[..., None], np.clip(big, 0, 1), rgb)
 
@@ -65,7 +74,7 @@ def finer(rgb, k, strength=1.):
     """More dots, with the edges pulled tight."""
     if k <= 1: return rgb
     size = (round(rgb.shape[1]*k), round(rgb.shape[0]*k)); big = np.stack([np.asarray(Image.fromarray(rgb[..., c].astype("f4")).resize(size, Image.BICUBIC)) for c in range(3)], 2)
-    tone = big.mean(2).astype("f4").copy(); was = tone.copy(); native().ashen_picture_sharpen(tone.ctypes.data_as(ct.c_void_p), size[0], size[1], int(4+3*k), ct.c_float(.4*k), ct.c_float(900.))
+    tone = big.mean(2).astype("f4").copy(); was = tone.copy(); touch().sharpen(tone, int(4+3*k), .4*k, 900.) if nobody else native().ashen_picture_sharpen(tone.ctypes.data_as(ct.c_void_p), size[0], size[1], int(4+3*k), ct.c_float(.4*k), ct.c_float(900.))
     crisp = tone-was; return np.clip(big+(strength*crisp+.25*(tone-blur(tone, 1.6*k)))[..., None], 0, 1)
 
 
@@ -468,7 +477,7 @@ def lids(t, blinks, name):
     return "open"
 
 
-def stamp(reading): return sha1(json.dumps(reading, sort_keys=True).encode()+Path(__file__).read_bytes()).hexdigest()
+def stamp(reading): return sha1(json.dumps(reading, sort_keys=True).encode()+Path(__file__).read_bytes()+(b"soft" if missing() else b"")).hexdigest()      # what was painted without a compiler is painted again with one
 
 
 @lru_cache(maxsize=6)
