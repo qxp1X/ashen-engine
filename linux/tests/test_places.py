@@ -511,6 +511,31 @@ class Places(Bench):
         undo()                                                                  # what lies there says it was painted from this reading, and was once
         self.same(self.layers(), right)
 
+    def test_two_paths_through_a_place_at_once_are_both_kept(self):
+        self.bring()
+        call = """
+            usual = Path.replace
+            def swap(self, to):
+                if self.name.startswith(".shots"): print("swap", flush=True); sys.stdin.readline()
+                return usual(self, to)
+            Path.replace = swap
+            places.shot("view", seconds={})
+            """
+        for name, long in (("the same", (4, 4)), ("two", (5, 6))):
+            with self.subTest(name):
+                file = self.folder/"places/view/shots.json"
+                had = len(json.loads(file.read_text())) if file.is_file() else 0
+                first = self.other(call.format(long[0]), [])
+                self.until(first, "swap")                                       # its path is written and about to be kept
+                second = self.other(call.format(long[1]), ["waits"])
+                self.until(second, "waits")
+                self.go(first)
+                self.until(first, "done")
+                self.until(second, "swap")
+                self.go(second)
+                self.until(second, "done")
+                self.assertEqual(len(json.loads(file.read_text())), had+len(set(long)))
+
     def test_a_painter_that_fails_lets_go(self):
         from studio import places
         self.bring()

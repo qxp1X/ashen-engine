@@ -349,7 +349,9 @@ def shot(name, camera=None, seconds=None, aspect=None):
     from hashlib import sha1
     here = folder(name); here = here if here.parent == HOME else (load(name), HOME/name)[1]; reading = kept(here); q = {**(camera or {}), **({"aspect": aspect} if aspect else {})}
     key = sha1(json.dumps([stamp(reading), sha1(Path(__file__).read_bytes()).hexdigest(), q, seconds], sort_keys=True).encode()).hexdigest()[:16]; file = here/"shots.json"; known = json.loads(file.read_text()) if file.is_file() else {}
-    if key not in known: known = {**dict(list(known.items())[-40:]), key: film(name, ready(here), q, seconds)}; new = here/f".shots-{key}.json"; new.write_text(json.dumps(known)); new.replace(file)
+    if key not in known:
+        path = film(name, ready(here), q, seconds)
+        with alone(): known = json.loads(file.read_text()) if file.is_file() else {}; known = {**dict(list(known.items())[-40:]), key: path}; new = here/".shots.json"; new.write_text(json.dumps(known)); new.replace(file)      # another may have kept one meanwhile
     return known[key]
 
 
