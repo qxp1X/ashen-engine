@@ -1,6 +1,6 @@
 #!/bin/bash
 # Headless Linux renderer for Ashen. ./run.sh forwards here on Linux.
-# Modified 2026-12-24 by qxp1X, unofficial Linux work: help for the new settings.
+# Modified 2026-12-24 and 2026-12-25 by qxp1X, unofficial Linux work: help for the new settings and commands.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1-}" in
@@ -12,6 +12,7 @@ Ashen for Linux (headless OpenGL through EGL)
   ./run.sh doctor                            Show the OpenGL device and test shadows
   ./run.sh photo                             Render the arch at full resolution
   ./run.sh full --fps 60 --format mp4        Render an eight-second flight
+  ./run.sh full --fps 60 --no-pngs           Encode the flight while it is drawn, without PNGs
   ./run.sh preview                           Render a small draft
   ./run.sh compare OLD NEW                   Compare two folders under takes/
   ./run.sh encode takes/NAME                 Make an MP4 from a completed take
@@ -23,8 +24,13 @@ Use ./run.sh full --help for the available camera and output options.
   ./run.sh shot examples/observatory.py       Preview a trusted Python shot
   ./run.sh shot examples/observatory.py render --size 4k --fps 60
   ./run.sh agent guide                       JSON scene and command guide
+  ./run.sh agent describe "how do I ..."     Ask in plain words
   ./run.sh agent preview start               Render a data-only scene
+  ./run.sh agent preview examples/two-voices.json --at 3.6
+                                             Focus on who speaks
+  ./run.sh agent bring robot.glb             Bring in a 3D model with its pictures, bones and clips
   ./run.sh agent serve                       Local MCP over stdio
+  ./run.sh agent film FOLDER                 Make a film from a folder of pictures
   ASHEN_EDIT_LOG=takes/edits.jsonl ./run.sh agent preview start
                                              Also note what an edit changed, as a line of JSON.
                                              The file names scene objects and your graphics card
