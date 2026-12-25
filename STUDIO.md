@@ -347,6 +347,8 @@ Check `isError` and parse JSON in `content[0].text`. Use `path` and `message` to
 
 ### All 17 tools
 
+On Linux there is one more, `ashen_describe`, which [answers questions in plain words](LINUX.md#ask-in-plain-words).
+
 The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, revision or local JSON path.
 
 | MCP tool | CLI | Result |

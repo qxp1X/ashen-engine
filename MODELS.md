@@ -28,7 +28,7 @@ Over MCP call `ashen_bring` with `{"model": "/path/robot.glb"}`. `./run.sh agent
 
 ## Pictures
 
-Pictures inside the file are used as they are. Others are looked for beside the file and in folders there such as `textures`. For an `.fbx` file Ashen also looks where the file says they were. All other kinds only get pictures from their own folder and from the one you name.
+Pictures inside the file are used as they are. Others are looked for beside the file and in folders there such as `textures`. For an `.fbx` file Ashen also looks in folders such as `textures` next to its own. Pictures from anywhere else need the folder you name with `--set`.
 
 For `.fbx` and `.obj` files Ashen also finds the rest of a set by its names: `Robot_BaseColor.png` brings `Robot_Normal.png`, `Robot_Roughness.png`, `Robot_Metallic.png`, `Robot_AO.png`, `Robot_Emission.png` and `Robot_Opacity.png` with it.
 
@@ -38,7 +38,7 @@ If some are missing, the answer lists them and asks for their folder.
 ./run.sh agent bring robot --set '{"pictures": "/path/to/textures"}'
 ```
 
-PNG, JPEG, TGA, TIFF, PSD, DDS, BMP and WebP work, up to 8192 pixels a side. Larger ones are scaled down.
+PNG, JPEG, TGA, TIFF, PSD, DDS, BMP and WebP work, up to 8192 pixels a side. Larger ones are scaled down on a Mac. On Linux only larger JPEGs are, and other kinds are left out with a note.
 
 ## Set it right
 
@@ -81,7 +81,7 @@ s.model("robot", places, heading=angles)                 # N places make a crowd
 
 ## Size and speed
 
-Bones, face shapes and pictures run on the GPU, so big models play as easily as small ones. Measured on an M5 Max with 128 GB:
+On a Mac bones, face shapes and pictures run on the GPU, so big models play as easily as small ones. Linux bends them on the processor and has [limits of its own](LINUX.md#3d-models-from-files). Measured on an M5 Max with 128 GB:
 
 | Model | Result |
 | --- | --- |

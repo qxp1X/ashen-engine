@@ -4,7 +4,7 @@
 
 Ashen Engine renders short 3D films on your own computer, from JSON scenes or Python shots. On Linux it draws with OpenGL and needs no display.
 
-This fork is based on embwl0x's version at commit [`5e7c55b`](https://github.com/embwl0x/ashen-engine/tree/5e7c55b). **The picture on Linux is the work of embwl0x and nirzaf.** Their shader and renderer are used here unchanged, with the `standard`, `film` and `high` [qualities](LINUX.md#quality). So are [films from a list of shots](FILMS.md), titles, pictures on panels and HEVC. Only the names of a film's pieces differ: they include the encoder. This fork adds what surrounds them, mainly drawing on the Windows graphics card under WSL2, encoding movies on NVIDIA cards and fixes to the export. If you need none of [the additions](#what-this-fork-adds), use [embwl0x's version](https://github.com/embwl0x/ashen-engine).
+This fork is based on embwl0x's version at commit [`5e7c55b`](https://github.com/embwl0x/ashen-engine/tree/5e7c55b). **The picture on Linux is the work of embwl0x and nirzaf.** Their shader and renderer draw here, with the `standard`, `film` and `high` [qualities](LINUX.md#quality), and so do their [films from a list of shots](FILMS.md), titles, pictures on panels and HEVC. This fork adds to the renderer what 3D models from files and a lens that follows a subject need. Around it, it adds drawing on the Windows graphics card under WSL2, encoding movies on NVIDIA cards, films from a folder of pictures, help in plain words and fixes to the export. If you need none of [the additions](#what-this-fork-adds), use [embwl0x's version](https://github.com/embwl0x/ashen-engine).
 
 [Set up Linux or WSL](LINUX.md) · [Who made what, and licences](LINUX-PORT.md) · [CUDA renderer](gpu/README.md) · [Mac build and downloads](https://github.com/embwl0x/ashen-engine)
 
@@ -70,6 +70,12 @@ This fork's choice of card and its NVIDIA encoding have been tried on one card, 
 | Movie encoding on NVIDIA cards (NVENC) | Off by default. Set `ASHEN_ENCODER=auto`, also for films and HEVC, or add `--encoder auto` to Bridge movies. It needs your distribution's `ffmpeg` package |
 | Safer export: an error instead of a shortened movie, no hang when FFmpeg prints many messages | Always on |
 | Saving the PNGs of Bridge on separate threads while the next frame is drawn. On the computer above with three logical processors, two such threads cut a 1080p frame from 0.68 to 0.33 seconds, without the movie | Always on. `--png-writers N` sets the number of threads, and `--png-level 1` makes [faster, larger files](LINUX.md#bridge) |
+| Bridge movies encoded while they are drawn, without saving PNGs | Off by default. Add `--no-pngs` to `preview`, `crossing` or `full`. [What you give up](LINUX.md#bridge) |
+| [3D models from files](LINUX.md#3d-models-from-files): `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` and `.ply` with pictures, bones, clips and face shapes | `./run.sh agent bring robot.glb`, then follow `next` |
+| Films from a folder of pictures, and pictures as shots of any film | `./run.sh agent film FOLDER`. [How it works](LINUX.md#a-film-from-a-folder-of-pictures) |
+| Correcting one shot of a film by its name | `--set '{"shots": {"NAME": {"seconds": 6}}}'` |
+| Focus that follows who speaks, or stays on one person or thing | Off by default. Add `--subject auto` or a name. [What it does](LINUX.md#focus-that-follows-who-speaks) |
+| Help in plain words, and errors that name the next step | `./run.sh agent describe "how do I blur the background"`. [More](LINUX.md#ask-in-plain-words) |
 | Films: right pictures where one shot blends into another with different settings or shader hooks | Always on. Blends drawn by an earlier version are drawn again |
 | Measuring how much a finished movie flickers | `./run.sh flicker takes/NAME/film.mp4`. `--help` explains the numbers and limits |
 | Spoken lines in English and Czech | `ASHEN_SPEECH=piper` or `espeak`. You [install the speech program](LINUX.md#spoken-lines) yourself |
@@ -95,7 +101,7 @@ Higher PSNR and SSIM mean closer to the source. The NVENC file is 9 % larger, so
 
 ## What differs from the Mac
 
-Ray-traced light, the Mac's `cinema` and `master` presets, HDR, sculpting, cloth, letters that stand in the scene and bringing in pictures or 3D models need the Mac. On Linux, `high` stands in for `cinema` with reflections and bounced light taken from what is on screen. Bridge looks different too, because Linux runs Nick's original OpenGL shaders. The [Linux guide](LINUX.md#what-differs-from-the-mac) has the full list.
+Ray-traced light, the Mac's `cinema` and `master` presets, HDR, sculpting, cloth, letters that stand in the scene and bringing in pictures need the Mac. On Linux, `high` stands in for `cinema` with reflections and bounced light taken from what is on screen. Bridge looks different too, because Linux runs Nick's original OpenGL shaders. The [Linux guide](LINUX.md#what-differs-from-the-mac) has the full list.
 
 **Studio Places needs a Mac.** Places turns a whole picture into layers a camera can fly through. On Linux, `./run.sh agent bring PICTURE` and scenes with `"shape": "place"` stop with a message, including the bundled `citadel` example. The step that paints in what each object hid and sharpens the layers runs in the Mac's native library, and the OpenGL renderer does not yet draw those layers in the picture's own light or move them. Finding objects, joints and eyes automatically uses Apple's Vision framework, which has no Linux version. A finished `reading.json` does not get around this, because the layers are built from it on the machine that renders.
 
@@ -103,7 +109,7 @@ Camera roll, up to 128 subframes and formula-based shot lengths from the same re
 
 Without a graphics card, a picture on a panel may be missing. We saw this with llvmpipe from Mesa 26.0.8, in embwl0x's version too. Other versions of Mesa were not tried. On our card the picture is there.
 
-For a Mac, use [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). This fork leaves the Metal renderers as they are, but in the shared Python code in `mac/studio/` it edits four files and adds one. The [list](LINUX-PORT.md#files-changed) says what for. None of that has been tested on a Mac.
+For a Mac, use [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine). This fork leaves the Metal renderers as they are, but in the shared Python code in `mac/studio/` it edits fourteen files and adds one. The [list](LINUX-PORT.md#files-changed) says what for. None of that has been tested on a Mac.
 
 ## Help
 

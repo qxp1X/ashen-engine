@@ -1,8 +1,18 @@
 # Running Ashen on Linux
 
-Modified 2026-12-24 by qxp1X, unofficial Linux work: the guide to what this fork adds and what works differently here.
+Modified 2026-12-24 and 2026-12-25 by qxp1X, unofficial Linux work: the guide to what this fork adds and what works differently here.
 
 Linux renders headless through OpenGL and EGL. No display, desktop session or GPU is needed: on a server without a GPU, Mesa's llvmpipe rasteriser draws every frame on the CPU. A GPU with an EGL driver (NVIDIA, AMD or Intel) is used when present, and so is the Windows GPU under WSL2. The same `./run.sh` commands as on the Mac produce the same take folders: PNGs, an MP4, `settings.json` and `receipt.json`.
+
+New on 25 December 2026:
+
+| You want to | Start with |
+| --- | --- |
+| [Bring in a 3D model](#3d-models-from-files) with its pictures, bones and clips | `./run.sh agent bring robot.glb` |
+| [Make a film from a folder of pictures](#a-film-from-a-folder-of-pictures) | `./run.sh agent film FOLDER` |
+| [Keep whoever speaks in focus](#focus-that-follows-who-speaks) | `./run.sh agent render SCENE.json --subject auto` |
+| [Ask how to do something](#ask-in-plain-words) | `./run.sh agent describe "how do I ..."` |
+| [Encode a Bridge flight while it is drawn](#bridge), without PNGs | `./run.sh full --fps 60 --no-pngs` |
 
 ## Set up
 
@@ -93,6 +103,18 @@ On one PC under WSL2 (Core i5-14400F, RTX 5060), limited to 3 logical CPUs, two 
 
 On the same PC, `--png-level 1` saved a 1080p frame in 0.12 s instead of 0.53 s, and the files were 11 % larger. We timed ten frames of the flight on 1 logical CPU, saved to memory instead of a disk. A whole flight with this option has not been timed.
 
+`--no-pngs` sends the frames of `preview`, `crossing` and `full` straight to FFmpeg while the next one is drawn, and writes no PNGs. The encoder, its settings and the pixels it gets are the same as without the option:
+
+```sh
+./run.sh full --fps 60 --no-pngs
+```
+
+The take then holds the MP4, `settings.json` and `receipt.json`. Without PNGs it cannot be compared or encoded again, and `./run.sh compare` and `./run.sh encode` say so. The option works with every `--encoder`, but only with `--format mp4`, and not together with `--png-writers` or `--png-level`. At most five finished 1080p frames of 6.2 MB wait in memory. The receipt says `"pngs": false` and has the SHA-256 of the pixels of each frame (`rgb_sha256`).
+
+If FFmpeg fails, the disk is full or you press Ctrl-C, no part of the movie and no receipt stays, and the flight has to be drawn again. With PNGs, a failed movie can be encoded again from the pictures. An FFmpeg that makes no progress for five minutes is ended with an error.
+
+On the same PC, limited to 1 logical CPU, `crossing --fps 60` (120 frames) took 40 s with `--no-pngs` and 66 s with `--png-level 1`. This is one run of each on 25 December 2026, with other work on the computer. Both gave the same MP4, byte for byte. With more than one thread libx264 makes a slightly different file each time, also from the same PNGs.
+
 ## Shots, agent scenes and Core
 
 ```sh
@@ -107,6 +129,28 @@ Python shots, the data-only agent and MCP server, Core scenes, `./run.sh script`
 
 The launcher translates a subset of Metal in `COMMON`, `SKY`, `MOVE`, `MATERIAL`, `SURFACE` and `POST` hooks to GLSL. The translation handles the vector and matrix types, `constexpr`, `saturate`, `f` and `h` literal suffixes, scalar vector and array initialisers, `in.field` and `image.read`. It cannot translate everything Metal allows, such as comparisons between whole vectors. If a hook fails to compile, the error names the line. Add a `GLSL_SKY`, `GLSL_MOVE`, `GLSL_MATERIAL`, `GLSL_SURFACE`, `GLSL_POST` or `GLSL_COMMON` string to the shot with a GLSL version of that hook. Linux uses it and the Mac ignores it. In GLSL hooks write `vec3` and `fragIn.tag`, and read the frame with `imageRead(uvec2)`.
 
+## Ask in plain words
+
+```sh
+./run.sh agent describe "how do I blur the background"
+./run.sh agent describe s.add
+./run.sh agent describe s
+```
+
+A question gets up to five answers, the best first: a command, a field of a scene or film, a call for a Python shot, a chapter of a guide or an example. Each has a sentence or two, a line to copy where there is one, and where to read more. Everyday words, plurals and small typing mistakes are fine. In a terminal the answer is plain text, and a program that reads the output gets JSON. An MCP client asks with `ashen_describe` and `{"question": "..."}`.
+
+The answers are read from this copy when you ask: the actions, the scene schema, the calls on `s`, the guides and the examples. Nothing is sent anywhere or written, and no graphics device is opened. If something needs a Mac, the answer says so. If nothing fits, it says that too and names the lists. It understands English only.
+
+`describe s.add` shows one call for a Python shot with every setting, its usual value and an example. `describe s` is one page with all calls, the shader hooks and a small shot that draws. Exact requests such as `describe render fps` answer as before.
+
+Errors keep `error`, `path`, `message` and `line`. Where Ashen is fairly sure what to do, `next` says it, and `where` names the line of your own shot:
+
+```text
+"message": "'Stage' object has no attribute 'lampp'", "line": 2,
+"where": "/home/me/shot.py, line 2: s.lampp((0, 0, 1))",
+"next": "Did you mean s.lamp(pos, color='#ffd2a0', ...)? For example s.lamp((1, -1, 2), \"#ffd2a0\", 20, show=True). ..."
+```
+
 ## Films and titles
 
 ```sh
@@ -114,11 +158,49 @@ The launcher translates a subset of Metal in `COMMON`, `SKY`, `MOVE`, `MATERIAL`
 ./run.sh agent watch movie.mp4
 ```
 
-[Films](FILMS.md) are made as on the Mac: the same list of shots, answers, sheet and `--stop`. A finished film draws 24 subframes a frame, which takes long without a GPU. Put `"look": {"subframes": 8}` in `film.json` for about a third of the time.
+[Films](FILMS.md) are made as on the Mac: the same list of shots, answers, sheet and `--stop`. Linux also makes [films from pictures](#a-film-from-a-folder-of-pictures). A finished film draws 24 subframes a frame, which takes long without a GPU. Put `"look": {"subframes": 8}` in `film.json` for about a third of the time.
 
 Finished pieces are kept, and `ASHEN_ENCODER` is part of what a piece is made from: after a change the film is encoded again, so it never mixes two encoders. With `auto`, a film keeps the encoder it was started with until the film is stopped or changed, even if the card is busy when you ask how far it is. The renderer is not part of it. Keep one `ASHEN_RENDERER` for a film, or delete its `pieces` folder when you change it.
 
 Titles use the fonts in `/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts` and `~/.fonts`, by name. A name close to one you have is an error that lists the close ones. A font with nothing like it here, such as Futura from a film made on a Mac, is replaced by a plain one such as Liberation Sans or DejaVu Sans, and a line on stderr says so (for a film, in `pieces/log.txt`). A computer with no fonts uses the one Pillow carries, which has English letters only. Arabic, Hebrew and Indic titles need FriBidi: `sudo apt install libfribidi0`.
+
+### A film from a folder of pictures
+
+```sh
+./run.sh agent film ~/Pictures/trip
+```
+
+Every picture becomes a shot, in the order of the file names, with 2 before 10. A camera moves calmly over each one, most shots meet in a plain cut and some in a short blend, and the engine plays chords that change where a shot begins. These are flat pictures: nothing in them moves by itself. No graphics card is needed.
+
+The result is an ordinary [film](FILMS.md) in `takes/films`, named after the folder, so `look`, `next`, `--near`, `--final` and `--stop` work as always. The folder is only read. It needs the command line. MCP cannot open it.
+
+- **What goes in:** up to 200 PNG, JPEG and WebP files that lie directly in the folder. Hidden files, links and folders below are not used. A picture may have up to 100 million pixels, which is checked before it is decoded. The rotation a camera noted and the colour profile are taken into account. An animation gives its first picture.
+- **What stays out:** names like *overview* or *thumbnail*, small copies of another picture, pictures under 64 pixels, and a few without a number when the others have one. The answer lists each with the reason in `pictures.left_out`. `--set '{"pictures": {"cover.png": true}}'` takes one in, `false` leaves one out.
+- **A damaged file** stops the film with its name and the line that leaves it out.
+- **Other shapes:** a picture fills the frame if at least 70% of it is seen that way. Otherwise it is shown whole on a plain dark background. A folder with mostly upright pictures becomes an upright film.
+- **Run it again** and the same film goes on. New pictures are put in at their place by name, changed ones are drawn again, renamed ones keep their settings, and missing ones leave the film. The answer says so. Your corrections stay, and a shot you removed stays away.
+
+Correct one shot by its name. The answer has a ready example in `change`.
+
+```sh
+./run.sh agent film trip --set '{"shots": {"3 harbor": {"seconds": 6, "camera": {"move": "into", "look": [0.3, 0.4]}}}}'
+./run.sh agent film trip --set '{"shots": {"5 car park": null}}'
+```
+
+That works in every film, also over MCP: braces with the names of shots change only those, and `null` removes one. Square brackets still replace the whole list.
+
+A picture can be a shot of any film. Name it as the `scene`:
+
+| Field | |
+| --- | --- |
+| `camera.move` | `push` (default) comes closer, `pull` goes back, `drift` slides sideways, `rise` slides up, `into` goes far in, `still` holds |
+| `camera.look` | What it looks at: `[x, y]` from 0 to 1 from the top left of the picture, or a place such as `top left`. It stays in view for the whole shot |
+| `camera.amount` | For `push`, `pull` and `into` how much closer, 0.2 is a fifth. For `drift` and `rise` how far, as a share of the view |
+| `camera.way` | `left` or `right` for a drift, `up` or `down` for a rise |
+| `fit` | `fill` or `whole`. Without it the engine chooses as above. A shot with `look` or `into` fills the frame |
+| `background` | Colour around a whole picture and behind a see-through one, default `#24272d` |
+
+`seconds` (default 5), `fade`, `titles` and `cues` work as for any shot. `"sound": {"harmony": "cuts"}` gives any film the music whose chords follow the shots. `look`, `patch` and `from` do not apply to pictures.
 
 ## Quality
 
@@ -140,7 +222,46 @@ The times are from before lamp shadows and metal that mirrors the scene, which a
 
 `--subframes`, `--shutter`, `--aperture`, `--focus`, `--bloom`, `--detail` and `--exposure` work as on the Mac. `--lighting reflections` or `--lighting gi` with `--gi-samples N` choose the screen-space passes directly. On a Mac the same names trace rays. Here they can only use what is on screen: a reflection of something off-screen or hidden behind another object falls back to the sky, and a bounce only comes from visible surfaces. Rough surfaces read a blurred copy of the image instead of averaging noisy rays, so frames stay clean with four subframes. A `SURFACE` hook works on the finished color, as on the Mac: a color it sets outright stays exact, and a tint or glow is applied over the occlusion and reflections. Glass in high shows the picture behind it, bent and tinted.
 
-A lens draws eight subframes, also when only `--aperture` asks for it. If strongly blurred edges show copies of themselves, add `--subframes 16` or 32. A scene with a focus distance or a focus track, such as `reverse`, opens a 6 mm lens in every quality, as on the Mac. Its `standard` pictures therefore take eight draws. `--aperture 0` closes the lens and draws once.
+A lens draws eight subframes, also when only `--aperture` asks for it. One that [follows a subject](#focus-that-follows-who-speaks) draws as many as its soft edges need, from 8 to 48. If strongly blurred edges show copies of themselves, add `--subframes 16` or 32. A scene with a focus distance or a focus track, such as `reverse`, opens a 6 mm lens in every quality, as on the Mac. Its `standard` pictures therefore take eight draws. `--aperture 0` closes the lens and draws once.
+
+### Focus that follows who speaks
+
+Give a camera a `subject` and the lens finds its distance and its opening by itself. Without one nothing changes.
+
+```sh
+./run.sh agent preview examples/two-voices.json --at 3.6
+./run.sh agent render SCENE.json --subject auto
+./run.sh agent preview SCENE.json --subject hero.left_hand
+```
+
+| `subject` | What is sharp |
+| --- | --- |
+| `auto` | Whoever speaks. In silence, whoever walks, reaches or turns. Otherwise the person the camera favours: near the middle and facing it |
+| `hero`, `hero.left_hand` | This object or part for the whole shot. A person has `head`, `chest`, `left_hand` and `right_hand`. A model has its bones |
+| `everything` | All depths |
+
+Set it in `camera` or in one of the `views` of a scene, or with `--subject` for one command. For a whole film write `"look": {"subject": "auto"}` in `film.json`. The `look` of a shot wins over the film. A scene with a focus or subject of its own gives way to its shot, but not to the film. A film takes a subject for JSON scenes only.
+
+Speech is read from the mouth: `person.speech`, or keys of `mouth`. The lines of a sound mix name no speaker, so they count for nothing here. The lens takes about half a second from one face to the next and is there with the first words. A breath does not move it, nor does a word between the lines of somebody else. Only people whose head is in the picture count, and with nobody there everything is sharp. Whether something stands in front of a head is not checked. The whole shot is worked out before its first frame, so a cut starts sharp and a preview shows the same focus as the movie at that second.
+
+The opening follows from how much the picture shows at the subject, so the background is about equally soft in a close-up and in a wide shot. In a tight close-up it stays a little sharper, because the face has to be sharp from the nose to the ears. `--aperture` and `--focus` win over all of this, and `--aperture 0` closes the lens.
+
+Soft edges need more draws than usual: 16 for `two-voices` at 960×540. `plan.lens` of a dry run and of the receipt says how many and how much longer that takes. A number given with `--subframes` is kept. `plan.lens` also lists on whom the lens rests and from when. `inspect` gives `focus_m`, and `framing.NAME.focus` for the subject in use with its share during a move.
+
+Focus keys (`camera.focus` in `tracks`) win over `auto`, and `plan.lens.note` says so. A distance and a subject in the same camera: the distance wins. A name on the command line wins over both. The Mac and Warp cannot do this and stop with a message.
+
+## 3D models from files
+
+```sh
+./run.sh agent bring robot.glb
+```
+
+`bring` reads `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` and `.ply` files on Linux as on the Mac: a sheet from four sides and in each clip, a scene to film, `shape: model` in JSON, `s.model` in Python and `ashen_bring` over MCP. [MODELS.md](MODELS.md) is the guide. OpenGL draws the pictures for colour, normals, roughness, metal, occlusion, glow and opacity. Bones, face shapes and clips are worked out on the processor, so shadows, motion blur, water and `--quality high` all see the bent mesh.
+
+- A scene can hold 8 million triangles, counting every copy, and so can one model.
+- Mirrored surroundings come from what is on the screen, not from traced rays as on the Mac.
+- A picture may have up to 8192 × 8192 pixels in all. Larger JPEGs are opened smaller. Larger pictures of other kinds are left out with a note.
+- Reading one file may take a twelfth of the computer's memory, at least 0.75 GB and at most 1.5 GB. A file that needs more is refused with a message.
 
 ## Movies
 
@@ -166,7 +287,7 @@ The Bridge movies `preview`, `crossing` and `full` and `./run.sh encode` also ta
 
 The FFmpeg that Ashen installs has no NVENC. Install your distribution's FFmpeg as well and Ashen finds it. To find it, `auto` and the NVENC encoders start each `ffmpeg` on your `PATH` in turn until one works, so every folder there must be one you trust. `ASHEN_FFMPEG` limits Ashen to one program. NVENC was tested on one GeForce RTX 5060 under WSL2, not on native Linux. That card refused H.264 at 128 × 128 and 4320 × 7680, and accepted 160 × 90 and 3840 × 2160.
 
-The test cannot tell whether the card will last. If it fails later in the movie, Ashen does not start again on the CPU: it stops, names the encoder and keeps no movie file. Render again with `ASHEN_ENCODER=libx264`. Bridge keeps its pictures, so `./run.sh encode takes/NAME --encoder libx264` is enough there.
+The test cannot tell whether the card will last. If it fails later in the movie, Ashen does not start again on the CPU: it stops, names the encoder and keeps no movie file. Render again with `ASHEN_ENCODER=libx264`. Bridge keeps its pictures unless you used `--no-pngs`, so `./run.sh encode takes/NAME --encoder libx264` is enough there.
 
 FFmpeg 7 and 8 both write complete BT.709 colour tags. FFmpeg 8 ignores two of them when they are only given as output options, so Ashen sets them on the frames.
 
@@ -255,9 +376,9 @@ Shots and agent scenes have not been timed on a card since they gained lamp shad
 - High stands in for cinema with screen-space passes, so mirrors, glass and lit rooms look different from the Mac's traced rays.
 - Letters that stand in the scene, `s.text` and the shape `text`, need the Mac. Use `s.title`, or a picture of the words with `s.picture`.
 - `./run.sh agent film` and `watch` work as on the Mac. The [NVIDIA backend](gpu/README.md) draws single shots only.
-- [Bringing in a picture](PICTURES.md), as a figure or a place, or a [3D model](MODELS.md) and [sculpting](SCULPTING.md) need the Mac. A figure that was brought in from a picture also bends, moves and draws here.
+- [Bringing in a picture](PICTURES.md), as a figure or a place, and [sculpting](SCULPTING.md) need the Mac. A figure that was brought in from a picture also bends, moves and draws here. [3D models](#3d-models-from-files) come in and draw here too.
 - [Studio Places](https://github.com/qxp1X/ashen-engine/blob/main/LINUX-PORT.md#what-does-not-work-on-linux) stops with a message, also for the bundled `citadel`.
-- Without a graphics card, panels with a picture, `s.picture` and the shape `picture`, may stay plain. We saw this with llvmpipe from Mesa 26.0.8. Other versions of Mesa were not tried. On an RTX 5060 the picture is there.
+- Without a graphics card, panels with a picture, `s.picture` and the shape `picture`, may stay plain. We saw this with llvmpipe from Mesa 26.0.8. Other versions of Mesa were not tried. On an RTX 5060 the picture is there. Models from files are not affected.
 - Dialogue uses [Piper or eSpeak NG](#spoken-lines) instead of the macOS voice, and is off by default.
 - Swarms become ordinary triangles, up to 8 million in a scene. Cloth from `studio.cloth` needs the Mac, so [Standard](examples/standard.py) stops with a message here.
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with the standard, film and high presets and `--geometry auto` or `--geometry original`. Ray-traced lighting, the cinema and master presets, HDR and MetalFX are Metal only; high is the closest Linux setting.
