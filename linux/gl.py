@@ -8,6 +8,11 @@ Mesa llvmpipe and on NVIDIA, AMD or Intel GPUs through their EGL drivers.
 ASHEN_GL_BACKEND=x11 restores the X11 path. ASHEN_EGL_DEVICE picks an EGL device
 by index when a machine exposes several (0 by default).
 
+Under WSL2 the Windows GPU is behind Mesa's d3d12 driver. Mesa does not try that one
+by itself here and draws with llvmpipe. windows_gpu() asks for it once, and leaves
+everything as it was if it does not work. GALLIUM_DRIVER, LIBGL_ALWAYS_SOFTWARE or
+ASHEN_EGL_DEVICE in the environment keep the choice with you.
+
 On Google Colab and many GPU containers the NVIDIA EGL library is mounted but not
 registered with libglvnd, so EGL quietly falls back to llvmpipe. nvidia_egl_hint()
 spots that case and says how to register it (found by halthinks/ashen-engineX).
@@ -15,11 +20,14 @@ spots that case and says how to register it (found by halthinks/ashen-engineX).
 import functools
 import os
 from pathlib import Path
+import re
 import shutil
+import subprocess
+import sys
 
 import moderngl
 
-SOFTWARE = ("llvmpipe", "softpipe", "swiftshader", "lavapipe")
+SOFTWARE = ("llvmpipe", "softpipe", "swiftshader", "lavapipe", "microsoft basic render")
 _original = moderngl.create_standalone_context
 
 
@@ -36,8 +44,52 @@ def settings():
     return result
 
 
+# Lists what every EGL device offers with the driver in GALLIUM_DRIVER.
+PROBE = """
+import moderngl
+for index in range(8):
+    try:
+        context = moderngl.create_standalone_context(backend="egl", device_index=index)
+    except Exception:
+        continue
+    print(index, context.version_code, context.info["GL_RENDERER"], flush=True)
+"""
+
+
+@functools.cache
+def windows_gpu():
+    """The EGL device that draws on the Windows GPU, or None.
+
+    Asked in a process of its own, because a driver that was loaded once stays for the
+    whole process, also when it turns out to be of no use.
+    """
+    try:
+        found = subprocess.run([sys.executable, "-I", "-B", "-c", PROBE], env={**os.environ, "GALLIUM_DRIVER": "d3d12"},
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               text=True, errors="replace", timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in found.splitlines():
+        # A driver may print lines of its own. Studio needs OpenGL 4.1, which an old card may not have.
+        said = re.fullmatch(r"(\d+) (\d+) (D3D12.*)", line)
+        if said and int(said[2]) >= 410 and not describe({"GL_RENDERER": said[3]})[1]:
+            return said[1]
+    return None
+
+
+def use_windows_gpu():
+    """Under WSL2 let this process, and those it starts, draw on the Windows GPU if that works."""
+    if (not os.path.exists("/dev/dxg") or settings()["backend"] != "egl"
+            or any(os.environ.get(name) for name in ("GALLIUM_DRIVER", "LIBGL_ALWAYS_SOFTWARE", "ASHEN_EGL_DEVICE"))):
+        return
+    index = windows_gpu()
+    if index is not None:
+        os.environ.update(GALLIUM_DRIVER="d3d12", ASHEN_EGL_DEVICE=index)
+
+
 @functools.wraps(_original)
 def create_standalone_context(*args, **kwargs):
+    use_windows_gpu()
     for key, value in settings().items():
         kwargs.setdefault(key, value)
     egl = kwargs["backend"] == "egl"

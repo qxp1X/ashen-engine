@@ -50,6 +50,12 @@ Check `cloth.status` and `sculpting.status` in capabilities. Each solver builds 
 | `ASHEN_EGL_DEVICE=1` | Pick another EGL device when a machine exposes several |
 | `ASHEN_FFMPEG=/usr/bin/ffmpeg` | Use your own FFmpeg (it needs libx264, and libx265 for HEVC and small copies) |
 
+### The Windows GPU under WSL2
+
+Mesa reaches the Windows GPU through its d3d12 driver but does not try it by itself, so Ashen asks for it. `./run.sh doctor` then names a device such as `D3D12 (NVIDIA GeForce RTX 5060)`. If that driver does not work, llvmpipe draws on the CPU. Then update WSL (`wsl --update` in Windows) and the Windows GPU driver, and check that `libgl1-mesa-dri` or `mesa-dri-drivers` is installed.
+
+A GPU and llvmpipe do not draw exactly the same picture. Set `GALLIUM_DRIVER=llvmpipe` to stay on the CPU, for example to finish a film that was started there. When `GALLIUM_DRIVER`, `LIBGL_ALWAYS_SOFTWARE` or `ASHEN_EGL_DEVICE` is set, Ashen does not ask for the Windows GPU.
+
 ### NVIDIA GPUs on Google Colab and in containers
 
 Colab and many GPU containers mount NVIDIA's EGL library without registering it with libglvnd, so EGL quietly falls back to llvmpipe on the CPU. `./run.sh doctor` and the Bridge launcher print a hint when they see an NVIDIA GPU next to a software rasteriser. Run `sudo linux/register-nvidia-egl.sh` once to write `/usr/share/glvnd/egl_vendor.d/10_nvidia.json`, then check `./run.sh doctor` names the GPU. Thanks to [halthinks/ashen-engineX](https://github.com/halthinks/ashen-engineX) for finding this.
