@@ -255,5 +255,13 @@ class Movies(unittest.TestCase):
         self.assertIn("No movie at", error.getvalue())
 
 
+class Launcher(unittest.TestCase):
+    def test_the_command_reaches_the_tool(self):
+        import main
+        with patch.object(sys, "path", list(sys.path)), patch("flicker.main", return_value=1) as tool:
+            self.assertEqual(main.main(["flicker", "film.mp4", "--limit", "1"]), 1)
+        tool.assert_called_once_with(["film.mp4", "--limit", "1"])
+
+
 if __name__ == "__main__":
     unittest.main()

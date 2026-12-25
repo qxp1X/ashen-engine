@@ -3,18 +3,30 @@
 A thread takes the frames from a short queue and passes them to encode.write, so drawing and encoding
 overlap, and there is one place that starts FFmpeg, watches over it, checks its movie and publishes it.
 
+A Bridge flight normally saves every frame as a PNG and reads them all again for the movie.
+Under a MovieWriter Core's save_png fills the queue instead, and the movie gets the very pixels
+that the PNGs would hold. FFmpeg starts before the resource audit, which bars new processes, and
+the check of its movie after it.
+
 Every way out ends FFmpeg and its thread and leaves no part of a movie.
 
 Added 2026-12-25 by qxp1X, unofficial Linux work.
 """
 from contextlib import suppress
+from hashlib import sha256
 from queue import Empty, SimpleQueue
-from threading import Thread
-from time import monotonic
+import signal
+import sys
+from threading import Thread, current_thread, main_thread
+from time import monotonic, perf_counter
 
 import encode
 
 WAITING = 4  # finished frames held for FFmpeg, 6.2 MB each at 1080p, with the one it is reading
+
+
+class NotEncoded(RuntimeError):
+    """FFmpeg did not write the movie, so the take is not complete."""
 
 
 class Dropped(Exception):
@@ -129,3 +141,73 @@ class Feed:
             self.thread.join(2*encode.PATIENCE)
             if not self.thread.is_alive() and not self.error:
                 self.destination.unlink(missing_ok=True)
+
+
+class MovieWriter(Feed):
+    """Within the with block, module.save_png feeds FFmpeg. Its errors arrive as NotEncoded."""
+    def __init__(self, module, destination, fps, size, encoder):
+        super().__init__(destination, fps, size, encoder, waiting=WAITING)
+        self.module, self.original = module, module.save_png
+        self.hashes = []  # SHA-256 of the RGB bytes of each frame, rows from the top
+        self.finish_s = 0  # from the last frame to the movie in its place
+
+    def __enter__(self):
+        super().__enter__()
+        self.module.save_png = self.save
+        return self
+
+    def __exit__(self, *problem):
+        self.module.save_png = self.original
+        start = perf_counter()
+        super().__exit__(*problem)
+        self.finish_s = perf_counter() - start
+
+    def seen(self, rgb):
+        self.hashes.append(sha256(rgb).hexdigest())
+
+    def save(self, path, rgb):
+        """In place of Core's save_png. The path only names the frame."""
+        self.put(rgb)
+
+    def fail(self):
+        if isinstance(self.error, (OSError, RuntimeError, ValueError)):
+            raise NotEncoded(f"{self.error}\nThis take is incomplete. It has neither a movie nor PNGs.") from self.error
+        raise self.error
+
+
+class Stopped(BaseException):
+    """Ctrl-C, SIGTERM or a closed terminal while a movie is written."""
+
+
+class Stops:
+    """After listen(), Ctrl-C, SIGTERM and SIGHUP unwind the with blocks and end in one line instead of a traceback."""
+    def __init__(self):
+        self.before, self.last = {}, None
+
+    def listen(self):
+        if current_thread() is not main_thread():
+            return
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(number) != signal.SIG_IGN:  # as nohup and shells do for work in the background
+                self.before[number] = signal.signal(number, self.stop)
+
+    def stop(self, number, _):
+        # One press reaches this process once, but people press twice. Let the first one tidy up.
+        if self.last is None or monotonic() - self.last > 10:
+            self.last = monotonic()
+            raise Stopped(number)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, error, _):
+        stopped = kind is not None and issubclass(kind, Stopped)
+        for number, handler in self.before.items():
+            # The process ends now. A second press must not turn that into a traceback.
+            signal.signal(number, signal.SIG_IGN if stopped else handler)
+        if stopped:
+            try:
+                print("\nStopped. This take is incomplete.", file=sys.stderr, flush=True)
+            except OSError:  # the terminal is gone. Python would try again at its end and exit with 120
+                sys.stderr = None
+            raise SystemExit(128 + error.args[0]) from None
