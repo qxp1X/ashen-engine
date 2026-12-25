@@ -246,6 +246,151 @@ class Files(Bench):
         self.assertGreater(self.draw(self.stage(stl, name="wall.stl"))[48, 48].min(), 100)
 
 
+class Materials(Bench):
+    """What a material asks for beyond colours: done where it can be, and said where it is left out."""
+
+    def notes(self, glb, name="thing.glb"):
+        from studio import models
+        return models.take_in(self.file(glb, name))[1]["meta"]["notes"]
+
+    def pane(self, name, glass=None, picture=None, base=None, **material):
+        """A red wall in front of a blue one, as pictures of its left and its right half."""
+        pictures = {} if base is None else {"baseColorTexture": base}
+        g = self.covered(pbr={"baseColorFactor": [.9, .1, .1, 1]}, pictures=pictures, **material)
+        if glass is not None:
+            clear = {"transmissionFactor": glass}
+            if picture is not None:
+                clear["transmissionTexture"] = g.picture(picture)
+            g.root["materials"][0]["extensions"] = {"KHR_materials_transmission": clear}
+        s = self.stage(g, name=name+".glb")
+        s.add("box", "#0808e8", (0, 1.4, -1), (3, .1, 3), roughness=1, shadow=False)
+        look = self.draw(s, samples=4, subframes=4)[36:60]
+        return look[:, 26:40].mean((0, 1)), look[:, 56:70].mean((0, 1))
+
+    def test_only_what_its_picture_marks_is_glass(self):
+        half = np.zeros((64, 64, 3), "u1")
+        half[:, :32] = 255, 0, 90                         # red counts, and nothing else
+        solid, glass = self.pane("solid"), self.pane("glass", 1)
+        left, right = self.pane("half", 1, half)
+        self.assertGreater(np.abs(solid[0]-glass[0]).max(), 60)
+        np.testing.assert_allclose(left, glass[0], atol=6)
+        np.testing.assert_allclose(right, solid[1], atol=3)
+        half[:, :32, 0] = 128                             # half as much of it as the factor says
+        some, _ = self.pane("some", 1, half)
+        np.testing.assert_allclose(some, self.pane("evenly", 128/255)[0], atol=6)
+
+    def test_glass_and_the_opacity_of_a_colour(self):
+        """OPAQUE leaves out what the picture of the colours says of opacity, BLEND takes both, and a cut-out stays solid with a note."""
+        half = np.zeros((64, 64, 3), "u1")
+        half[:, :32] = 255
+        clear = np.dstack((flat(255, 255, 255, size=64), np.zeros((64, 64), "u1")))
+        glass, solid = self.pane("glass", 1, half)
+        for name, more in (("opaque", dict(alphaMode="OPAQUE")), ("holes", dict(alphaMode="MASK"))):
+            left, right = self.pane(name, 1, half, clear if name == "opaque" else None, **more)
+            np.testing.assert_allclose(right, solid, atol=3)
+            np.testing.assert_allclose(left, glass if name == "opaque" else self.pane("solid")[0], atol=6)
+        _, right = self.pane("blend", 1, half, clear, alphaMode="BLEND")
+        self.assertGreater(right[2], right[0]+60)         # nothing of the wall is there
+        g = self.covered(alphaMode="MASK", extensions={"KHR_materials_transmission": {"transmissionFactor": 1}})
+        self.assertIn("cut out and glass at once", self.notes(g, "both.glb")[0])
+
+    def test_a_glass_picture_and_what_the_user_sets(self):
+        from studio import models
+        g = self.covered()
+        g.root["materials"][0]["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 1, "transmissionTexture": g.picture(quarters())}}
+        g.root["textures"][0]["sampler"] = g.add("samplers", wrapS=33071, wrapT=33648, magFilter=9728)
+        file = self.file(g)
+        name, saved = models.take_in(file)
+        self.assertEqual(saved["paints"][0]["samplers"][0], (33071, 33648, 0, 9728))
+        paint = next(iter(models.load(name).meshes.values())).paint
+        self.assertEqual((paint.veil, paint.pictures[0].shape), (2, (64, 64, 4)))
+        self.assertEqual(saved["report"]["pictures"], {"Wall": {"glass": "picture 1"}})
+        _, saved = models.take_in(file, {"materials": {"Wall": {"see_through": 0}}})
+        self.assertEqual((saved["paints"][0]["pictures"][0], saved["paints"][0]["numbers"][3], saved["paints"][0]["numbers"][11]), (None, 1, 0))
+
+    def test_every_extension_without_effect_is_named(self):
+        names = "clearcoat", "sheen", "iridescence", "anisotropy", "specular", "ior", "volume", "diffuse_transmission", "dispersion", "made_up"
+        for k, name in enumerate(names):
+            name = "KHR_materials_"+name
+            for needed in (False, True):
+                g = self.covered(extensions={name: {"x": 1}})
+                if needed:
+                    g.root["extensionsRequired"] = [name]
+                notes = self.notes(g, f"e{k}{int(needed)}.glb")
+                with self.subTest(name, needed=needed):
+                    self.assertEqual(len(notes), 1+needed, notes)
+                    self.assertRegex(notes[0], "^Wall: (drawn without its |Ashen does not know its "+name+")")
+                    if needed:
+                        self.assertIn("must not be shown without "+name, notes[1])
+        g = self.covered(extensions={"KHR_materials_emissive_strength": {"emissiveStrength": 2}, "KHR_materials_unlit": {}})
+        g.root["extensionsRequired"] = ["KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_texture_transform"]
+        self.assertEqual(self.notes(g, "shown.glb"), [])
+        g = self.covered(extensions={"MAKER_"+"x"*500+str(k): {} for k in range(5000)})
+        self.assertLess(len(" ".join(self.notes(g, "many.glb"))), 500)
+
+    def test_bumps_lie_the_way_the_tangents_say(self):
+        """The fourth number of a tangent says whether up in the picture is up on the shape. Agreeing with the places of the
+        picture changes nothing, also where those are mirrored."""
+        def light(name, tangent=None, mirror=False, some=False, **own):
+            from studio import models
+            g = self.covered(pictures={"normalTexture": flat(128, 215, 205, size=16)})
+            has = g.root["meshes"][0]["primitives"][0]["attributes"]
+            if mirror:
+                has["TEXCOORD_0"] = g.rows(np.array(wall()[2])*(-1, 1))
+            if tangent is not None:
+                rows = np.tile(np.array(tangent, "f4"), (4, 1))
+                if some:                                   # one of its two triangles
+                    has["TANGENT"] = g.rows(rows)
+                    p, n, uv, _ = wall()
+                    g.root["meshes"][0]["primitives"].append(dict(g.root["meshes"][0]["primitives"][0], attributes=dict(has, TANGENT=g.rows(rows*(1, 1, 1, -1)))))
+                else:
+                    has["TANGENT"] = g.rows(rows)
+            name, saved = models.take_in(self.file(g, name+".glb"), {"materials": {"Wall": own}} if own else None)
+            s = self.stage(sun=(0, -1, 1))
+            s.model(name)
+            return self.draw(s)[40:60, 40:60].mean(), saved["meta"]["notes"]
+        plain, _ = light("none")
+        turned, _ = light("directx", normals="directx")
+        self.assertGreater(plain, turned+40)
+        for name, tangent, mirror, want in (("agrees", (1, 0, 0, 1), False, plain), ("over", (1, 0, 0, -1), False, turned), ("mirrored", (-1, 0, 0, -1), True, plain),
+                                            ("mirrored_over", (-1, 0, 0, 1), True, turned), ("none_at_all", (0, 0, 0, 0), False, plain), ("nowhere", (float("nan"),)*4, False, plain)):
+            with self.subTest(name):
+                got, notes = light(name, tangent, mirror)
+                self.assertAlmostEqual(got, want, delta=1)
+                self.assertEqual(notes, [])
+        self.assertAlmostEqual(light("own", (1, 0, 0, -1), normals="opengl")[0], plain, delta=1)
+        for name, more in (("across", dict(tangent=(-1, 0, 0, 1))), ("mixed", dict(tangent=(1, 0, 0, 1), some=True))):
+            with self.subTest(name):
+                self.assertRegex(light(name, **more)[1][0], "bumps were made for other directions")
+
+    def test_a_shell_turned_inside_out_is_told_and_can_go(self):
+        """The outline of a drawn figure: a black ball turned inside out round a white one."""
+        from studio import models
+        def figure(shell, **black):
+            g = self.covered(pbr={"baseColorFactor": [.8, .8, .8, 1]})
+            p, n, uv, tri = ball(24, .9)
+            g.root["nodes"][0]["mesh"] = g.mesh(p, n, uv, tri, 0)
+            if shell:
+                g.add("materials", name="Outline", pbrMetallicRoughness=dict(baseColorFactor=[0, 0, 0, 1], metallicFactor=0), **black)
+                p, n, uv, tri = ball(24, .95)
+                g.node(mesh=g.mesh(p, -n, uv, tri[:, ::-1], 1))
+            return g
+        middle = lambda name: self.draw(self.named(name))[44:52, 44:52].mean()
+        alone, _ = models.take_in(self.file(figure(False), "alone.glb"))
+        file = self.file(figure(True), "outlined.glb")
+        name, saved = models.take_in(file)
+        self.assertRegex(" ".join(saved["meta"]["notes"]), "^Outline: a closed shape turned inside out")
+        self.assertLess(middle(name), middle(alone)-60)
+        name, _ = models.take_in(file, {"materials": {"Outline": {"see_through": 1}}})
+        self.assertAlmostEqual(middle(name), middle(alone), delta=3)
+        self.assertEqual(self.notes(figure(True, doubleSided=True), "both.glb"), [])
+
+    def named(self, name):
+        s = self.stage()
+        s.model(name)
+        return s
+
+
 CORNERS, POINTS = [0, 1, 2, -4], [-1, 0, 0, 1, 0, 0, 1, 2, 0, -1, 2, 0]
 
 

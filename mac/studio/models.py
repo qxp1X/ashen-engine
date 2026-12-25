@@ -140,7 +140,7 @@ def take_in(path, change=None, height=None, name=None):
 
     # Refresh glTF materials on the next source import. Saved names still work
     # without the original file and other formats keep their cache entries.
-    reader = (8 if LOCAL_IMPORT else 9) if path.suffix.lower() in (".gltf", ".glb") else 1
+    reader = (10 if LOCAL_IMPORT else 11) if path.suffix.lower() in (".gltf", ".glb") else 1
     mark = stamp(path)
     if name is None:
         base = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:36] or "model"
@@ -217,7 +217,7 @@ def take_in(path, change=None, height=None, name=None):
 def covered(here, k, q, tile, shared):
     """Pack and keep the pictures of one paint, each as soon as it is made."""
     mask = LOCAL_IMPORT and q["clear"] == "holes"
-    maps, numbers = paint.pack(q, tile, raw_mask=mask, raw_blend=LOCAL_IMPORT and q["clear"] == "blend", done=lambda word, a: paint.written(here, k, word, a, shared))
+    maps, numbers = paint.pack(q, tile, raw_mask=mask, raw_blend=LOCAL_IMPORT and q["clear"] == "blend", exact=LOCAL_IMPORT, done=lambda word, a: paint.written(here, k, word, a, shared))
     saved = paint.store(here, k, maps, numbers, samplers=q.get("samplers"))
     if mask:
         # Test after texture filtering and vertex alpha interpolation.
