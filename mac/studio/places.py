@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+from time import monotonic, sleep
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps
@@ -28,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HOME, SHIPPED = ROOT/"takes/places", ROOT/"examples/places"
 MOST = 3000 if MAC else 2000                      # pixels along the longer side that are kept
 VIEW = ("horizon", "fov", "eye", "floor", "ceiling", "far", "backdrop", "water", "flow", "camera")
+WAIT = 600                                        # seconds until who waits for the layers of a place is told so
 THING = ("outline", "mask", "exact", "add", "cut", "foot", "away", "on", "ahead", "round", "relief", "does", "by", "loose", "eyes", "head", "halo", "joints", "face", "name")
 INK = ("#ff5a5f", "#ffd166", "#4dd599", "#4cc9f0", "#c77dff", "#ff9f1c", "#a0e426", "#ff70a6", "#72ddf7", "#f4f1de")
 
@@ -309,17 +311,24 @@ def ready(here):
     """The layers of a place as meshes, painted first where that was not done yet. One process at a time paints those of a place and nobody reads
     them meanwhile, so whoever waits finds them done. That takes seconds, so the lock is one of its own: on the picture, which never changes once
     it is there. alone() and trial() are let go before it is asked for, and neither is asked for under it. It goes with a process that fails or
-    is killed, and what that left half painted counts for nothing. This is not in place.py, as a change to that file has every place painted again."""
+    is killed, and what that left half painted counts for nothing. This is not in place.py, as a change to that file has every place painted again.
+    Who waits for WAIT seconds is told so, as a process can hang."""
     import fcntl, os
     here = Path(here); lock = os.open(here/"picture.png", os.O_RDONLY | os.O_NOFOLLOW); how = fcntl.LOCK_SH; built = here/"built.json"
     def done(key):
         try: return json.loads(built.read_text()).get("from") == key and (here/"built.npz").is_file()
         except (OSError, ValueError): return False
+    def ask():
+        late = monotonic()+WAIT
+        while True:
+            try: fcntl.flock(lock, how | fcntl.LOCK_NB); return
+            except BlockingIOError:
+                if monotonic() > late: raise Problem("place", f"Another process has kept the place {here.name} busy for {WAIT/60:.0f} minutes. Wait until the film or picture it makes is done, or end that process, and try again") from None
+            except OSError: return                                      # a disk without locks
+            sleep(.05)
     try:
         while True:
-            try: fcntl.flock(lock, how)
-            except OSError: pass                                        # a disk without locks
-            reading = json.loads((here/"reading.json").read_text()); key = stamp(reading)
+            ask(); reading = json.loads((here/"reading.json").read_text()); key = stamp(reading)
             if not done(key):
                 if how == fcntl.LOCK_SH: how = fcntl.LOCK_EX; continue  # another may be painting it: wait, and look again
                 built.unlink(missing_ok=True)                           # from here on what lies there is neither the old nor the new

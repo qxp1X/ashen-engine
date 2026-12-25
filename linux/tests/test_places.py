@@ -323,12 +323,13 @@ class Places(Bench):
             for name in {[s for s in stops if s != "waits"]!r}:
                 whose = places.Place if name.startswith("Place.") else places
                 setattr(whose, name.split(".")[-1], stopping(name, getattr(whose, name.split(".")[-1])))
-            def waits(lock, how, usual=fcntl.flock):
-                try: return usual(lock, how | fcntl.LOCK_NB)
+            told = set()
+            def waits(lock, how, usual=fcntl.flock):                            # some wait in the call and some ask again and again
+                try: usual(lock, how | fcntl.LOCK_NB); told.discard(lock); return
                 except BlockingIOError:
+                    if lock not in told: told.add(lock); print("waits", flush=True)
                     if how & fcntl.LOCK_NB: raise
-                print("waits", flush=True)
-                usual(lock, how)
+                usual(lock, how); told.discard(lock)
             if {"waits" in stops}: fcntl.flock = waits
             bring = lambda picture, **q: agent.run("bring", dict(picture=str(picture), **q), backend=OpenGLStudio(), local=True)
             {call}
@@ -491,6 +492,27 @@ class Places(Bench):
         self.until(late, "Place.build")
         self.go(late)
         self.until(late, "done")
+
+    def test_a_painter_that_hangs_is_waited_for_so_long_and_no_longer(self):
+        """Both who wants to read the layers and who has to paint them. What is there stays."""
+        import fcntl
+        from studio import places
+        from studio.schema import Problem
+        self.bring()
+        here = self.folder/"places/view"
+        had = {p.name: p.read_bytes() for p in here.iterdir()}
+        for painted in (True, False):
+            other = os.open(here/"picture.png", os.O_RDONLY)
+            self.addCleanup(os.close, other)
+            fcntl.flock(other, fcntl.LOCK_EX if painted else fcntl.LOCK_SH)
+            with self.subTest(painted=painted), patch.object(places, "WAIT", .2), patch.object(places, "stamp", places.stamp if painted else lambda _: "changed"):
+                with self.assertRaisesRegex(Problem, "Another process has kept the place view busy for .* end that process, and try again"):
+                    places.ready(here)
+            fcntl.flock(other, fcntl.LOCK_UN)
+            self.assertTrue(self.free("view"))
+        self.assertEqual({p.name: p.read_bytes() for p in here.iterdir()}, had)
+        with patch.object(fcntl, "flock", side_effect=OSError(38, "no locks on this disk")):
+            places.ready(here)
 
     def test_a_painter_that_is_killed_leaves_no_lock_and_nothing_that_counts(self):
         self.bring()
