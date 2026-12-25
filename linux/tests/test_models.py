@@ -663,6 +663,23 @@ class Hostile(Bench):
                     self.assertEqual([use for _, use, _ in meta["lost"]], ["base"])
         self.assertFalse([p for p in opened if p.name.startswith("secret")])
 
+    def test_a_large_picture_is_measured_before_it_is_opened(self):
+        """A JPEG opens at a part of its size. Any other kind is left out with a note."""
+        from studio import paint
+        with patch.object(paint, "WHOLE", 100*100):
+            for side, opened in ((100, 100), (110, 55), (390, 98), (3000, None)):
+                for kind in ("JPEG", "PNG"):
+                    out, notes = BytesIO(), []
+                    Image.new("L", (side, side), 90).save(out, kind)
+                    got = paint.pixels(out.getvalue(), notes, "wide")
+                    want = opened if kind == "JPEG" or side <= 100 else None
+                    with self.subTest(side=side, kind=kind):
+                        self.assertEqual(got is None, want is None, notes)
+                        if want is None:
+                            self.assertIn("too many to open", notes[0])
+                        else:
+                            self.assertEqual((got.shape[:2], notes), ((want, want), []))
+
     def test_an_fbx_or_obj_file_gets_no_picture_from_elsewhere(self):
         (self.folder/"private").mkdir()
         (self.folder/"private/me.png").write_bytes(png(quarters()))

@@ -1045,6 +1045,7 @@ void main() {
 // Only a program for pictures holds this section and the five after it, where a line with a plus
 // and the name stands. The last two are only for a model from a file. Every other program is
 // what it was without them.
+// Added 2026-12-25 by qxp1X, unofficial Linux work. It says so here, as the first lines go into every program.
 uniform int firstVertex; // where in the buffer this draw starts
 flat out int vFacet;
 

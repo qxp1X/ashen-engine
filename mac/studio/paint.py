@@ -102,8 +102,9 @@ def pixels(source, notes, name):
     """A picture as rows of 8-bit L, RGB or RGBA, or None."""
     try:
         with Image.open(BytesIO(source) if isinstance(source, bytes) else source, formats=OPENS) as im:
-            if im.size[0]*im.size[1] > WHOLE:               # its header says so. A JPEG can be opened at a part of its size
-                im.draft(None, (MOST, MOST))
+            if im.size[0]*im.size[1] > WHOLE:               # its header says so. A JPEG can be opened at a half, a quarter or an eighth
+                part = next((k for k in (2, 4) if im.size[0]*im.size[1] <= WHOLE*k*k), 8)
+                im.draft(None, (im.size[0]//part, im.size[1]//part))
             if im.size[0]*im.size[1] > WHOLE:
                 notes.append(f"{name} has {im.size[0]:,} by {im.size[1]:,} pixels, too many to open. Save it smaller")
                 return None
