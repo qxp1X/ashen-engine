@@ -202,8 +202,10 @@ vec3 onScreen(vec3 y) {
 // Generated characters store local millimetres or iris coordinates in finish.xy.
 // Translated from figureSurface in mac/metal/Core.metal. The surface keeps its
 // finished base colour in albedo for the light that arrives from all around.
+// along is the way a hair runs. Only part 11, the hair of a sculpture, uses it.
+// Part 11 and the vertex stage of a hair: added 2026-12-25 by qxp1X, unofficial Linux work.
 vec3 figureSurface(inout vec3 albedo, vec3 finish, vec3 n, vec3 v, vec3 light,
-                   float lit, vec3 sun, float spread) {
+                   float lit, vec3 sun, float spread, vec3 along) {
     int part = int(round(-finish.z));
     vec2 uv = finish.xy;
     float rim = pow(1.0 - saturate(dot(n, v)), 3.0);
@@ -268,6 +270,16 @@ vec3 figureSurface(inout vec3 albedo, vec3 finish, vec3 n, vec3 v, vec3 light,
         spec *= .26;
     } else if (part == 7) {
         spec = vec3(0.0);
+    } else if (part == 11) {
+        // A thin round fibre: it is bright where light crosses it, whichever way it faces. The first shine has
+        // the colour of the light and sits a little towards the root, the second that of the hair, towards the tip.
+        float tl = dot(along, light), th = dot(along, h);
+        float across = sqrt(max(0.0, 1.0 - tl * tl)), one = th + .06, two = th - .09;
+        float shone = .35 + .65 * saturate(.5 + .5 * nl);
+        diffuse = vec3(.62 * across * shone);
+        spec = shone * across * (.045 * exp(-one * one * 90.0) + .55 * base * exp(-two * two * 26.0));
+        albedo = base;
+        return lit * sun * (base * diffuse + spec) + base * .10 * rim * sun;
     }
     albedo = base;
     return lit * sun * (base * diffuse + spec * saturate(3.0 * nl)) + extra;
@@ -624,6 +636,15 @@ centroid out vec4 vLightClip;
 void main() {
     vec3 at = point, facing = normal, tint = albedo;
     float glow = emission;
+    if (finish.z < -10.5 && finish.z > -11.5) {
+        // A hair is a flat ribbon with its direction for a normal and half its width in finish.y. The light sees it as it
+        // lies. For the eye it turns, and from afar it is at least a part of a pixel wide, a line and not a row of dots.
+        vec3 side = normalize(cross(normal, abs(normal.z) < .95 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0)));
+        at -= side * finish.y;
+        float deep = dot(vec4(at, 1.0), vec4(view.camera[0].w, view.camera[1].w, view.camera[2].w, view.camera[3].w));
+        float pixel = 2.0 * abs(deep) / (length(vec3(view.camera[0].y, view.camera[1].y, view.camera[2].y)) * view.viewportAndFlags.y);
+        at += normalize(cross(normal, view.eyeAndPlane.xyz - at)) * finish.y * clamp(.35 * pixel / max(abs(finish.y), 1e-7), 1.0, 2.6);
+    }
     {
         // Attributes are read-only. Give a hook copies under the same names.
         vec3 normal = facing, albedo = tint;
@@ -703,12 +724,12 @@ struct CoreIn {
 void main() {
     CoreIn fragIn = CoreIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.z, gl_FragCoord.w),
                            vWorldPoint, vNormal, vAlbedo, vFinish, vReflection, vEmission, vTag, vLightClip, vLocal);
-    bool figure = vFinish.z < 0.0;
+    bool figure = vFinish.z < 0.0, strand = vFinish.z < -10.5 && vFinish.z > -11.5;
     vec4 lightClip = vLightClip;
     if (figure) {
         // An offset along the sculpted normal reduces self-shadow speckle on
         // features whose thickness is close to a single shadow-map texel.
-        lightClip += view.sunMatrix * vec4(normalize(vNormal) * .0013, 0.0);
+        lightClip += view.sunMatrix * vec4(strand ? view.directionAndPower.xyz * .004 : normalize(vNormal) * .0013, 0.0);
         lightClip.z -= .0014 * 2.0 / sunDeep();
     }
 #if ASHEN_PAINT
@@ -747,6 +768,8 @@ void main() {
     vec3 n = normalize(vNormal);
     vec3 eyeVector = view.eyeAndPlane.xyz - p;
     vec3 v = normalize(eyeVector);
+    vec3 along = n;
+    if (strand) n = normalize(v - along * dot(along, v) + n * 1e-4);
     bool smoke = vFinish.z > 1.5;
     if (smoke) {
         // Resolve overlapping puffs by stochastic coverage. Stable screen
@@ -869,7 +892,7 @@ void main() {
     vec3 sheen = mirrored * around * share_;
 #endif
     if (figure) {
-        direct = figureSurface(base, vFinish, n, v, light, lit, emitter.energy, spread);
+        direct = figureSurface(base, vFinish, n, v, light, lit, emitter.energy, spread, along);
         ambient = view.sunlightAndAmbient.w * sky * base * crease;
         sheen = vec3(0.0);
     }

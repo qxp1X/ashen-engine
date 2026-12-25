@@ -1,9 +1,9 @@
 """Connect headless OpenGL and FFmpeg to the shared Studio shot loop. quality.py holds the settings.
 
 Modified 2026-12-24 by qxp1X, unofficial Linux work: export.py settles the movie encoder.
-Modified 2026-12-25 by qxp1X, unofficial Linux work: it draws models from files, and the lens can
-follow a subject, see focus.py. The guide names films from pictures. help.py answers questions and
-advice.py adds the next step to errors.
+Modified 2026-12-25 by qxp1X, unofficial Linux work: it draws models from files, sculptures are made here too,
+and the lens can follow a subject, see focus.py. The guide names films from pictures. help.py answers questions
+and advice.py adds the next step to errors.
 """
 from ashen_core.renderer import Renderer
 from encode import stream
@@ -17,7 +17,7 @@ from .schema import CAMERA
 
 class OpenGLStudio(Export, HeadlessStudio):
     name = "ashen-opengl"
-    codecs, options, films, models = CODECS, {**OPTIONS, "subject": CAMERA["subject"]}, True, True
+    codecs, options, films, models, sculpts = CODECS, {**OPTIONS, "subject": CAMERA["subject"]}, True, True, True
     custom = "Use ./run.sh shot FILE.py for trusted Python geometry and GLSL hooks. See LINUX.md."
 
     def __init__(self):
