@@ -2,9 +2,12 @@
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import weakref
 from unittest.mock import patch
@@ -67,7 +70,6 @@ class InterruptedMovies(Fresh):
 
         # Bound the old deadlock where FFmpeg waited for stdin while
         # the parent waited for the end of its diagnostics.
-        import signal
         def timeout(*_):
             raise TimeoutError("join stalled")
         previous = signal.signal(signal.SIGALRM, timeout)
@@ -137,6 +139,109 @@ sys.exit(1)
                     patch.object(subprocess, "Popen", stopped), self.assertRaisesRegex(RuntimeError, "No space left on device$"):
                 make(self.folder / name)
             self.assertFalse((self.folder / name).exists())
+
+
+class DrawingAhead(Fresh):
+    """Studio draws the next frame while FFmpeg takes the last one."""
+
+    def ffmpeg(self, first):
+        """The real FFmpeg, which does something `first`. It takes frames that no pipe can hold."""
+        real = encode.command
+        return patch.object(encode, "command", lambda *args: [sys.executable, "-I", "-c", first + "; os.execv(sys.argv[1], sys.argv[1:])", *real(*args)])
+
+    def test_the_next_frame_is_drawn_while_ffmpeg_waits(self):
+        drawn = self.folder / "drawn"
+        wait = f"import os, sys, time; end = time.time()+20\nwhile not os.path.exists({str(drawn)!r}):\n    time.sleep(.01)\n    if time.time() > end: sys.exit('the second frame was not drawn')\n1"
+        frames = list(moving())
+        def draw(t):
+            if t:
+                drawn.touch()
+            return lambda: frames[round(t*FPS)]
+        with self.ffmpeg(wait):
+            encode.stream(self.folder / "film.mp4", draw, 3, FPS, WIDTH, HEIGHT)
+
+    def test_the_movie_is_the_same_and_drawn_on_the_calling_thread(self):
+        frames, threads = list(moving()), set()
+        def draw(t):
+            threads.add(threading.get_ident())
+            def pixels():
+                threads.add(threading.get_ident())
+                return frames[round(t*FPS)]
+            return pixels
+        real = encode.command
+        def one_thread(*args):                                  # with more, libx264 makes another file each time
+            return [*(told := real(*args))[:-1], "-threads", "1", told[-1]]
+        for count, name, codec in ((1, "one.mp4", {}), (2, "two.mp4", {}), (FRAMES, "h264.mp4", {}), (FRAMES, "hevc.mp4", {"hevc": True}), (9, "prores.mov", {})):
+            with self.subTest(name), patch.object(encode, "command", one_thread):
+                encode.stream(self.folder / name, draw, count, FPS, WIDTH, HEIGHT, **codec)
+                plain = encode.write(self.folder / f"plain-{name}", frames[:count], FPS, WIDTH, HEIGHT, "hevc" if codec else "prores" if name.endswith("mov") else "h264")
+                self.assertEqual((self.folder / name).read_bytes(), plain.read_bytes())
+        self.assertEqual(threads, {threading.get_ident()})
+
+    def test_two_frames_in_memory(self):
+        alive = []
+        def draw(t):
+            def pixels():
+                self.assertLessEqual(sum(one() is not None for one in alive), 2)
+                image = np.full((HEIGHT, WIDTH, 3), round(t*FPS), np.uint8)
+                alive.append(weakref.ref(image))
+                return image
+            return pixels
+        encode.stream(self.folder / "film.mp4", draw, FRAMES, FPS, WIDTH, HEIGHT)
+
+    def test_errors_of_both_sides(self):
+        frames = list(moving())
+        def broken(t):
+            if t:
+                raise BrokenPipeError("draw interrupted")
+            return lambda: frames[0]
+        stuck = "import time; time.sleep(15)"
+        for first in ("import os, sys", stuck):                 # FFmpeg reads, or never does
+            with self.subTest(first), self.ffmpeg(first), self.assertRaisesRegex(BrokenPipeError, "draw interrupted"):
+                encode.stream(self.folder / "film.mp4", broken, 9, FPS, WIDTH, HEIGHT)
+        for count in (1, 2, FRAMES):
+            for first, words in (("sys.exit(3)", "stopped accepting frames early"), ("sys.exit('No space left on device')", "No space left on device")):
+                with self.subTest(first, count=count), self.ffmpeg("import os, sys; " + first), self.assertRaisesRegex(RuntimeError, words):
+                    encode.stream(self.folder / "film.mp4", lambda t: lambda: frames[round(t*FPS)], count, FPS, WIDTH, HEIGHT)
+        self.assertEqual([p.name for p in self.folder.iterdir() if "film" in p.name or "movie" in p.name], [])
+
+    def test_an_interrupt_ends_ffmpeg_too(self):
+        """Sent to the program alone, while it draws and while it waits for an FFmpeg that takes nothing."""
+        code = """
+import signal, sys, time
+import numpy as np
+signal.signal(signal.SIGINT, signal.default_int_handler)
+sys.path[:0] = sys.argv[3:]
+import encode
+from pathlib import Path
+folder, slow = Path(sys.argv[1]), sys.argv[2] == "drawing"
+encode.BIN = folder / "linux-bin"
+if not slow:
+    encode.command = lambda *_: [sys.executable, "-I", "-c", "import time; time.sleep(15)", str(folder)]
+def draw(t):
+    if t:
+        print("second", flush=True)
+        time.sleep(30*slow)
+    return lambda: np.zeros((180, 320, 3), np.uint8)
+encode.stream(folder / "film.mp4", draw, 99, 12, 320, 180)
+"""
+        for name in ("drawing", "waiting"):
+            with self.subTest(name):
+                folder = self.folder / name
+                folder.mkdir()
+                with subprocess.Popen([sys.executable, "-I", "-B", "-c", code, str(folder), name, str(ROOT / "linux"), str(ROOT / "mac")],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+                    try:
+                        self.assertEqual(child.stdout.readline(), "second\n")
+                        time.sleep(.3)
+                        child.send_signal(signal.SIGINT)
+                        errors = child.communicate(timeout=20)[1]
+                    finally:
+                        child.kill()
+                self.assertIn("KeyboardInterrupt", errors.splitlines()[-1])
+                self.assertEqual([p.name for p in folder.iterdir() if p.name != "linux-bin"], [])
+                left = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=True).stdout
+                self.assertNotIn(str(folder), left)
 
 
 class FilmFades(unittest.TestCase):

@@ -6,6 +6,7 @@ two seconds and about 26 Mbps at 1080p30. FFmpeg comes from ASHEN_FFMPEG, the
 pinned imageio-ffmpeg build installed by ./run.sh, or the system PATH.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 from functools import cache
 import json
@@ -118,8 +119,12 @@ def _verify(path, count, fps, width, height, codec):
         raise RuntimeError(f"Expected {width}x{height} {codec} video, got {dimensions} {encoded}.")
 
 
-def write(destination, frames, fps, width, height, codec="h264"):
-    """Encode an iterable of top-down RGB8 frames and atomically publish the file."""
+def write(destination, frames, fps, width, height, codec="h264", *, ahead=False):
+    """Encode an iterable of top-down RGB8 frames and atomically publish the file.
+
+    With `ahead` the next frame is asked for while FFmpeg takes the last one, which
+    keeps two frames in memory. Nobody may change a frame that was handed over.
+    """
     destination = Path(destination)
     if os.path.lexists(destination):
         raise FileExistsError(f"Keeping existing movie at {destination}.")
@@ -131,23 +136,37 @@ def write(destination, frames, fps, width, height, codec="h264"):
         # FFmpeg can fill a stderr pipe while we are blocked writing video.
         # On a full disk only memory still has room for the reason.
         with open(os.memfd_create("errors"), "w+b") as errors, subprocess.Popen(
-                args, stdin=subprocess.PIPE, stderr=errors) as process:
+                args, stdin=subprocess.PIPE, stderr=errors) as process, ThreadPoolExecutor(1) as beside:
             count = 0
             broken = False
+            taken = None
+
+            def take(rgb):
+                nonlocal broken
+                try:
+                    # BufferedWriter accepts the contiguous RGB buffer directly.
+                    process.stdin.write(rgb)
+                except BrokenPipeError:
+                    broken = True
+
             try:
                 for rgb in frames:
                     rgb = np.ascontiguousarray(rgb)
                     if rgb.shape != (height, width, 3) or rgb.dtype != np.uint8:
                         raise ValueError("Expected RGB8 frames at the requested dimensions")
                     # A BrokenPipeError from the frame source is a draw failure.
-                    try:
-                        # BufferedWriter accepts the contiguous RGB buffer directly.
-                        process.stdin.write(rgb)
-                    except BrokenPipeError:
-                        broken = True
+                    if ahead:
+                        if taken:
+                            taken.result()
+                        taken = beside.submit(take, rgb)
+                    else:
+                        take(rgb)
+                    if broken:
                         break
                     del rgb  # Release before requesting the next draw.
                     count += 1
+                if taken:
+                    taken.result()
             except BaseException:
                 process.kill()
                 raise
@@ -168,11 +187,14 @@ def write(destination, frames, fps, width, height, codec="h264"):
 
 
 def stream(path, draw, frames, fps, width, height, *, hdr=False, hevc=False):
-    """Draw and encode the frames of a Studio render. The same call as in mac/encode.py."""
+    """Draw and encode the frames of a Studio render. The same call as in mac/encode.py.
+
+    All drawing stays on the calling thread, where OpenGL has its context.
+    """
     if hdr:
         raise ValueError("The OpenGL backend exports SDR only")
     codec = "prores" if path.suffix == ".mov" else "hevc" if hevc else "h264"
-    write(path, (draw(index / fps)() for index in range(frames)), fps, width, height, codec)
+    write(path, (draw(index / fps)() for index in range(frames)), fps, width, height, codec, ahead=True)
 
 
 def _plain(path: Path) -> bool:
