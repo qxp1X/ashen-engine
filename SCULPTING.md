@@ -4,6 +4,8 @@
 
 Say what a thing is made of and Ashen builds it solid: a person with skin, hair and clothes, a dragon, a bear with fur, a robot, a cup. Then it stands, walks, waves or flies. A sculpture is a short JSON document of named parts and strokes. No other model, scan or download is used.
 
+Modified 2026-12-25 by qxp1X, unofficial Linux work: this line. Sculpting works on Linux too, with [a C++ compiler and coarser meshes](LINUX.md#cloth-sculptures-and-hair). Matching a picture by itself needs a Mac. Points you mark work on both.
+
 ## One command, repeated
 
 ```bash

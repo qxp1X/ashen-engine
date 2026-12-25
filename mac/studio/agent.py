@@ -1,6 +1,7 @@
 """Local CLI and MCP tools share one operation table and error format.
 
-Modified 2026-12-25 by qxp1X, unofficial Linux work: a backend can sculpt, and pictures to match come from the command line."""
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a backend can sculpt, answer questions itself and
+add the next step to an error, and pictures to match or to bring to life come from the command line."""
 import argparse
 import base64
 from hashlib import sha256
@@ -200,6 +201,13 @@ def own_likeness(params):
             raise Problem(f"set.match.{key}.picture", "Add pictures on the command line with ./run.sh agent sculpt NAME --set, then go on with the sculpture it saves")
 
 
+def own_picture(name):
+    """And for a picture that becomes a figure or a place: over the wire it is one that was brought in here."""
+    from . import figures, places
+    if name not in (*figures.names(), *places.names()):
+        raise Problem("picture", "Bring pictures in on the command line with ./run.sh agent bring PICTURE, then use the name they get")
+
+
 def merge(data, patch):
     if not isinstance(patch, dict):
         return patch
@@ -277,11 +285,13 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
             if not getattr(backend, "models", False):
                 raise Problem("action", "This backend does not draw imported models or pictures")
             from . import models
-            if not what or not (what.lower().endswith(models.KINDS) or what in models.names()):
-                raise Problem("model", "Give a supported 3D model file or a saved model name. Picture reconstruction needs a Mac")
-            if not local and (not re.fullmatch(models.NAME, what) or params.get("set") or params.get("height")):
+            model = "model" in params or what and (what.lower().endswith(models.KINDS) or what in models.names())
+            if not getattr(backend, "pictures", False) and not model:
+                raise Problem("model", "Give a supported 3D model file or a saved model name. This backend draws no figures and places made of a picture")
+            if not local and model and (not re.fullmatch(models.NAME, what) or params.get("set") or params.get("height")):
                 raise Problem("model", "Import or change files with ./run.sh agent bring, then use the saved model name")
-        elif what and Path(what).expanduser().is_dir():
+            if not local and not model and what: own_picture(what)
+        if what and (local or not backend) and Path(what).expanduser().is_dir():
             from . import sides
             if params.get("kind") == "person" or not (Path(what).expanduser()/"film.json").is_file() and sides.given(Path(what).expanduser()):
                 from .figures import advance
@@ -368,7 +378,7 @@ def run(action, params, script=None, *, local=False, film=None, backend=None, wa
     return out
 
 
-def failure(exc):
+def failure(exc, backend=None):
     result = {"error": type(exc).__name__, "path": getattr(exc, "path", "$"), "message": str(exc)[:3000]}
     for frame in reversed(traceback.extract_tb(exc.__traceback__)):
         if frame.filename.endswith(".py") and Path(frame.filename).parent != Path(__file__).parent:
@@ -378,7 +388,7 @@ def failure(exc):
                 if used and used[1] in methods() and isinstance(exc,(TypeError,ValueError)):
                     result["use"] = {k:v for k,v in method(used[1]).items() if k in ("call","example")}
                 break
-    return result
+    return backend.advise(exc, result) if hasattr(backend, "advise") else result
 
 
 def tool_result(name, args, *, backend=None):
@@ -386,7 +396,7 @@ def tool_result(name, args, *, backend=None):
         if not isinstance(name, str) or not name.startswith("ashen_"):
             raise Problem("name", "Use tools/list to discover Ashen tools")
         action = name[6:]
-        result = run(action, args, backend=backend, way="mcp")
+        result = backend.tool(action, args) if action in getattr(backend, "tools", ()) else run(action, args, backend=backend, way="mcp")
         content = [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}]
         shown = result.get("file" if action in ("preview", "board") else "look") if action in ("preview", "board", "bring", "sculpt", "film", "watch") else None
         if shown:
@@ -398,7 +408,7 @@ def tool_result(name, args, *, backend=None):
                                 "data": base64.b64encode(buf.getvalue()).decode()})
         return {"content": content, "isError": False}
     except Exception as exc:
-        return {"content": [{"type": "text", "text": json.dumps(failure(exc))}], "isError": True}
+        return {"content": [{"type": "text", "text": json.dumps(failure(exc, backend))}], "isError": True}
 
 
 def serve(*, backend=None):
@@ -427,7 +437,8 @@ def serve(*, backend=None):
                     reply["error"] = {"code": -32600, "message": "Initialize the session first"}
                 elif method == "tools/list":
                     reply["result"] = {"tools": [{"name": "ashen_"+k, "description": v[0],
-                                                  "inputSchema": inputs(k, backend=backend)} for k,v in ACTIONS.items()]}
+                                                  "inputSchema": inputs(k, backend=backend)} for k,v in ACTIONS.items()]
+                                                + [{"name": "ashen_"+k, "description": v[0], "inputSchema": v[1]} for k,v in getattr(backend, "tools", {}).items()]}
                 elif method == "tools/call" and isinstance(params, dict):
                     reply["result"] = tool_result(params.get("name"), params.get("arguments", {}), backend=backend)
                 else:
@@ -452,7 +463,7 @@ def direct_request(argv, *, backend=None):
                 raise Problem("name",missing(argv[1][2:]))
             return method(argv[1][2:])
         if len(argv) not in (2,3) or (argv[1] not in ACTIONS and argv[1] not in SECTIONS):
-            return ask(" ".join(argv[1:]))
+            return getattr(backend, "ask", ask)(" ".join(argv[1:]))
         name = argv[1]
         fields = SECTIONS[name] if name in SECTIONS else inputs(name, backend=backend)
         if len(argv) == 3:
@@ -490,8 +501,11 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         try:
             result = direct_request(argv, backend=backend)
         except Exception as exc:
-            print(json.dumps(failure(exc),separators=(",", ":")))
+            print(json.dumps(failure(exc, backend),separators=(",", ":")))
             return 1
+        if "asked" in result and hasattr(backend, "spoken") and sys.stdout.isatty():
+            print(backend.spoken(result))
+            return 0
         print(json.dumps(result,separators=(",", ":")))
         return 0
     parser = Parser(prog=launcher + " " + ("shot" if script else "agent"))
@@ -615,5 +629,5 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         print(json.dumps(result, separators=(",", ":")))
         return 0
     except Exception as exc:
-        print(json.dumps(failure(exc)))
+        print(json.dumps(failure(exc, backend)))
         return 1

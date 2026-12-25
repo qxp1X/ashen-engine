@@ -15,6 +15,7 @@ import numpy as np
 BATCH = 16384  # corners per batch of temporary transforms and normal lengths
 EYE = -4  # studio.sculpt surface kinds are negative. An eye runs down to -4.45.
 STRAND = -11  # and this is a hair of a sculpture
+LAYER = 8  # what a mesh is `alive` with when it is a layer of a picture, which keeps its own light. See place.py
 LIMIT = 8_000_000  # triangles, about 1.5 GB of rows
 
 
@@ -182,6 +183,8 @@ def flatten(scene, shadows=True, local=False, optics=False):
             chunk.reshape(count, -1, width)[..., 6:12] = surface[pick]
             if optics and count == 1 and len(surface) and surface[0, 5] == STRAND:
                 _strands(chunk, item, mesh, pick)
+        if getattr(mesh, "alive", 0) == LAYER:
+            chunk[:, 11] = -LAYER
         if hasattr(mesh, "smoke"):
             chunk[:, 11] = 2+np.asarray(mesh.smoke, "f4")[pick]
         if local:

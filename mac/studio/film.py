@@ -1,6 +1,8 @@
 """A whole film from one list of shots. Every shot is drawn in short pieces by several
 helpers at once. A finished piece is kept until something it was made from changes, so a
-second look costs only what is new and a stopped film goes on where it was."""
+second look costs only what is new and a stopped film goes on where it was.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a picture called 1²2.png does not end the sorting of a folder."""
 import ast
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
@@ -220,7 +222,7 @@ def one_place(file):
 def pictures_in(folder):
     """The pictures of a folder in the order of their names, and what was left out: contact sheets and the like, and
     pictures without a number where most have one."""
-    number_ = lambda p: [int(q) if q.isdigit() else q.lower() for q in re.split(r"(\d+)", p.name)]
+    number_ = lambda p: [int(q) if q.isdecimal() else q.lower() for q in re.split(r"(\d+)", p.name)]
     every = sorted((p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in PICTURES and not p.name.startswith(".")), key=lambda p: [(isinstance(q, str), q) for q in number_(p)])
     own = [p for p in every if not re.search(r"contact.?sheet|storyboard|thumbnail|preview", p.name, re.I)]
     told_ = [p for p in own if p.name[0].isdigit()]

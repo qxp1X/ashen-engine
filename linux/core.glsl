@@ -859,6 +859,7 @@ struct CoreIn {
     vec3 local;
 };
 
+//// + streaks
 void main() {
     vec3 vWorldPoint = vCameraPoint + view.cameraOrigin.xyz;
     CoreIn fragIn = CoreIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.z, gl_FragCoord.w),
@@ -960,6 +961,7 @@ void main() {
     metalness = finish.g * matter.y;
     crease = mix(1.0, finish.b, matter.z);
     aglow = texture(glowMap, vWrap, bias).rgb * mapLight.rgb;
+//// + running
     if (paintUnlit) {
         // KHR_materials_unlit uses only base color, texture and vertex color.
         // Keep the usual coverage, depth, fog and finishing passes.
@@ -1018,6 +1020,7 @@ void main() {
 #endif
     // A figure brought from a picture keeps the picture's own light.
     if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) { unlit = true; base = onScreen(vAlbedo); }
+//// + kept
 //// + alike
     // ASHEN_MATERIAL
     if (clear > 0.0 && coreShuffle(fragIn.position.xy, view.shutter.z) < clear) discard;
@@ -1482,6 +1485,43 @@ void flesh(inout vec3 base, inout vec3 n, vec3 v, vec3 p, vec3 rest, vec3 finish
         albedo = base;
         return lit * sun * (base * scattered + shine);
     }
+
+//// streaks
+// Only the program for the layers of a place holds this section and the two after it. The light along streaks is
+// embw_l0x's coreFlow, translated from mac/metal/Core.metal. Added 2026-12-25 by qxp1X, unofficial Linux work.
+uniform vec3 paintFlow; // how much light runs along the streaks of a picture, how far their dots move with it, how fast
+
+// `finishMap` holds how much of a streak a spot is and how far along it lies, as the sine and cosine of an angle, so
+// the way it runs is the slope.
+vec3 alongStreaks(vec2 uv, vec3 base, float much, float bias) {
+    vec2 size = vec2(textureSize(finishMap, 0));
+    vec3 here = textureLod(finishMap, uv, 0.0).xyz;
+    vec2 turn = here.yz * 2.0 - 1.0;
+    float streak = here.x * much;
+    vec2 right = textureLod(finishMap, uv + vec2(2.0 / size.x, 0.0), 0.0).yz * 2.0 - 1.0;
+    vec2 down = textureLod(finishMap, uv + vec2(0.0, 2.0 / size.y), 0.0).yz * 2.0 - 1.0;
+    vec2 way = vec2(turn.y * right.x - turn.x * right.y, turn.y * down.x - turn.x * down.y);
+    way *= inversesqrt(max(dot(way, way), 1e-7));
+    // Two copies slide along and take turns, each unseen while it jumps back.
+    float angle = atan(turn.x, turn.y), pace = view.zenithAndTime.w * paintFlow.z;
+    vec2 slide = fract(vec2(0.0, .5) + pace * .55 + .5 * turn.x) - .5;
+    vec2 dx = dFdx(uv) * exp2(bias), dy = dFdy(uv) * exp2(bias); // as the picture lies, and not as the copies slide
+    vec3 a = textureGrad(paintMap, uv - way * (slide.x * paintFlow.y) / size, dx, dy).rgb;
+    vec3 b = textureGrad(paintMap, uv - way * (slide.y * paintFlow.y) / size, dx, dy).rgb;
+    vec3 moved = mix(base, mix(b, a, 1.0 - 2.0 * abs(slide.x)), saturate(streak * 1.6));
+    float first = pow(.5 + .5 * cos(angle - pace * 2.4), 6.0), next = pow(.5 + .5 * cos(2.0 * angle - pace * 3.7 + 1.0), 8.0);
+    return streak < .004 ? base : moved * (1.0 + streak * (1.9 * first + .9 * next - .3));
+}
+
+//// running
+    if (paintFlow.x > 0.0) {
+        look.rgb = alongStreaks(vWrap, texture(paintMap, vWrap, bias).rgb, paintFlow.x * vFinish.y, bias) * pigment.rgb * vInk.rgb;
+        roughness = matter.x;
+        crease = 1.0;
+    }
+
+//// kept
+    if (unlit) base = onScreen(vAlbedo * look.rgb);
 
 //// thick.frag
 // How much glass lies on the straight way through a pixel. Every face adds its distance, those

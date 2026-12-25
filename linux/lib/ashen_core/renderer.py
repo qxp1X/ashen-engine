@@ -16,7 +16,8 @@ passes in place of rays: ambient occlusion, reflections of what is on screen and
 for "gi", one diffuse bounce.
 
 Modified 2026-12-25 by qxp1X, unofficial Linux work: pictures without a graphics card, and the hair and the skin of
-sculptures have programs of their own. A focus distance without an open lens says that it does nothing.
+sculptures and the layers of a place have programs of their own. A focus distance without an open lens says that it
+does nothing.
 """
 from contextlib import ExitStack
 from functools import lru_cache
@@ -33,7 +34,7 @@ import moderngl as gl
 import numpy as np
 
 from gl import create_standalone_context, describe
-from studio.flatten import BATCH, STRAND, flatten
+from studio.flatten import BATCH, LAYER, STRAND, flatten
 from .scene import Camera, Scene, unit, vector, view_matrix
 
 # How the sun's maps follow the camera is worked out in one place, for the Mac and here.
@@ -59,6 +60,8 @@ UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litM
              finishMap=21, normalMap=22, glowMap=23, paletteMap=24)
 # Sections of core.glsl that only the program for the hair or for the skin of a sculpture holds.
 LIVING = {" hair": ("along", "ribbon", "lifted", "turned", "fibre"), " skin": ("home", "stays", "rest", "flesh", "alike", "lives")}
+# And those that only the program for the layers of a place holds, which are pictures in their own light.
+LAYERS = {" layer": ("streaks", "running", "kept")}
 GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT = 33071, 33648
 FACET = "flat in uint vTriangle;"  # only in programs with pictures
 PAINT_MAPS = ("paintMap", "finishMap", "normalMap", "glowMap")
@@ -801,17 +804,17 @@ class Renderer:
         return depth
 
     def _program(self, name, vertex=None, fragment=None):
-        """One pass's program. "surface paint" is the surface with a picture on it, "surface hair" and "surface skin" are
-        those of a sculpture. They are built when a scene has one."""
+        """One pass's program. "surface paint" is the surface with a picture on it, "surface layer" a layer of a place,
+        "surface hair" and "surface skin" are those of a sculpture. They are built when a scene has one."""
         if name not in self.programs:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
-            defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name == "air" and self._samples > 1)
+            defines = self._defines | dict(ASHEN_PAINT="paint" in name or "layer" in name, ASHEN_MANY=name == "air" and self._samples > 1)
             if name == "post" and self._builtin_finish:
                 defines["ASHEN_TOP_DOWN"] = True
                 if self._linear and self._subframes == 1:
                     defines["ASHEN_SINGLE_LINEAR"] = True
-            living = LIVING.get(name.removeprefix("surface"), ())
+            living = (LIVING | LAYERS).get(name.removeprefix("surface"), ())
             texts = [stage_source(self._parts, stage, defines, living) for stage in (vertex, fragment)]
             try:
                 program = self.ctx.program(vertex_shader=texts[0], fragment_shader=texts[1])
@@ -998,6 +1001,7 @@ class Renderer:
         paints, extra = [getattr(item.mesh, "paint", None) for item, _ in items], None
         palette = {}
         paint_keys = caster_paint = None
+        layers = frozenset()  # keys of the paints that are pictures in their own light
         glass = clear > 0
         shiny = (first[:, 11] >= 0) & ((first[:, 10] > 0) | (first[:, 12] > 0) | self._anywhere) & ~glass
         if any(paints):
@@ -1029,6 +1033,7 @@ class Renderer:
                     if id(paint) in palette:
                         keys[k] = palette[id(paint)][1]
             paint_keys = keys[owner]
+            layers = {int(k) for k, (item, _) in zip(keys, items) if k >= 0 and getattr(item.mesh, "alive", 0) == LAYER}
             painted = paint_keys >= 0
             # Only cutouts need texture lookups for shadows. Classify once per
             # item before expanding swarms, then reuse across all lamp faces.
@@ -1073,7 +1078,7 @@ class Renderer:
             sun = _Sun(low[pick].min(axis=0), high[pick].max(axis=0), spheres[pick], sizes[pick] / 3)
         geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, glass=glass, shiny=shiny,
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
-                                   caster_paint=caster_paint, spheres=spheres, sun=sun,
+                                   caster_paint=caster_paint, layers=layers, spheres=spheres, sun=sun,
                                    shades=casts & (clear < .5), living=living, rest=rest)
         geometry.errors = None if self._custom else _position_errors(items, each, vertices)
         geometry.corrected = geometry.errors is not None
@@ -1258,7 +1263,8 @@ class Renderer:
                         home = [(own(ctx.buffer(geometry.rest)), "3f", "rest")]
                         self._vaos["surface skin"] = own(ctx.vertex_array(self._program("surface skin"), content+home, skip_errors=True))
                 if wrap and (name == "surface" or geometry.caster_paint is not None):
-                    self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+wrap, skip_errors=True))
+                    for kind in ((" paint", " layer") if geometry.layers else (" paint",)) if name == "surface" else (" paint",):
+                        self._vaos[name+kind] = own(ctx.vertex_array(self._program(name+kind), content+wrap, skip_errors=True))
         # A cached pose reuses these GPU buffers. Only the draw ranges,
         # materials and lighting bounds are needed on the CPU from here.
         geometry.vertices = geometry.extra = geometry.palette = geometry.rest = None
@@ -1266,7 +1272,10 @@ class Renderer:
         geometry.errors = None
 
     def _bind_paint(self, name, paint):
-        program = self._program(name+" paint")
+        """Set what the program of this name takes from a paint."""
+        program = self._program(name)
+        if "paintFlow" in program:
+            program["paintFlow"].value = tuple(paint.numbers[12:15].tolist())
         for uniform, at in (("paintColor", 0), ("paintMatter", 4), ("paintLight", 8)):
             _set(program, uniform, tuple(paint.numbers[at:at+4]))
         maps = self._paints[id(paint)]
@@ -1317,14 +1326,14 @@ class Renderer:
         if keys is not None:
             bound = None
             for k, first, count in _paint_runs(keys, chosen, geometry.starts, geometry.sizes):
-                paint = geometry.paints[k]
-                if paint is not bound:
-                    self._bind_paint(name, paint)
+                paint, own = geometry.paints[k], name+(" layer" if name == "surface" and k in geometry.layers else " paint")
+                if (own, paint) != bound:
+                    self._bind_paint(own, paint)
                     if name == "surface" and self._batch_paint:
-                        _set(self.programs["surface paint"], "usePalette", k in geometry.palette_keys)
-                    bound = paint
-                _set(self.programs[name+" paint"], "firstTriangle", first//3)
-                self._vaos[name+" paint"].render(vertices=count, first=first)
+                        _set(self.programs[own], "usePalette", k in geometry.palette_keys)
+                    bound = own, paint
+                _set(self.programs[own], "firstTriangle", first//3)
+                self._vaos[own].render(vertices=count, first=first)
             plain = keys < 0
             chosen = chosen & plain
             if bridgeable is not None:
@@ -1632,7 +1641,7 @@ class Renderer:
         def draw_view(target, size, values, mirror, chosen, *, seen=0, fresh=True):
             target.use()
             self.view_buffer.write(values.tobytes())
-            for name in ("sky", "surface", "surface paint", *map("surface".__add__, LIVING)):
+            for name in ("sky", "surface", "surface paint", *map("surface".__add__, LIVING | LAYERS)):
                 if name in programs:
                     _set(programs[name], "targetSize", size)
                     _set(programs[name], "seen", seen)
@@ -1643,9 +1652,10 @@ class Renderer:
                     self.empty.render(vertices=3)
             ctx.enable(gl.DEPTH_TEST)
             mirror.use(2)
-            if "surface paint" in programs:
-                # The planar mirror always has one sample per pixel.
-                _set(programs["surface paint"], "coverage_", self._samples if target is self.camera_target else 1)
+            for name in ("surface paint", "surface layer"):
+                if name in programs:
+                    # The planar mirror always has one sample per pixel.
+                    _set(programs[name], "coverage_", self._samples if target is self.camera_target else 1)
             self._render("surface", geometry, chosen)
             if fresh and self._sky_last:
                 # Shade the sky only where no surface wrote depth. Keep custom

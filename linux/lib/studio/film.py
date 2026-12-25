@@ -3,7 +3,10 @@
 A finished piece is kept for as long as its name fits. The Mac has one encoder, so the name leaves it out. Here
 ASHEN_ENCODER may change between two runs, and one film would be joined from pieces of two encoders.
 
+What it does with a folder of pictures beyond the Mac is in picture_film.py.
+
 Added 2026-12-24 by qxp1X, unofficial Linux work. The module below takes the place of this one in studio.film.
+Modified 2026-12-25: folders of pictures.
 """
 from functools import cache
 from hashlib import sha256
@@ -13,6 +16,7 @@ from pathlib import Path
 import sys
 
 import encode
+from . import picture_film
 from .schema import Problem
 
 _spec = importlib.util.spec_from_file_location(__name__, Path(__file__).resolve().parents[3] / "mac/studio/film.py")
@@ -110,3 +114,4 @@ def finish(film, *work):
 
 
 _film.Piece, _film.python, _film.finish, _film.plan_key = Piece, python, finish, plan_key
+picture_film.extend(_film)

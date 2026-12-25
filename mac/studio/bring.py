@@ -10,7 +10,9 @@ its colours cover it, and every point of a line is a joint that can turn.
                "far_leg": {"on": "body", "like": "leg", "shift": [14, -6], "near": -30}}}
 
 Everything in a reading is in pixels of the picture, y down. `height` is in metres.
-figures.py drafts readings, measures the radii and guides an agent through the rest."""
+figures.py drafts readings, measures the radii and guides an agent through the rest.
+
+Modified 2026-12-25 by qxp1X, unofficial Linux work: a body has a largest size, so no reading can ask for all of the memory."""
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from hashlib import sha256
@@ -30,7 +32,15 @@ from .sculpt import Figure
 PICTURE = -8                                     # the surface in Core.metal that shows its colour as it is
 STORE = Path(__file__).resolve().parents[2]/".build/brought"
 FOV = 28.                                        # the lens a picture is taken to have
+ROOM = 2_000_000                                 # blocks of the grid a limb is found in. One as tall as its picture takes 350,000
 MERGE = .9, 1.7                                   # how far from its first joint a limb runs into its parent, in widths
+
+
+def outlined(path, size):
+    """An outline that was kept, as shares. It has to be of the picture it lies beside, which its first bytes say."""
+    with Image.open(path, formats=("PNG",)) as im:
+        if im.size != size: raise ValueError(f"{path.name} is not of this picture. Delete it and bring the picture in again")
+        return np.asarray(im.convert("L"), float)/255
 
 
 def cut_out(rgba, parts, found=None, core=.6, beyond=()):
@@ -46,7 +56,9 @@ def cut_out(rgba, parts, found=None, core=.6, beyond=()):
             v = b[:2]-a[:2]; u = ((x+.5-a[0])*v[0]+(y+.5-a[1])*v[1])/max(v @ v, 1e-9); t = np.clip(u, 0, 1); r = a[2]+(b[2]-a[2])*t
             tip = 1+.4*(u > 1)*(k == len(c)-2)                              # a last point often sits right at the edge
             rel = np.minimum(rel, np.hypot(x+.5-a[0]-t*v[0], y+.5-a[1]-t*v[1])/r*tip)
-    spot = np.min([np.hypot(x-a, y-b) for a, b in beyond] or [np.full((tall, wide), 1e9)], 0) < tall/60; rel = np.where(spot, 9, rel)
+    away = np.full((tall, wide), 1e9)
+    for a, b in beyond: np.minimum(away, np.hypot(x-a, y-b), out=away)
+    spot = away < tall/60; rel = np.where(spot, 9, rel)
     if found is None: return part_from(rgba, rel < core, rel > 1.6, rel)
     k = np.ptp(np.flatnonzero((found > .5).any(1)))/200; away = distance_transform_edt(found < .5); deep = distance_transform_edt(found > .5)
     sure, never, far = (rel < core) & ((away < 1) | (rel < .2)), rel > 2, (rel > 3) & (away > 7*k)
@@ -78,7 +90,9 @@ def melt(a, b, k):
 
 def mesh(field, lo, hi, h):
     """Surface nets, looking only where the surface can be."""
-    B = 8; n = np.maximum(np.ceil((hi-lo)/h/B).astype(int), 1)
+    B = 8; n = np.maximum(np.ceil((hi-lo)/h/B), 1)
+    if not (np.isfinite(n).all() and n.prod() <= ROOM): raise ValueError("A part of this figure is far too large. Look at its points, its widths, near and flat")
+    n = n.astype(int)
     c = np.stack(np.meshgrid(*[np.arange(k) for k in n], indexing="ij"), -1).reshape(-1, 3)
     c = c[np.abs(field(lo+(c+.5)*B*h)) < B*h*1.05]
     g = np.stack(np.meshgrid(*[np.arange(B+1)]*3, indexing="ij"), -1).reshape(-1, 3)
@@ -133,7 +147,7 @@ class Brought(Skeleton):
         self.file = Path(base)/reading["picture"]; image = Image.open(self.file)
         self.rgba = np.asarray(image.convert("RGBA"), float)/255; self.tall, self.wide = self.rgba.shape[:2]
         self.height, self.parts = float(reading.get("height", 1.7)), self.check(reading.get("parts", {}))
-        self.reading = reading; self.mask, self.linear = np.asarray(Image.open(Path(base)/reading["cut"]).convert("L"), float)/255 if "cut" in reading else cut_out(self.rgba, self.parts), self.rgba[..., :3]**2.2
+        self.reading = reading; self.mask, self.linear = outlined(Path(base)/reading["cut"], (self.wide, self.tall)) if "cut" in reading else cut_out(self.rgba, self.parts), self.rgba[..., :3]**2.2
         rows = np.flatnonzero((self.mask > .5).sum(1) > 1); cols = np.flatnonzero((self.mask > .5).sum(0) > 1)
         self.k_tall = rows[-1]+1-rows[0]; self.k = self.height/self.k_tall; self.foot = rows[-1]+1; self.middle = (cols[0]+cols[-1]+1)/2
         away = self.tall*self.k/2/np.tan(np.radians(FOV/2)); x, z = (self.wide/2-self.middle)*self.k, (self.foot-self.tall/2)*self.k
