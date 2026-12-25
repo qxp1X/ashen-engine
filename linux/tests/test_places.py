@@ -206,14 +206,46 @@ class Places(Bench):
     def test_a_picture_is_found_again_past_a_gap_and_beside_what_is_no_place(self):
         from studio import places
         ims = [view().rotate(k) for k in range(4)]
-        self.assertEqual([places.put(im, "view") for im in ims], ["view", "view-2", "view-3", "view-4"])
+        self.assertEqual([places.put(im, "view")[0].name for im in ims], ["view", "view-2", "view-3", "view-4"])
         (places.HOME/"view-2").rename(self.folder/"away")
         (places.HOME/"view/picture.png").write_bytes(b"broken")
-        self.assertEqual([places.put(im, "view") for im in (ims[2], ims[3], ims[1])], ["view-3", "view-4", "view-2"])
+        self.assertEqual([places.put(im, "view")[0].name for im in (ims[2], ims[3], ims[1])], ["view-3", "view-4", "view-2"])
         self.assertEqual((places.HOME/"view/picture.png").read_bytes(), b"broken")
         with Image.open(places.SHIPPED/"citadel/picture.png") as im:             # its own picture, and another one of its name
-            self.assertEqual((places.put(im.convert("RGB"), "citadel"), places.put(ims[0], "citadel")), ("citadel", "citadel-2"))
+            self.assertEqual((places.put(im.convert("RGB"), "citadel")[0].name, places.put(ims[0], "citadel")[0].name), ("citadel", "citadel-2"))
         self.assertIn("cathedral", json.loads((places.HOME/"citadel/reading.json").read_text())["things"])
+
+    def test_a_picture_that_is_refused_leaves_nothing_and_takes_nothing(self):
+        from studio import places
+        from studio.schema import Problem
+        kept = lambda: {str(p.relative_to(places.HOME)): p.read_bytes() for p in places.HOME.rglob("*") if p.is_file()}
+        file = self.folder/"view.png"
+        bring = lambda **q: self.run_("bring", picture=str(file), kind="place", **q)
+        none, small, far = Image.new("RGB", (320, 200), "red"), view().crop((100, 20, 220, 60)), {"horizon": 100, "post": [[9000, 9000]]*4}
+        for round_ in ("nothing there", "beside another place", "where a folder lies"):
+            was = kept() if places.HOME.is_dir() else {}
+            folders = sorted(places.HOME.iterdir()) if was else []
+            for im, change, words in ((none, {}, "nothing to see"), (small, {}, "nothing to see"), (view().rotate(180), far, "in pixels of the picture")):
+                with self.subTest(round_, words=words):
+                    im.save(file)
+                    with self.assertRaisesRegex(Problem, words):
+                        bring(set=change)
+                    self.assertEqual((kept(), sorted(places.HOME.iterdir()) if places.HOME.is_dir() else []), (was, folders))
+            with self.subTest(round_, words="a film"), patch.object(places, "Place", side_effect=Problem("place", "no")):
+                with self.assertRaises(Problem):
+                    places.take(file)
+                self.assertEqual((kept(), sorted(places.HOME.iterdir())), (was, folders))
+            if round_ == "nothing there":
+                self.bring()
+            elif round_ == "beside another place":
+                (places.HOME/"view-2").mkdir()
+                (places.HOME/"view-2/notes.txt").write_text("mine")
+        view().save(file)                                       # the place itself, with a change that is refused
+        with self.assertRaises(Problem):
+            bring(set=far)
+        self.assertEqual(kept(), {**was, "view-2/notes.txt": b"mine"})
+        view().rotate(180).save(file)                           # and the name is free for the picture once it is right
+        self.assertEqual(bring(set={"horizon": 100})["place"], "view-2")
 
     def test_pictures_of_one_name_that_come_at_once_do_not_share_a_place(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -222,7 +254,7 @@ class Places(Bench):
         own = places.own
         def slow(*q): name = own(*q); sleep(.05); return name
         with patch.object(places, "own", slow), ThreadPoolExecutor(4) as pool:
-            names = list(pool.map(lambda k: places.put(view().rotate(k), "view"), range(4)))
+            names = list(pool.map(lambda k: places.put(view().rotate(k), "view")[0].name, range(4)))
         self.assertEqual(sorted(names), ["view", "view-2", "view-3", "view-4"])
 
     def test_light_runs_along_the_streaks_of_a_picture(self):
