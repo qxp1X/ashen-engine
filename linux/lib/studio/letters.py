@@ -69,9 +69,12 @@ def fonts():
         for index in range(64 if file.suffix.lower() in (".ttc", ".otc") else 1):
             try:
                 font = ImageFont.truetype(file, 32, index)
-                font.getbbox("H")                                        # a damaged file can open and not draw
             except OSError:                                              # past the last one, or one Pillow cannot scale
                 break
+            try:
+                font.getbbox("H")
+            except OSError:                                              # a damaged one can open and not draw
+                continue
             family, style = font.getname()
             try:
                 # Pillow leaves a hole for a style whose name cannot be read, and touching it ends

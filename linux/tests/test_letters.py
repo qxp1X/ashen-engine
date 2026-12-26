@@ -232,11 +232,11 @@ class UnreadableFonts(unittest.TestCase):
         records = (struct.unpack_from(">4sIII", whole, 12+16*k) for k in range(struct.unpack_from(">H", whole, 4)[0]))
         tables = {tag: whole[at:at+size] for tag, _, at, size in records}
 
-        def font(**changed):
+        def font(at=0, **changed):
             parts = sorted({**tables, **{tag.encode(): data for tag, data in changed.items()}}.items())
             head, body = whole[:4]+struct.pack(">HHHH", len(parts), 0, 0, 0), b""
             for tag, data in parts:
-                head += struct.pack(">4sIII", tag, 0, 12+16*len(parts)+len(body), len(data))
+                head += struct.pack(">4sIII", tag, 0, at+12+16*len(parts)+len(body), len(data))
                 body += data+bytes(-len(data) % 4)
             return head+body
 
@@ -247,6 +247,10 @@ class UnreadableFonts(unittest.TestCase):
 
         # Family and style as Windows fonts keep them. Pillow drops the zeros and leaves the accent in Latin-1.
         accent = struct.pack(">HHH6H6H", 0, 2, 30, 3, 1, 0x409, 1, 8, 0, 3, 1, 0x409, 2, 10, 8)+"TinyLéger".encode("utf-16-be")
+        plain = accent.replace("é".encode("utf-16-be"), "e".encode("utf-16-be"))
+        broken = b"\x7f"*len(tables[b"glyf"])
+        first = font(20, glyf=broken)
+        both = struct.pack(">4sIIII", b"ttcf", 1 << 16, 2, 20, 20+len(first))+first+font(20+len(first), name=plain)
         draw = """if True:
             import sys
             sys.path[:0] = sys.argv[3:]
@@ -257,9 +261,10 @@ class UnreadableFonts(unittest.TestCase):
         """
         for case, data, name, found in (("a style without a name", font(fvar=styled(999)), "Aileron", "a.ttf"),
                                         ("a style with an accent", font(fvar=styled(2), name=accent), "Tiny", "a.ttf b.ttf"),
-                                        ("outlines that cannot be read", font(glyf=b"\x7f"*len(tables[b"glyf"])), "Aileron", "b.ttf")):
+                                        ("outlines that cannot be read", font(glyf=broken), "Aileron", "b.ttf"),
+                                        ("a sound font behind such a one", both, "Tiny Leger", "a.ttc b.ttf")):
             with self.subTest(case), tempfile.TemporaryDirectory() as folder:
-                Path(folder, "a.ttf").write_bytes(data)
+                Path(folder, "a.ttc" if data is both else "a.ttf").write_bytes(data)
                 Path(folder, "b.ttf").write_bytes(whole)
                 done = subprocess.run([sys.executable, "-B", "-c", draw, folder, name, *sys.path], capture_output=True, text=True)
                 self.assertEqual((done.returncode, done.stdout.strip()), (0, found), done.stderr[-600:])
