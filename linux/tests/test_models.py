@@ -146,6 +146,16 @@ class ImportedModels(unittest.TestCase):
         self.assertEqual(len(meta["parts"]), 2)
         np.testing.assert_array_equal(arrays["instances.0"][:, :3, 3], [[0,0,0], [1,0,0]])
         np.testing.assert_array_equal(arrays["instances.0"][1, :3, :3], np.eye(3))
+        many = {f"_N{k}": attrs["TRANSLATION"] for k in range(300)}
+        node["extensions"][ext]["attributes"] = {**attrs, **many}
+        self.assertEqual(gltf.read(json.dumps(doc).encode(), path).notes,
+                         ["Custom mesh instance attributes are left out: _N0, _N1, _N2, _N3 and 296 more"])
+        # The answer of bring shows the first twelve notes, so one a node would hide the others.
+        node["extensions"][ext]["attributes"] = {**attrs, "_COLOR": attrs["TRANSLATION"]}
+        doc["nodes"] += [json.loads(json.dumps(node)) for _ in range(20)]
+        doc["scenes"][0]["nodes"] += range(len(doc["nodes"])-20, len(doc["nodes"]))
+        self.assertEqual(gltf.read(json.dumps(doc).encode(), path).notes, ["Custom mesh instance attributes are left out: _COLOR"])
+        node["extensions"][ext]["attributes"] = attrs
         attrs["_ID"] = 0
         with self.assertRaisesRegex(gltf.Broken, "same positive number"):
             gltf.read(json.dumps(doc).encode(), path)

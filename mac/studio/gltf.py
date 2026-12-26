@@ -498,7 +498,7 @@ def look(file, key, shelf):
 
 
 @careful
-def instances(file, node, notes):
+def instances(file, node, custom):
     """Read mesh-local transforms. Children of the node are not instanced."""
     if "skin" in node:
         raise Broken("This file instances a skinned mesh. "+AGAIN+"with each copy as its own object")
@@ -513,7 +513,7 @@ def instances(file, node, notes):
             raise Broken("Mesh instance attributes need the same positive number of rows within the model limit")
         count = size
         if name.startswith("_"):
-            notes.append(f"Custom mesh instance attribute {name[:60]} is left out")
+            custom[name[:60]] = None
             continue
         rotation = name == "ROTATION"
         kind = accessor["componentType"]
@@ -586,13 +586,13 @@ def read(data, path):
         if len(binds) != len(joints) or not np.isfinite(binds).all():
             raise Broken("The file is damaged: a skin has too few numbers")
         skins[k] = joints, binds
-    holders, skipped, copies = {}, {}, {}
+    holders, skipped, copies, custom = {}, {}, {}, {}
     total = 0
     for i, node in enumerate(nodes):
         if "mesh" in node and i in seen:
             if INSTANCES in node.get("extensions", {}):
                 try:
-                    copies[i] = instances(file, node, notes)
+                    copies[i] = instances(file, node, custom)
                     # Reusing one accessor across nodes must not bypass the row budget.
                     total += copies[i][0]*len(file.one("meshes", node["mesh"])["primitives"])
                 except Broken as e:
@@ -603,6 +603,9 @@ def read(data, path):
                 if total > MOST[0]:
                     raise Broken("Too many mesh instances to draw. Split this model into smaller files")
             holders.setdefault((whole(node["mesh"]), node.get("skin"), tuple(channels.get(i, ()))), []).append(i)
+    if custom:
+        some = list(custom)[:4]
+        notes.append("Custom mesh instance attributes are left out: "+", ".join(some)+(f" and {len(custom)-4} more" if len(custom) > 4 else ""))
     drawn = []
     for (k, skin, own), where in holders.items():
         mesh = file.one("meshes", k)
