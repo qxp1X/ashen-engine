@@ -9,9 +9,8 @@ ASHEN_GL_BACKEND=x11 restores the X11 path. ASHEN_EGL_DEVICE picks an EGL device
 by index when a machine exposes several (0 by default).
 
 Under WSL2 the Windows GPU is behind Mesa's d3d12 driver. Mesa does not try that one
-by itself here and draws with llvmpipe. windows_gpu() asks for it once, and leaves
-everything as it was if it does not work. GALLIUM_DRIVER, LIBGL_ALWAYS_SOFTWARE or
-ASHEN_EGL_DEVICE in the environment keep the choice with you.
+by itself here and draws with llvmpipe. ASHEN_WSL_GPU=1 asks for the Windows GPU, and
+use_windows_gpu() then tries the driver once. Without that wish nothing is tried.
 
 On Google Colab and many GPU containers the NVIDIA EGL library is mounted but not
 registered with libglvnd, so EGL quietly falls back to llvmpipe. nvidia_egl_hint()
@@ -56,7 +55,6 @@ for index in range(8):
 """
 
 
-@functools.cache
 def windows_gpu():
     """The EGL device that draws on the Windows GPU, or None.
 
@@ -65,11 +63,12 @@ def windows_gpu():
     """
     try:
         found = subprocess.run([sys.executable, "-I", "-B", "-c", PROBE], env={**os.environ, "GALLIUM_DRIVER": "d3d12"},
-                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                               text=True, errors="replace", timeout=60).stdout
-    except (OSError, subprocess.SubprocessError):
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60).stdout
+    except subprocess.TimeoutExpired as late:
+        found = late.stdout or b""  # A device that answered counts, also when the next one hangs.
+    except OSError:
         return None
-    for line in found.splitlines():
+    for line in found.decode(errors="replace").splitlines():
         # A driver may print lines of its own. Studio needs OpenGL 4.1, which an old card may not have.
         said = re.fullmatch(r"(\d+) (\d+) (D3D12.*)", line)
         if said and int(said[2]) >= 410 and not describe({"GL_RENDERER": said[3]})[1]:
@@ -78,13 +77,24 @@ def windows_gpu():
 
 
 def use_windows_gpu():
-    """Under WSL2 let this process, and those it starts, draw on the Windows GPU if that works."""
-    if (not os.path.exists("/dev/dxg") or settings()["backend"] != "egl"
-            or any(os.environ.get(name) for name in ("GALLIUM_DRIVER", "LIBGL_ALWAYS_SOFTWARE", "ASHEN_EGL_DEVICE"))):
+    """With ASHEN_WSL_GPU=1, let this process and those it starts draw on the Windows GPU.
+
+    The environment keeps what came of it, so that none of them asks again.
+    """
+    if os.environ.get("ASHEN_WSL_GPU") != "1" or os.environ.get("GALLIUM_DRIVER") == "d3d12":
         return
-    index = windows_gpu()
-    if index is not None:
+    chosen = [name for name in ("GALLIUM_DRIVER", "LIBGL_ALWAYS_SOFTWARE", "ASHEN_EGL_DEVICE", "ASHEN_GL_BACKEND") if os.environ.get(name)]
+    if chosen:
+        why = f"{chosen[0]} is set too"
+    elif not os.path.exists("/dev/dxg"):
+        why = "there is no /dev/dxg, through which WSL2 reaches the Windows GPU"
+    elif (index := windows_gpu()) is None:
+        why = "Mesa's d3d12 driver did not give OpenGL 4.1 on a GPU"
+    else:
         os.environ.update(GALLIUM_DRIVER="d3d12", ASHEN_EGL_DEVICE=index)
+        return
+    os.environ["ASHEN_WSL_GPU"] = "0"
+    print(f"ASHEN_WSL_GPU=1 has no effect because {why}.", file=sys.stderr, flush=True)
 
 
 @functools.wraps(_original)
@@ -107,7 +117,11 @@ def create_standalone_context(*args, **kwargs):
 
 
 def install():
-    """Route every standalone context through EGL. Safe to call more than once."""
+    """Route every standalone context through EGL. Safe to call more than once.
+
+    Every command begins here, so what draws is settled before it starts helpers or a film.
+    """
+    use_windows_gpu()
     moderngl.create_standalone_context = create_standalone_context
 
 

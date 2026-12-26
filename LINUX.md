@@ -1,6 +1,6 @@
 # Running Ashen on Linux
 
-Ashen draws through OpenGL and EGL without a display. With no usable GPU driver, Mesa llvmpipe can draw on the CPU. Check the device before committing to a long film. [Optional CUDA](gpu/README.md) covers a smaller set of shots.
+Ashen draws through OpenGL and EGL without a display. With no usable GPU driver, Mesa llvmpipe can draw on the CPU. Under WSL2 the Windows GPU draws only [when you ask for it](#the-windows-gpu-under-wsl2). Check the device before committing to a long film. [Optional CUDA](gpu/README.md) covers a smaller set of shots.
 
 ## Set up
 
@@ -48,13 +48,16 @@ Check `cloth.status` and `sculpting.status` in capabilities. Each solver builds 
 | --- | --- |
 | `ASHEN_GL_BACKEND=x11` | Use the X display in `DISPLAY` instead of EGL |
 | `ASHEN_EGL_DEVICE=1` | Pick another EGL device when a machine exposes several |
+| `ASHEN_WSL_GPU=1` | Draw on the Windows GPU under WSL2 |
 | `ASHEN_FFMPEG=/usr/bin/ffmpeg` | Use your own FFmpeg (it needs libx264, and libx265 for HEVC and small copies) |
 
 ### The Windows GPU under WSL2
 
-Mesa reaches the Windows GPU through its d3d12 driver but does not try it by itself, so Ashen asks for it. `./run.sh doctor` then names a device such as `D3D12 (NVIDIA GeForce RTX 5060)`. If that driver does not work, llvmpipe draws on the CPU. Then update WSL (`wsl --update` in Windows) and the Windows GPU driver, and check that `libgl1-mesa-dri` or `mesa-dri-drivers` is installed.
+Under WSL2 Ashen draws on the CPU unless you set `ASHEN_WSL_GPU=1`. Then it first tries Mesa's d3d12 driver, the way to the Windows GPU, in a short process of its own. `ASHEN_WSL_GPU=1 ./run.sh doctor` names a device such as `D3D12 (NVIDIA GeForce RTX 5060)` if that works. If it does not, a line on stderr says so and the CPU draws. Then update WSL (`wsl --update` in Windows) and the Windows GPU driver, and check that `libgl1-mesa-dri` or `mesa-dri-drivers` is installed.
 
-A GPU and llvmpipe do not draw exactly the same picture. Set `GALLIUM_DRIVER=llvmpipe` to stay on the CPU, for example to finish a film that was started there. When `GALLIUM_DRIVER`, `LIBGL_ALWAYS_SOFTWARE` or `ASHEN_EGL_DEVICE` is set, Ashen does not ask for the Windows GPU.
+This is new. It was tried on one computer, and nobody has compared its Studio pictures with those of the CPU yet. After that first try Ashen does not go back to the CPU by itself: when the driver fails later, the command fails. Run it again without `ASHEN_WSL_GPU`. A GPU and llvmpipe do not draw exactly the same picture, so draw a film on one of them from start to end.
+
+When `GALLIUM_DRIVER`, `LIBGL_ALWAYS_SOFTWARE`, `ASHEN_EGL_DEVICE` or `ASHEN_GL_BACKEND` is set, that choice stands and `ASHEN_WSL_GPU` has no effect. `GALLIUM_DRIVER=d3d12` set by hand uses the driver without trying it first.
 
 ### NVIDIA GPUs on Google Colab and in containers
 
