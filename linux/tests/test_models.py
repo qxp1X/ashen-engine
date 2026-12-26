@@ -1451,6 +1451,54 @@ class ImportedModels(unittest.TestCase):
                 lean = normal[...,:2].astype(int).reshape(-1, 2)-128
                 self.assertEqual((np.abs(lean).max(0) > 5).tolist(), [name == "row", name == "column"])
 
+    def test_normal_maps_with_two_channels(self):
+        """BC5 keeps right and up, and leaves the third part of a normal to be worked out."""
+        from io import BytesIO
+        from studio import paint
+
+        def packed(use, data):
+            look = dict(pictures={use: (data, "map")}, missing=[], color=np.ones(3), opacity=1., rough=.5, metal=0., glow=np.zeros(3), exact=True)
+            q = paint.gather("wall", look, None, False, {})
+            maps, numbers = paint.pack(q)
+            self.assertEqual(q["notes"], [])
+            return maps[{"packed": 1, "normal": 2}[use]], numbers[7]              # and which way green points
+
+        def saved(rows, kind, **options):
+            out = BytesIO()
+            Image.fromarray(rows).save(out, kind, **options)
+            return out.getvalue()
+
+        y, x = np.mgrid[:64, :64]*np.pi/16
+        for up in (1, -1):
+            n = np.dstack((-.3*np.cos(x)*np.sin(y), .3*up*np.sin(x)*np.cos(y), np.ones_like(x)))
+            rows = ((n/np.linalg.norm(n, axis=-1, keepdims=True)*.5+.5)*255+.5).astype("u1")
+            wanted, green = packed("normal", saved(rows, "PNG"))
+            np.testing.assert_array_equal(wanted, rows)
+            self.assertEqual(green, up)
+            whole = saved(rows, "DDS", pixel_format="BC5")
+            blocks = np.frombuffer(whole, "u1", offset=148).reshape(-1, 2, 8)      # red and green of 4 x 4 pixels
+            signed = blocks.copy()
+            signed[..., :2] ^= 128                                                 # the two ends that a block mixes
+            head = lambda kind: whole[:84]+kind+whole[88:128]                      # the older header, without DX10
+            for name, data in (("DX10", whole), ("ATI2", head(b"ATI2")+blocks.tobytes()), ("BC5U", head(b"BC5U")+blocks.tobytes()),
+                               ("BC5S", head(b"BC5S")+signed.tobytes()), ("DX10 with signs", whole[:128]+b"\x54"+whole[129:148]+signed.tobytes())):
+                with self.subTest(name, up=up):
+                    found, way = packed("normal", data)
+                    self.assertLess(np.abs(found.astype(int)-wanted).max(), 8)      # what the blocks lose
+                    self.assertEqual(way, green)
+            # Other pictures stay as their file says.
+            metal = packed("packed", whole)[0][..., 1]
+            self.assertEqual(metal.max(), 0)
+            heights = head(b"ATI1")+blocks[:, 0].tobytes()
+            with Image.open(BytesIO(heights)) as im:
+                self.assertEqual(im.pixel_format, "BC4")
+                as_png = saved(np.asarray(im), "PNG")
+            np.testing.assert_array_equal(packed("normal", heights)[0], packed("normal", as_png)[0])
+            for kind in ("DXT1", "BC3"):
+                data = saved(rows, "DDS", pixel_format=kind)
+                with Image.open(BytesIO(data)) as im:
+                    np.testing.assert_array_equal(packed("normal", data)[0], np.asarray(im.convert("RGB")))
+
     def test_every_kind_of_picture_opens(self):
         """Pillow asks each kind in turn, so a name it does not know keeps all after it from opening."""
         from studio import paint

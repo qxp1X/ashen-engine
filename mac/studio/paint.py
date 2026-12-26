@@ -98,7 +98,7 @@ class Shelf:
         return None
 
 
-def pixels(source, notes, name):
+def pixels(source, notes, name, normal=False):
     """A picture as rows of 8-bit L, RGB or RGBA, or None."""
     try:
         with Image.open(BytesIO(source) if isinstance(source, bytes) else source, formats=OPENS) as im:
@@ -108,9 +108,14 @@ def pixels(source, notes, name):
             if max(im.size) > MOST:
                 im.draft(None, (MOST, MOST))
                 im.thumbnail((MOST, MOST), Image.BOX)
+            two = normal and getattr(im, "pixel_format", None) in ("BC5", "BC5S")
             alpha = im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info
             im = im.convert("RGBA" if alpha else "L" if im.mode in ("1", "L") else "RGB")
             out = np.asarray(im)
+            if two:                                      # BC5 has no blue. A normal has length one, which gives it
+                square = (np.arange(256, dtype="f4")/127.5-1)**2
+                blue = np.sqrt(np.maximum(1-square[out[..., 0]]-square[out[..., 1]], 0))
+                out = np.dstack((out[..., :2], (blue*127.5+128).astype("u1")))
             return out if out.ndim == 3 else out[..., None]
     except Exception:
         notes.append(f"{name} could not be read and is left out")
@@ -246,7 +251,7 @@ def pack(q, tile=None, *, raw_mask=False, raw_blend=False, independent_ao=False)
         source, name = q["pictures"][use]
         if tile is not None and isinstance(source, Path):
             source = tiles(source).get(tile, source)
-        return pixels(source, notes, name)
+        return pixels(source, notes, name, use == "normal")
 
     got = dict.fromkeys(ROLES)
     linked = [use for use in ROLES if use in q["pictures"]]
