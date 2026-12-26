@@ -35,6 +35,14 @@ def run(args, level="error", **options):
     return result
 
 
+def _messages():
+    """A file for what FFmpeg says. On a full disk only memory still has room for it."""
+    try:
+        return open(os.memfd_create("errors"), "w+b")
+    except (AttributeError, OSError):  # a Mac, an older system, or one that forbids it
+        return tempfile.TemporaryFile()
+
+
 def _framecrc(path, maps, consume, level="error"):
     """Drain packet lines as FFmpeg writes them. Keep diagnostics off the pipe."""
     # Matroska can supply presentation times without decode times. When
@@ -304,9 +312,7 @@ def join(paths, dest, sound=None):
         if dest.suffix.lower() in (".mp4",".mov"):
             args += ["-video_track_timescale",scale,"-movflags","+faststart"]
         # Stderr must drain even while a soundtrack block fills the input pipe.
-        # On a full disk only memory still has room for the reason. A Mac has no such files.
-        with (open(os.memfd_create("errors"), "w+b") if hasattr(os, "memfd_create") else
-              tempfile.TemporaryFile()) as errors, subprocess.Popen(
+        with _messages() as errors, subprocess.Popen(
                 [*START[:1],*START[2:],"-v","error",*map(str,args),str(staging)],
                 stdin=subprocess.PIPE, stderr=errors) as movie:
             left = round(ends[-1]*48000)

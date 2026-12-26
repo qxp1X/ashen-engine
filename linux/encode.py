@@ -76,6 +76,14 @@ def command(destination, fps, width, height, codec="h264"):
                    "-movflags", "+faststart", "-f", "mp4", str(destination)]
 
 
+def _messages():
+    """A file for what FFmpeg says. On a full disk only memory still has room for it."""
+    try:
+        return open(os.memfd_create("errors"), "w+b")
+    except OSError:  # an older system, or one that forbids it
+        return tempfile.TemporaryFile()
+
+
 def _diagnostic(errors):
     """Read the final diagnostic without loading a long log into memory."""
     errors.seek(max(0, errors.tell() - 8192))
@@ -134,8 +142,7 @@ def write(destination, frames, fps, width, height, codec="h264", *, ahead=False)
         temp = Path(staging) / destination.name
         args = command(temp, fps, width, height, codec)
         # FFmpeg can fill a stderr pipe while we are blocked writing video.
-        # On a full disk only memory still has room for the reason.
-        with open(os.memfd_create("errors"), "w+b") as errors, subprocess.Popen(
+        with _messages() as errors, subprocess.Popen(
                 args, stdin=subprocess.PIPE, stderr=errors) as process, ThreadPoolExecutor(1) as beside:
             count = 0
             broken = False

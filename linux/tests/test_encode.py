@@ -103,6 +103,16 @@ class InterruptedMovies(Fresh):
             encode.write(self.folder / "film.mp4", moving(), FPS, WIDTH, HEIGHT)
         self.assertFalse((self.folder / "film.mp4").exists())
 
+    def test_a_system_without_files_in_memory(self):
+        """What FFmpeg says goes to the disk there, and movies are made as ever."""
+        with patch.object(os, "memfd_create", side_effect=OSError(38, "Function not implemented")):
+            film = encode.write(self.folder / "film.mp4", moving(), FPS, WIDTH, HEIGHT)
+            media.join([film], self.folder / "scored.mp4", np.zeros((120000, 2), np.float32))
+            self.assertEqual(len(media.frame_index(self.folder / "scored.mp4")[1]), FRAMES)
+            with patch.object(encode, "command", return_value=[sys.executable, "-I", "-c", "import sys; sys.exit('the reason')"]), \
+                    self.assertRaisesRegex(RuntimeError, "the reason$"):
+                encode.write(self.folder / "bad.mp4", moving(), FPS, WIDTH, HEIGHT)
+
     def test_large_diagnostic_before_input(self):
         # The alarm bounds this regression test if the two pipes ever deadlock again.
         script = """
