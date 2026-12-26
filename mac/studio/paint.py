@@ -108,6 +108,9 @@ def pixels(source, notes, name, normal=False):
             if max(im.size) > MOST:
                 im.draft(None, (MOST, MOST))
                 im.thumbnail((MOST, MOST), Image.BOX)
+            if im.mode == "F":                           # white is 1, or 255 in a few files. Some go a little above
+                wide = np.nan_to_num(np.asarray(im), nan=0, posinf=0, neginf=0)
+                im = Image.fromarray(np.clip(wide*(255 if wide.max(initial=0) <= 2 else 1)+.5, 0, 255).astype("u1"))
             two = normal and getattr(im, "pixel_format", None) in ("BC5", "BC5S")
             alpha = im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info
             im = im.convert("RGBA" if alpha else "L" if im.mode in ("1", "L") else "RGB")

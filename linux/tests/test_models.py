@@ -1451,6 +1451,23 @@ class ImportedModels(unittest.TestCase):
                 lean = normal[...,:2].astype(int).reshape(-1, 2)-128
                 self.assertEqual((np.abs(lean).max(0) > 5).tolist(), [name == "row", name == "column"])
 
+    def test_pictures_of_real_numbers(self):
+        """White is 1 in a TIFF of 32-bit real numbers, and a program may leave a little more or no number at all."""
+        from studio import paint
+        ramp = np.tile(np.linspace(0, 1, 256, dtype="f4"), (4, 1))
+        grey = np.tile(np.arange(256), (4, 1))
+        holes = ramp.copy()
+        holes[0, :3] = np.nan, np.inf, -np.inf
+        for name, rows, wanted in (("to 1", ramp, grey), ("above 1", ramp*1.1, np.minimum(grey*1.1, 255)), ("below 0", ramp*2-1, np.maximum(grey*2-255, 0)),
+                                   ("to 255", ramp*255, grey), ("no number", holes, np.where(np.isfinite(holes), grey, 0))):
+            with self.subTest(name):
+                path, notes = self.folder/"height.tif", []
+                Image.fromarray(rows.astype("f4")).save(path)
+                found = paint.pixels(path, notes, path.name)
+                self.assertEqual(notes, [])
+                self.assertLessEqual(np.abs(found[..., 0]-wanted).max(), 1)
+                self.assertEqual(found.shape, (4, 256, 1))
+
     def test_normal_maps_with_two_channels(self):
         """BC5 keeps right and up, and leaves the third part of a normal to be worked out."""
         from io import BytesIO
