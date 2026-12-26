@@ -415,6 +415,21 @@ class ShadowBatches(unittest.TestCase):
                 np.testing.assert_array_equal(depth, to @ direction)
                 np.testing.assert_array_equal(across, np.maximum(abs(to @ right), abs(to @ up)))
 
+    def test_shadow_reaches_a_floor_beyond_the_sun_map(self):
+        """The sun's map is fitted to what casts. A floor that casts nothing lies partly behind its far end and keeps its shadow."""
+        from ashen_core import Camera, Material, Renderer, Scene, Sun, box
+        x, y = np.meshgrid(np.linspace(1.1, 2.8, 18), np.linspace(0, .3, 4))
+        camera = Camera.look_at((5, -7, 4), (0, 0, 1))
+        clip = np.stack((x, y, 0*x, 0*x+1), -1).reshape(-1, 4) @ camera.matrix(16/9).T
+        across, down = (clip[:, :2]/clip[:, 3:]*(.5, -.5)+.5).T
+        for casts in (True, False):
+            with self.subTest(floor_casts=casts), Renderer(320, 180, 1024) as r:
+                world = Scene(sun=Sun((-1, -.5, .8)))
+                world.add(box(9, 9, .2), Material("#927b60"), (0, 0, -.2), casts_shadow=casts)
+                world.add(box(2, 2, 2), Material("#af8058"))
+                taken = r.render(world, camera, shadows=False).astype(int)-r.render(world, camera)
+                self.assertGreater(taken.max(2)[(down*180).astype(int), (across*320).astype(int)].min(), 30)
+
     def test_lamp_far_plane_encloses_only_shadow_casters(self):
         from ashen_core import Renderer
         stage = lighting_stage()
