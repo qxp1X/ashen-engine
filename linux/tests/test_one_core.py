@@ -8,8 +8,8 @@ CORE = {f"mac/studio/{name}.py" for name in ("crew", "once", "machine", "threads
 # These wait for something while the work goes on: a film being written, a window, the network. None is there for speed.
 WAITING = {"mac/encode.py", "mac/ashen_core/ordered_v1.py", "mac/studio/live.py", "mac/studio/listen.py", "mac/studio/update.py",
            "linux/lib/media.py", "linux/encode.py", "linux/bridge.py", "gpu/video.py"}
-# These start Python once more for something that goes on by itself: a film, a look for news, a shot asked for its length.
-ASIDE = {"mac/studio/film.py", "mac/studio/listen.py", "mac/studio/update.py"}
+# These start Python once more for something that goes on by itself: a film, a look for news, a shot asked for its length. Or for a driver that is tried once.
+ASIDE = {"mac/studio/film.py", "mac/studio/listen.py", "mac/studio/update.py", "linux/gl.py"}
 POOLS = {"ThreadPoolExecutor", "ProcessPoolExecutor", "InterpreterPoolExecutor", "ThreadPool", "Pool", "Process", "Thread", "Timer",
          "start_new_thread", "start_joinable_thread", "to_thread", "run_in_executor", "forkpty"}
 COUNTS = {"cpu_count", "process_cpu_count", "sched_getaffinity", "cores", "seats"}
