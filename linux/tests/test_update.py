@@ -42,6 +42,14 @@ class NoLook(unittest.TestCase):
                 update.notice()
             started.assert_called_once()
 
+    def test_the_help_promises_no_look_that_never_comes(self):
+        with patch("builtins.print") as said:
+            update.main(["help"])
+            self.assertIn("The commands never look by themselves", said.call_args[0][0])
+            with patch.object(update, "LOOKS", True):
+                update.main(["help"])
+            self.assertNotIn("never", said.call_args[0][0])
+
     def ask(self, *words):
         env = {**os.environ, "HOME": str(self.folder), "XDG_CACHE_HOME": str(self.folder/"cache"), "PATH": f"{self.folder/'bin'}:{os.environ['PATH']}"}
         env.pop("ASHEN_HELD", None)

@@ -658,7 +658,8 @@ def main(words):
         return 0
     if words:
         print("Usage: ./run.sh update        Get the newest Ashen. Takes and your own files stay\n"
-              "       ./run.sh update off    Do not look for a newer one once a day. on turns it back on")
+              "       ./run.sh update off    "+("Do not look for a newer one once a day. on turns it back on" if LOOKS else
+                                                "Do not let the Mac app look for a newer one once a day. on turns it back on. The commands never look by themselves"))
         return words[0] not in ("-h", "--help", "help")
     checkout = (ROOT/".git").exists()
     if not checkout and not version(ROOT):
