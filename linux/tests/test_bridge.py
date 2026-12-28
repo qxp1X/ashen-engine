@@ -1,5 +1,5 @@
 """How the Bridge launcher saves its pictures. A stand-in hands ready frames to Core's own loop, so nothing here draws."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -60,12 +60,12 @@ class Case(unittest.TestCase):
     def tearDown(self):
         self.assertIs(ordered_v1.save_png, SAVE)
 
-    def render(self, count, save=SAVE, name="take", flight=None):
+    def render(self, count, save=SAVE, name="take", flight=None, **options):
         """The files of `count` frames, and how long each took."""
         self.flight, self.out = flight or Flight(), self.root / name
         self.out.mkdir()
         with patch.object(ordered_v1, "save_png", save):
-            with bridge.Saving(ordered_v1) as saved:
+            with bridge.Saving(ordered_v1, **options) as saved:
                 ordered_v1.render(self.flight, self.flight, [(k, self.out / f"F{k:03}.png") for k in range(count)])
         return sorted(self.out.iterdir()), saved.seconds
 
@@ -88,6 +88,31 @@ class Pictures(Case):
                 for k, path in enumerate(files):
                     SAVE(self.root / "alone.png", picture(k))
                     self.assertEqual(path.read_bytes(), (self.root / "alone.png").read_bytes())
+
+    def test_a_level_changes_the_file_and_not_the_pixels(self):
+        size = {}
+        for level in (None, 1, 9):
+            with self.subTest(level=level):
+                files, _ = self.render(6, name=f"level-{level}", level=level)
+                self.assertEqual(len(files), 6)
+                self.assert_whole()
+                size[level] = sum(p.stat().st_size for p in files)
+        self.assertGreater(size[1], size[None])
+        self.assertLessEqual(size[9], size[None])
+
+    def test_as_many_threads_as_were_asked_for(self):
+        for writers in (1, 3):
+            threads, flight, most = set(), Flight(), []
+            def save(path, rgb):
+                threads.add(get_ident())
+                most.append(len(flight.drawn)-len(most))
+                time.sleep(.01)
+                SAVE(path, rgb)
+            with self.subTest(writers=writers):
+                self.render(20, save, f"take-{writers}", flight, writers=writers)
+                self.assertEqual(len(threads), writers)
+                self.assertLessEqual(max(most), writers+3)
+                self.assert_whole()
 
     def test_the_next_frame_is_drawn_while_one_is_saved(self):
         drawn = Event()
@@ -126,11 +151,19 @@ class Trouble(Case):
                 if path.name == f"F{bad:03}.png":
                     raise kind
                 SAVE(path, rgb)
-            with self.subTest(bad=bad, count=count), self.assertRaises(type(kind)) as caught:
+            with self.subTest(bad=bad, count=count), self.assertRaises(bridge.NotSaved if isinstance(kind, OSError) else type(kind)) as caught:
                 self.render(count, save, f"take-{bad}")
-            self.assertIs(caught.exception, kind)
+            if isinstance(kind, OSError):
+                self.assertEqual(str(caught.exception), f"Could not save F{bad:03}.png: No space left on device. This take is incomplete.")
+            self.assertIs(caught.exception.__cause__ or caught.exception, kind)
             self.assertLessEqual(len(self.flight.drawn), bad+8)
             self.assert_whole(missing=(f"F{bad:03}.png",))
+
+    def test_a_full_disk_with_a_level(self):
+        with patch.object(Image.Image, "save", side_effect=OSError(28, "No space left on device")), \
+                self.assertRaisesRegex(bridge.NotSaved, r"F000\.png: No space left on device"):
+            self.render(9, level=1)
+        self.assertEqual(list(self.out.iterdir()), [])
 
     def test_an_interrupt_leaves_only_whole_files(self):
         """While the drawing thread waits for a free place, and while it waits for the last files."""
@@ -158,7 +191,7 @@ class Trouble(Case):
 class Launcher(Case):
     """bridge.main with its audit and its receipt."""
 
-    def launch(self, save=SAVE):
+    def launch(self, save=SAVE, *options):
         resources = [self.root / f"resource-{i}" for i in range(17)]
         for path in resources:
             path.write_bytes(b"x")
@@ -176,7 +209,7 @@ class Launcher(Case):
                 patch.object(ordered_v1, "save_png", save), redirect_stdout(io.StringIO()):
             (self.root / "Original.json").write_bytes(settings.read_bytes())
             (self.root / "pins.json").write_text("{}")
-            bridge.main(["gate"])
+            bridge.main(["gate", *options])
 
     def test_the_audit_allows_it_and_the_receipt_has_the_times_of_the_files(self):
         threads = set()
@@ -191,10 +224,23 @@ class Launcher(Case):
         self.assertEqual(sorted(p.name for p in take.glob("F*")), [entry["png"] for entry in receipt["frames"]])
         self.assertGreaterEqual(min(entry["save_s"] for entry in receipt["frames"]), .2)
         self.assertNotIn(main_thread().ident, threads)
+        self.assertEqual((receipt["png_writers"], receipt["png_level"], "encoder" in receipt), (4, None, False))
+
+    def test_the_receipt_has_what_was_asked_for(self):
+        self.launch(SAVE, "--png-writers", "2", "--png-level", "1")
+        receipt, = (self.root / "takes").glob("*/receipt.json")
+        self.assertEqual([json.loads(receipt.read_text())[k] for k in ("png_writers", "png_level", "denied")], [2, 1, []])
+        for option, wrong in (("--png-writers", "0"), ("--png-writers", "17"), ("--png-level", "0"), ("--png-level", "10"), ("--encoder", "auto")):
+            with self.subTest(option, wrong=wrong), redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit) as stop:
+                bridge.main(["gate", option, wrong])
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn(option, said.getvalue())
 
     def test_no_receipt_without_every_file(self):
-        with self.assertRaises(OSError):
+        with redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit) as stop:
             self.launch(Mock(side_effect=OSError(28, "No space left on device")))
+        self.assertEqual(stop.exception.code, 1)
+        self.assertRegex(said.getvalue(), r"^Could not save F\d+\.png: No space left on device")
         self.assertEqual(list((self.root / "takes").glob("*/*")), [])
 
 

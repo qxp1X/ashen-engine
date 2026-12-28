@@ -27,6 +27,7 @@ MANIFESTS = {
     BRIDGE / "KIT.sha256": "df760ef1e8ad9205cdfa35c04c81431127f096693dcaf3fa61e781a5f856d9c4",
 }
 PINS = "64688521e57bd5c8f12ecb09271fd4b161fce00da54bcb3c04c8d8032dff3097"
+WRITERS = 4  # threads that save PNGs, as on the Mac
 PATTERN = ((-.375,-.125),(.125,-.375),(-.125,.375),(.375,.125),
            (-.438,.188),(.312,-.312),(.062,.438),(-.188,-.062))
 
@@ -94,23 +95,43 @@ class RenderAudit:
         raise PermissionError(event)
 
 
+class NotSaved(RuntimeError):
+    """A PNG could not be written, so the take is not complete."""
+
+
+def compressed(level):
+    """Core's save_png with another zlib level."""
+    def save(path, rgb):
+        from PIL import Image
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, suffix=".tmp") as temporary:
+            name = temporary.name
+        try:
+            Image.fromarray(rgb).save(name, format="PNG", compress_level=level)
+            os.replace(name, path)
+        finally:
+            Path(name).unlink(missing_ok=True)
+    return save
+
+
 class Saving:
     """Save the PNGs on other threads while the next frame is drawn, as the Mac does.
 
     Core's render draws and saves in turn. Inside this block its save_png hands the frame
-    to a thread instead, and Core's own function writes the file there.
+    to a thread instead, and Core's own function writes the file there. With a `level` the
+    file is compressed that much instead. Its pixels stay the same and its bytes do not.
     """
-    def __init__(self, core):
-        self.core, self.save = core, core.save_png
+    def __init__(self, core, writers=WRITERS, level=None):
+        self.core, self.own, self.writers = core, core.save_png, writers
+        self.save = self.own if level is None else compressed(level)
         self.seconds, self.writes = [], deque()  # how long each file took, in the order of the frames
 
     def __enter__(self):
-        self.pool = ThreadPoolExecutor(max_workers=4)
+        self.pool = ThreadPoolExecutor(max_workers=self.writers)
         self.core.save_png = self.hand_over
         return self
 
     def __exit__(self, problem, *_):
-        self.core.save_png = self.save
+        self.core.save_png = self.own
         try:
             while self.writes and not problem:
                 self.finish_one()
@@ -119,9 +140,9 @@ class Saving:
             self.pool.shutdown(cancel_futures=True)
 
     def hand_over(self, path, rgb):
-        while len(self.writes) >= 6 or self.writes and self.writes[0].done():
+        while len(self.writes) >= self.writers+2 or self.writes and self.writes[0][1].done():
             self.finish_one()
-        self.writes.append(self.pool.submit(self.write, path, rgb))
+        self.writes.append((path, self.pool.submit(self.write, path, rgb)))
 
     def write(self, path, rgb):
         start = perf_counter()
@@ -129,7 +150,11 @@ class Saving:
         return perf_counter() - start
 
     def finish_one(self):
-        self.seconds.append(self.writes.popleft().result())
+        path, write = self.writes.popleft()
+        try:
+            self.seconds.append(write.result())
+        except OSError as exc:
+            raise NotSaved(f"Could not save {path.name}: {exc.strerror or exc}. This take is incomplete.") from exc
 
 
 def settings_for(path):
@@ -187,6 +212,7 @@ def flight(settings, fps, draft):
 
 def main(argv):
     from compare import frame_plan
+    import encode
     import gl
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("mode", choices=("still","preview","photo","gate","crossing","full"))
@@ -194,12 +220,22 @@ def main(argv):
                         help="Full-resolution output rate (draft preview is always 6 fps)")
     parser.add_argument("--format", choices=("mp4","webm","both","png"), default="mp4",
                         help="Movie format. Original PNGs are always kept.")
+    parser.add_argument("--encoder", choices=encode.ENCODERS,
+                        help="Movie encoder for MP4. auto tries an NVIDIA card. Overrides ASHEN_ENCODER")
+    parser.add_argument("--png-writers", type=int, choices=range(1, 17), metavar="N", default=WRITERS,
+                        help="Threads that save PNGs beside the drawing, 1 to 16 (default %(default)s)")
+    parser.add_argument("--png-level", type=int, choices=range(1, 10), metavar="N",
+                        help="PNG compression, 1 fast and larger to 9 slow and smaller. The pixels stay the same "
+                             "(default: the original renderer's setting and files)")
     parser.add_argument("--edit", type=Path, help="Bridge settings JSON, e.g. Lower.json or a prior settings.json")
     parser.add_argument("--require-gpu", action="store_true",
                         help="Stop instead of rendering on a software rasteriser such as llvmpipe")
     args = parser.parse_args(argv)
     if args.edit and args.mode == "gate":
         parser.error("The three reference frames use original settings only.")
+    exports = args.mode in ("preview","full","crossing") and args.format in ("mp4","both")
+    if args.encoder and not exports:
+        parser.error("--encoder is for the MP4 of preview, crossing and full.")
     pins = verify()
     path = args.edit or PACK / "Original.json"
     if path == Path("Lower.json"):
@@ -209,6 +245,14 @@ def main(argv):
     fps = 6 if draft else args.fps
     frames = frame_plan(args.mode, fps)
     size = (640,360) if draft else (1920,1080)
+    encoder = None
+    try:
+        if exports and encode.asked(args.encoder):
+            # Find out before hours of drawing. The audit below also bars new processes.
+            encoder = encode.select("h264", args.encoder, *size, fps)
+            print(encoder, flush=True)
+    except (ValueError, RuntimeError) as exc:
+        parser.exit(1, f"{exc}\n")
     sys.pycache_prefix = str(BASE / ".build/unused")
     from ashen_core import Renderer, ordered_v1
     scene = flight(settings, fps, draft)
@@ -229,8 +273,10 @@ def main(argv):
         print(f"OpenGL · {name}{note} · {len(frames)} frames at {fps} fps", flush=True)
         audit = RenderAudit(scene, out)
         try:
-            with Saving(ordered_v1) as saved:
+            with Saving(ordered_v1, args.png_writers, args.png_level) as saved:
                 trace = ordered_v1.render(r, scene, zip(frames, paths))
+        except NotSaved as exc:
+            parser.exit(1, f"{exc}\n")
         finally:
             audit.active = False
         if r.ctx.error != "GL_NO_ERROR":
@@ -246,6 +292,7 @@ def main(argv):
                  platform=f"{os.uname().sysname} {os.uname().machine}", software_rasteriser=software,
                  manifest=pins["manifest"], pins_sha256=hashlib.sha256((PACK/"pins.json").read_bytes()).hexdigest(),
                  resources=sorted(scene.paths), denied=audit.denied, elapsed_s=elapsed,
+                 png_writers=args.png_writers, png_level=args.png_level, **(encoder.report() if encoder else {}),
                  draw_frames_s=sum(entry["draw_s"] for entry in trace["frames"]),
                  peak_rss_bytes=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024)
     (out / "settings.json").write_text(json.dumps(settings, indent=2))
@@ -253,10 +300,9 @@ def main(argv):
     print(f"Rendered in {elapsed:.2f}s including setup and PNGs · {trace['draw_frames_s']:.2f}s drawing frames",
           flush=True)
     if args.mode in ("preview","full","crossing"):
-        if args.format in ("mp4","both"):
-            import encode
+        if exports:
             start = perf_counter()
-            print(encode.movie(out, paths, fps, size), flush=True)
+            print(encode.movie(out, paths, fps, size, encoder), flush=True)
             print(f"MP4 export took {perf_counter()-start:.2f}s", flush=True)
         if args.format in ("webm","both"):
             from watch import movie

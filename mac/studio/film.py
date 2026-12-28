@@ -498,6 +498,8 @@ class Piece:
         self.film, self.start, self.frames, self.layers, self.dim = film, start, frames, layers, dim
         shots = {s["name"]: s for s in film.shots}
         self.job = dict(size=[film.wide, film.high], name=film.size, fps=film.fps, codec=film.codec, draws=[film.draw(shots[l["shot"]], film.final) for l in layers])
+        if sys.platform == "linux" and film.codec != "prores" and (word := os.environ.get("ASHEN_ENCODER", "libx264")) not in ("", "libx264"):
+            self.job["encoder"] = word                    # a film of two encoders may not go together. Without a choice pieces keep their names
         self.task = dict(frames=frames, layers=[{k: l[k] for k in ("at", "fade")} for l in layers], dim=dim)
         if words := film.words(start, frames):
             self.task["words"] = words
@@ -565,6 +567,16 @@ def drawn(film, pieces, progress, came=lambda: None):
             progress(p)
             if not n:                                 # they were asked for once the chip had something to do
                 for note in looks: seen(film, note, next(frames))
+
+
+def ready(film):
+    """Stop before the first picture when somebody asked for an encoder that does not work here."""
+    import encode
+    if hasattr(encode, "asked") and film.codec != "prores":
+        try:
+            if encode.asked(): print(encode.select(film.codec, None, film.wide, film.high, film.fps), flush=True)
+        except (ValueError, RuntimeError) as exc:
+            raise Problem("encoder", str(exc)) from None
 
 
 def heard(film):
@@ -739,6 +751,7 @@ def lead(folder, final, local, run):
         state["film"] = plan_key(film)
         write(work/"now.json", state)
         film.check()
+        ready(film)
         cues = heard(film)
         plan = planned(film, cues)
         pieces = film.pieces()

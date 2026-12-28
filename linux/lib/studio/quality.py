@@ -77,7 +77,7 @@ def resolve(args, action, size, w, h, frames, fps):
         plan["lighting_method"] = "screen space"
     if action == "render":
         codec = args.get("codec", "h264")
-        plan.update(fps=fps, codec=codec, format=CODECS[codec])
+        plan.update(fps=fps, codec=codec, format=CODECS[codec], **args.get("encoder", {}))      # opengl.py says which, when one was asked for
     if film:
         plan.update(shutter=shutter, shutter_seconds=shutter / (360 * fps), scene_samples=frames * subframes,
                     sampling_fps=fps, aperture=aperture or 0, focus=settings["focus"] or "target")
