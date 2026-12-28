@@ -19,6 +19,7 @@ from ashen_core import Renderer
 
 from . import model as model_, paint
 from .cloth import LIBRARY
+from .flatten import LIMIT
 from .found import Broken, beside
 from .once import reads
 from .render import ROOT, TAKES
@@ -26,6 +27,9 @@ from .schema import Problem
 from .shared import NEW, alone, font, local, put, said, slug
 
 LOCAL_IMPORT = getattr(Renderer, "supports_models", False)
+# A small file can ask for millions of copies. Where each is made into triangles they stop at what a scene can have of those.
+# A copy of a dozen triangles takes about 9 KB to draw, so this many need less memory than that many triangles do.
+COPIES = (LIMIT, 1 << 18) if LOCAL_IMPORT else None
 HOME = TAKES/"models"
 NAME = r"^[a-z0-9][a-z0-9_-]{0,39}$"
 KINDS = tuple(model_.READERS)                       # how the files end that Ashen reads
@@ -262,7 +266,7 @@ def taken_in(path, change, height, name):
         beside.asked.clear()
         data = path.read_bytes()
         options = {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own
-        meta, arrays, paints = model_.read(data, path, options, map_transforms=LOCAL_IMPORT)
+        meta, arrays, paints = model_.read(data, path, options, map_transforms=LOCAL_IMPORT, most=COPIES)
         plain = model_.Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*len(paints))
         place, size = stand(plain, own)
         if not np.isfinite(size).all():

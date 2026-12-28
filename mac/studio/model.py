@@ -471,9 +471,10 @@ def hidden(names, above, dim, levels):
     return out
 
 
-def read(data, path, own=None, *, map_transforms=False):
+def read(data, path, own=None, *, map_transforms=False, most=None):
     """Everything a model file shows, as a dictionary to keep as JSON and one of arrays.
-    `own` holds what the user set: turn, height, materials."""
+    `own` holds what the user set: turn, height, materials.
+    `most` is how many triangles and how many copies its repeated meshes may come to, where a renderer has such a limit."""
     own = own or {}
     file = READERS[path.suffix.lower()](data, path)
     nodes, T, moves, channels = file.nodes, file.tree, file.clips, len(file.shapes)
@@ -502,7 +503,7 @@ def read(data, path, own=None, *, map_transforms=False):
             used[key] = paint.gather(name, file.look(key, shelf), shelf, len(file.materials) <= 1, {**materials.get("*", {}), **materials.get("plain" if name is None else name, {})})
         return used[key]
 
-    parts, arrays, size, polygons, taken, again = [], {}, 0, 0, set(), {}
+    parts, arrays, size, polygons, taken, again, repeated = [], {}, 0, 0, set(), {}, np.zeros(2, int)
     for id_, one in enumerate(file.drawn):
         where = [i for i in one.nodes if i not in unseen]
         form = one.form() if where else None
@@ -583,6 +584,10 @@ def read(data, path, own=None, *, map_transforms=False):
                                     rows.append(row)
                             if any(map(len, rows)):          # a hat has the shapes of the face it sits on, and none may move it
                                 arrays[f"{k}.looks"], arrays[f"{k}.steps"] = np.concatenate(rows), np.array(steps, float)
+                    if most and node in file.instances:       # before the first of them is made
+                        repeated += copies*len(tri), copies
+                        if (repeated > most).any():
+                            raise Broken("The copies in this file come to more than the {:,} triangles or {:,} parts that this renderer draws. A copy is a part for each of its materials. Use fewer or simpler copies".format(*most))
                     k = colored[known]
                     name = one.names[s] if one.names else nodes[node] or one.name or "part"
                     if one.split or len(found) > 1 and not one.names:

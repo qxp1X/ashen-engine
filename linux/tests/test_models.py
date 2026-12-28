@@ -60,6 +60,26 @@ def panel(folder, vertex_alpha=None):
     return path
 
 
+def repeated(path, triangles, copies, materials=1):
+    """One triangle, listed so many times for each material and standing in a row of so many copies."""
+    places = np.zeros((copies, 3), "<f4")
+    places[:, 0] = np.arange(copies)
+    data = np.array([[0,0,0], [1,0,0], [0,1,0]], "<f4").tobytes(), np.tile(np.arange(3, dtype="<u4"), triangles).tobytes(), places.tobytes()
+    starts = np.cumsum([0, *map(len, data)]).tolist()
+    ext = "EXT_mesh_gpu_instancing"
+    doc = dict(asset=dict(version="2.0"), extensionsUsed=[ext], scenes=[dict(nodes=[0])],
+               nodes=[dict(mesh=0, extensions={ext: dict(attributes=dict(TRANSLATION=2))})],
+               materials=[{} for _ in range(materials)],
+               meshes=[dict(primitives=[dict(attributes=dict(POSITION=0), indices=1, material=k) for k in range(materials)])],
+               accessors=[dict(bufferView=i, count=n, type=kind, componentType=number) for i, (n, kind, number) in
+                          enumerate([(3, "VEC3", 5126), (3*triangles, "SCALAR", 5125), (copies, "VEC3", 5126)])],
+               bufferViews=[dict(buffer=0, byteOffset=a, byteLength=len(b)) for a, b in zip(starts, data)],
+               buffers=[dict(uri=path.stem+".bin", byteLength=starts[-1])])
+    path.with_suffix(".bin").write_bytes(b"".join(data))
+    path.write_text(json.dumps(doc))
+    return path
+
+
 class ImportedModels(unittest.TestCase):
     def setUp(self):
         from studio import models
@@ -127,6 +147,29 @@ class ImportedModels(unittest.TestCase):
                 actual, reference = [r.render(*s.frame(t)) for s in shots]
                 np.testing.assert_array_equal(actual, reference)
             self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_gltf_instances_stop_at_what_can_be_drawn(self):
+        """A file of a few hundred KB can ask for more than OpenGL draws, so it is turned away before its copies are made."""
+        from studio import model, models
+        from studio.schema import Problem
+        most = "more than the 8,000,000 triangles or 262,144 parts"
+        for triangles, copies in ((16_000, 501), (1, (1 << 18)+1)):
+            with self.subTest(triangles=triangles, copies=copies):
+                with self.assertRaisesRegex(Problem, most):
+                    models.take_in(repeated(self.folder/"many.gltf", triangles, copies))
+                self.assertFalse((models.HOME/"many").exists())
+        _, saved = models.take_in(repeated(self.folder/"fits.gltf", 16_000, 500))
+        self.assertEqual((saved["report"]["triangles"], saved["report"]["parts"]), (8_000_000, 500))
+        path = repeated(self.folder/"few.gltf", 2, 5)
+        for limit in ((10, 5), None):                           # exactly as many as may be, and a renderer without a limit
+            self.assertEqual(len(model.read(path.read_bytes(), path, most=limit)[0]["parts"]), 5)
+        for limit in ((9, 5), (10, 4)):
+            with self.assertRaises(model.Broken):
+                model.read(path.read_bytes(), path, most=limit)
+        path = repeated(self.folder/"two.gltf", 1, 5, materials=2)       # each material of a copy is drawn on its own
+        self.assertEqual(len(model.read(path.read_bytes(), path, most=(10, 10))[0]["parts"]), 10)
+        with self.assertRaisesRegex(model.Broken, "9 parts that this renderer draws. A copy is a part for each of its materials"):
+            model.read(path.read_bytes(), path, most=(10, 9))
 
     def test_gltf_instances_defaults_and_bad_attributes(self):
         from studio import gltf, model
