@@ -11,6 +11,8 @@ from ashen_core.scene import unit, vector
 from studio.flatten import flatten, mirror, material_row, plain_finish, swarm_materials
 import kernels
 
+LAMPS = "Warp does not draw lamps. Take them out of the scene, or draw it with ./run.sh, whose OpenGL renderer has them"
+
 
 def device_for(name):
     # stdout belongs to the CLI / stdio MCP, including during first-time JIT.
@@ -135,7 +137,8 @@ class Renderer:
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *,
                  source=None, device="cuda:0", reuse_meshes=False):
         if source is not None:
-            raise ValueError("Custom Metal shaders require ./run.sh shot on Apple Silicon")
+            raise ValueError("Warp runs no Metal shader hooks (COMMON, SKY, MOVE, MATERIAL, SURFACE, POST). Take them "
+                             "out of the shot, or draw it with ./run.sh shot")
         if not all(type(n) is int and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Dimensions and shadow size must be integers from 1 to 16384")
         if type(samples) is not int or samples not in (1, 2, 4):
@@ -198,8 +201,11 @@ class Renderer:
                 shadow = geometry if all_cast else mesh(casters)
                 world.casters = shadow.id
             world.normals = wp.array(np.ascontiguousarray(vertices[:, 3:6]), dtype=wp.vec3)
-            mats = np.ascontiguousarray(vertices[::3, 6:]).reshape(-1, 3, 3)
-            world.materials = wp.array(mats, dtype=wp.vec3)
+            # Only a painted figure varies inside a triangle. The rest needs a third of the rows.
+            mats = vertices[:, 6:].reshape(-1, 3, 9)
+            world.painted = int((mats[:, 1:] != mats[:, :1]).any())
+            mats = mats if world.painted else mats[:, 0]
+            world.materials = wp.array(np.ascontiguousarray(mats).reshape(-1, 3, 3), dtype=wp.vec3)
         # World holds only mesh IDs. Keep both owners through readback.
         packed = SimpleNamespace(token=token, parts=parts, shadows=shadows, world=world, geometry=geometry, shadow=shadow)
         if parts is not None:
@@ -211,6 +217,8 @@ class Renderer:
         return packed
 
     def render(self, scene, camera, *, shadows=True):
+        if len(getattr(scene, "lamps", ())):
+            raise ValueError(LAMPS)                   # the picture would not show that they are missing
         view = view_for(scene, camera, self.width / self.height)
         with self._lock, wp.ScopedDevice(self._device):
             if self._pixels is None:

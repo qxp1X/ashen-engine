@@ -4,7 +4,8 @@ from functools import partial
 from studio.flatten import plain_finish
 from studio.headless import HeadlessStudio
 from studio.render import render
-from backend import Renderer, check_atmosphere, device_for
+from studio.schema import Problem
+from backend import LAMPS, Renderer, check_atmosphere, device_for
 from video import stream
 
 
@@ -26,6 +27,8 @@ class WarpStudio(HeadlessStudio):
     def render(self, shot, action, args, revision):
         if getattr(shot, "cities", None):
             raise ValueError("Use the OpenGL or Metal renderer for a city with streets and rooms")
+        if shot.data.get("lamps"):                    # said in a plan too. A Python shot shows its lamps only once it draws
+            raise Problem("lamps", LAMPS)
         # Reuse the camera survey for movies. A script can introduce effects later,
         # so the renderer also checks each actual view before drawing it.
         data = shot.data
