@@ -182,7 +182,12 @@ def write(destination, frames, fps, width, height, codec="h264", *, ahead=False)
                     process.stdin.close()
                 except BrokenPipeError:
                     broken = True
-            if process.wait() or broken or not count or not temp.is_file() or not temp.stat().st_size:
+            try:
+                process.wait()
+            except BaseException:
+                process.kill()  # A wait that Ctrl-C ends leaves FFmpeg running.
+                raise
+            if process.returncode or broken or not count or not temp.is_file() or not temp.stat().st_size:
                 detail = _diagnostic(errors)
                 if broken and not detail:
                     detail = "The encoder stopped accepting frames early."

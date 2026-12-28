@@ -150,6 +150,30 @@ sys.exit(1)
                 make(self.folder / name)
             self.assertFalse((self.folder / name).exists())
 
+    def test_ctrl_c_ends_an_encoder_that_finishes_its_file(self):
+        script = "import sys, time; sys.stdin.buffer.read(); time.sleep(20)"
+        source = encode.write(self.folder / "shot.mp4", moving(), FPS, WIDTH, HEIGHT)
+        popen, started = subprocess.Popen, []
+
+        def slow(args, **options):
+            if "stdin" not in options:
+                return popen(args, **options)
+            started.append(popen([sys.executable, "-I", "-c", script], **options))
+            signal.setitimer(signal.ITIMER_REAL, 1)
+            return started[-1]
+
+        def interrupt(*_):
+            raise KeyboardInterrupt
+
+        self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, interrupt))
+        for name, make in (("film.mp4", lambda path: encode.write(path, moving(), FPS, WIDTH, HEIGHT)),
+                           ("scored.mp4", lambda path: media.join([source], path, np.zeros((120000, 2), np.float32)))):
+            with self.subTest(name):
+                with patch.object(subprocess, "Popen", slow), self.assertRaises(KeyboardInterrupt):
+                    make(self.folder / name)
+                self.addCleanup(started[-1].kill)
+                self.assertEqual(started[-1].wait(5), -signal.SIGKILL)
+
 
 class DrawingAhead(Fresh):
     """Studio draws the next frame while FFmpeg takes the last one."""

@@ -339,7 +339,12 @@ def join(paths, dest, sound=None):
                     movie.stdin.close()
                 except BrokenPipeError:
                     broken = True
-            if movie.wait() or broken or not staging.is_file() or not staging.stat().st_size:
+            try:
+                movie.wait()
+            except BaseException:
+                movie.kill()  # A wait that Ctrl-C ends leaves FFmpeg running.
+                raise
+            if movie.returncode or broken or not staging.is_file() or not staging.stat().st_size:
                 errors.seek(max(0, errors.tell()-8192))
                 reason = errors.read(8192).decode(errors="replace").strip()
                 if broken and not reason:
