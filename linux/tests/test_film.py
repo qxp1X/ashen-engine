@@ -1,0 +1,72 @@
+"""How a film is put together from its pieces."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from ashen_core import renderer
+from studio import film
+
+CPU = "llvmpipe (LLVM 21.1.8, 256 bits)"
+CARD = "D3D12 (NVIDIA GeForce RTX 5060)"
+SCENE = {"version": "1", "duration": .2, "camera": {"eye": [0, -4, 1], "target": [0, 0, .5]}, "light": {"direction": [1, -1, 1]}}
+
+
+class Devices(unittest.TestCase):
+    """A film that was stopped can go on with another device. All is drawn by Mesa's rasteriser here, only its name changes."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)/"boxes"
+        (self.folder/"pieces"/film.WORK).mkdir(parents=True)
+
+    def film(self, **shots):
+        shots = [{"name": name, "look": {"quality": "standard"}, "scene": {
+            **SCENE, "materials": {"paint": {"color": color}}, "objects": {"box": {"shape": "box", "material": "paint"}}}} for name, color in shots.items()]
+        return film.Film(self.folder, False, True, {"title": "Boxes", "sound": False, "shots": shots})
+
+    def draw(self, one, pieces, device):
+        """Draw some pieces with a device that says this is its name."""
+        with patch.object(renderer.Renderer, "kind", property(lambda _: "cpu" if renderer.describe({"GL_RENDERER": device})[1] else "gpu")):
+            film.drawn(one, pieces, lambda *_: None)
+
+    def finish(self, one):
+        with patch.object(film, "noticed", return_value=[]):
+            film.planned(one, [])
+            return film.finish(one, one.pieces(), {}, [], None)["found"]
+
+    def test_the_renderer_knows_what_it_is(self):
+        with renderer.Renderer(16, 16) as r:
+            for name, kind in ((CPU, "cpu"), (CARD, "gpu")):
+                with patch.dict(r._device, name=name):
+                    self.assertEqual(r.kind, kind)
+
+    def test_a_film_drawn_on_two_devices_says_so(self):
+        one = self.film(first="#c04020", second="#2040c0")
+        a, b = one.pieces()
+        self.draw(one, [a], CPU)
+        self.draw(one, [b], CARD)
+        self.assertTrue(a.good() and b.good())      # what is drawn stays drawn
+        # A question about the film may not open a context.
+        with patch.object(renderer, "create_standalone_context", side_effect=AssertionError("a context")):
+            found = [f for f in self.finish(one) if f["id"] == "two devices"]
+        self.assertEqual([(f["at"], f["shot"], f["wrong"]) for f in found], [(round(b.start/one.fps, 3), "second", True)])
+
+        self.draw(one, [b], CPU)
+        self.assertFalse([f for f in self.finish(one) if f["id"] == "two devices"])
+
+        # Pieces that do not tell what drew them, as on a Mac.
+        self.draw(one, [b], CARD)
+        for piece in (a, b):
+            note = piece.file.with_suffix(".json")
+            told = json.loads(note.read_text())
+            self.assertEqual(told.pop("device"), "cpu" if piece is a else "gpu")
+            note.write_text(json.dumps(told))
+            self.assertTrue(piece.good())
+            self.assertFalse([f for f in self.finish(one) if f["id"] == "two devices"])
+
+
+if __name__ == "__main__":
+    unittest.main()

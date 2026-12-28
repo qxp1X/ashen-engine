@@ -1047,6 +1047,11 @@ class Renderer:
     def device(self):
         return self._device.copy()
 
+    @property
+    def kind(self):
+        """gpu or cpu. The two do not draw exactly the same picture."""
+        return "cpu" if describe({"GL_RENDERER": self._device["name"]})[1] else "gpu"
+
     def _clear_samplers(self):
         # A sampler overrides the next texture bound at the same unit too.
         for unit, sampler in self._bound_samplers:

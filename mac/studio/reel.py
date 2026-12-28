@@ -254,6 +254,7 @@ class Layer:
         self.first, self.size, self.file, self.home = draw["from"], job["size"], draw.get("file"), Home()
         self.fps = job["fps"]/draw.get("speed", 1)                             # frames in a second of the shot
         self.movie, self.draw, self.next = draw["kind"] == "movie", None, None
+        self.kind = None                                                       # gpu or cpu, where a film can be drawn by either
         self.frames = None
         self.under, self.over = 0, False                                       # frames begun and not finished, and whether no more will come
         with self.home:
@@ -274,6 +275,7 @@ class Layer:
             gathers(shot, plan, settings, True, draw.get("draft", False))
         self.draw = Drawing(shot, plan, settings, (w, h), job["name"], running=True, draft=draw.get("draft", False))
         self.draw.__enter__()
+        self.kind = getattr(self.draw.renderer, "kind", None)
 
     def close(self):
         """It goes with its last frame."""
@@ -352,7 +354,7 @@ class Reel(Work):
 
         def picture():
             try:
-                return finish(), agreed(l.home.sources() for l in layers)
+                return finish(), agreed(l.home.sources() for l in layers), next((l.kind for l in layers if l.kind), None)
             finally:
                 for l in layers:
                     l.under -= 1

@@ -542,11 +542,12 @@ def drawn(film, pieces, progress, came=lambda: None):
     items = [[(n, i) for i in range(p.frames)] for n, p in enumerate(pieces)]
     with closing(reel), closing(flow(reel, [*items[0], *looks.values(), *chain(*items[1:])])) as frames:
         for n, p in enumerate(pieces):
-            began, sources = time.time(), {}
+            began, sources, kinds = time.time(), {}, set()
 
             def picture():
-                pixels, files = next(frames)
+                pixels, files, kind = next(frames)
                 sources.update(agreed((sources, files)))
+                kinds.add(kind)
                 came()
                 return pixels
             p.file.with_suffix(".json").unlink(missing_ok=True)
@@ -560,7 +561,7 @@ def drawn(film, pieces, progress, came=lambda: None):
                 wrong = failure(exc)
                 raise Problem(f"shot {p.shot}", wrong["message"]+(f" ({Path(wrong['file']).name} line {wrong['line']})" if "file" in wrong else "")) from exc
             os.replace(new, p.file)
-            write(p.file.with_suffix(".json"), {"frames": p.frames, "seconds": round(time.time()-began, 2), "from": marks(sources, film.folder)})
+            write(p.file.with_suffix(".json"), {"frames": p.frames, "seconds": round(time.time()-began, 2), **({"device": min(kinds)} if None not in kinds else {}), "from": marks(sources, film.folder)})
             progress(p)
             if not n:                                 # they were asked for once the chip had something to do
                 for note in looks: seen(film, note, next(frames))
@@ -813,8 +814,21 @@ def finish(film, pieces, state, cues, plan):
     state["doing"] = "watching"
     write(work/"now.json", state)
     known = facts(film, cues)
+    known["known"] += mixed(film, pieces)
     told_ = watch.film(movie, work/WORK/film.sheet.name, **known)
     return {**files, **told_, "look": publish(work/WORK/film.sheet.name, film.sheet, film), "known": known, "published": film.published}
+
+
+def mixed(film, pieces):
+    """Whether a GPU drew some of the pieces and the CPU others, as when a film was stopped and went on with another device.
+    Both are good, so nothing is drawn again. A piece that does not say what drew it counts for neither."""
+    drawn = [(p, kind) for p in pieces if (kind := read(p.file.with_suffix(".json")).get("device"))]
+    for (_, before), (p, kind) in zip(drawn, drawn[1:]):
+        if kind != before:
+            return [dict(id="two devices", at=round(p.start/film.fps, 3), shot=p.shot, wrong=True,
+                         what=f"Part of this film was drawn on a GPU and part on the CPU, and the two do not look quite the same. The first change is in {p.shot}.",
+                         fix="To draw all of it on one of them, delete the film's `pieces` folder and run film again.")]
+    return []
 
 
 def facts(film, cues):
