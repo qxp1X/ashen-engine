@@ -10,7 +10,7 @@ import resource
 from stat import S_ISDIR
 import sys
 import tempfile
-from time import monotonic, process_time
+from time import monotonic, process_time, sleep
 
 TRIAL = os.environ.get("ASHEN_CREW")         # "4+4,8" tries how work would be spread with 4 fast and 4 slow cores and 8 GB
 
@@ -86,16 +86,25 @@ def spare():
     is ever swapped, and less what helpers were promised and do not hold yet. Every process of Ashen goes by this, again and
     again. When there is less than nothing it lets go of what it keeps, and when that is not enough, of its helpers.
     The promises are read first. What a helper takes in between then counts twice for a moment, and never not at all."""
-    owed = sum(max(0, most-weight(process)) for process, most in told("core") if most)
+    films = [*told("film")]
+    due = owed(told("core"))+(0 if [p for p, _ in films] == [os.getpid()] else owed(films))       # a film that is alone may use what it was promised for helpers, too
     whole, free = memory()
-    return free-whole//10-owed
+    return free-whole//10-due
 
 
-def weight(process=None):
-    """What a process of this user holds, on the chip too. This one, if none is named, and nothing for 0, which is one to come."""
+def owed(promised):
+    """What was promised and is not held yet."""
+    return sum(max(0, most-weight(process)) for process, most in promised if most)
+
+
+def weight(process=None, own=False):
+    """What a process of this user holds, on the chip too. This one, if none is named, and nothing for 0, which is one to come.
+    Linux counts what several share for each of them. `own` is without that, and so what is free once it has gone."""
     if process is None: process = os.getpid()
     if sys.platform != "darwin":
-        with suppress(OSError): return int(Path(f"/proc/{process}/statm").read_text().split()[1])*mmap.PAGESIZE
+        with suppress(OSError):
+            held, shared = map(int, Path(f"/proc/{process}/statm").read_text().split()[1:3])
+            return (held-shared if own else held)*mmap.PAGESIZE
         return 0
     out = (ct.c_uint64*64)()
     ct.CDLL(None).proc_pid_rusage(process, 0, out)
@@ -179,6 +188,52 @@ def seat(most=0):
     os.close(file)
 
 
+FILM = 8 << 30                               # what the process that asked for a large film comes to hold more than before, without its helpers
+films = 0                                    # those this process is at, or helps with. One inside another never waits for it
+
+
+def room():
+    """A place for a film, or None when there is no memory for a large one beside those that are being drawn. The first one always
+    gets one. What helpers hold counts as free, as a film goes before them: once it is promised its memory the others see that
+    there is too little, and let go of as many as it takes. One at a time looks."""
+    import fcntl
+    with open(os.open(lies("door", 0), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "rb") as door:
+        fcntl.flock(door, fcntl.LOCK_EX)
+        first = not any(True for _ in told("film"))
+        if not first and spare()+sum(weight(process, own=True) for process, _ in told("core")) < FILM: return
+        file = next((file for k in range(99) if (file := taken(k, "film")) is not None), None)
+        if file is None: raise OSError("No place for a film")
+        try: promise(file, os.getpid(), weight()+FILM)
+        except BaseException: os.close(file); raise
+        return file
+
+
+@contextmanager
+def film(waits=None):
+    """While a whole film is drawn. The first one begins at once, with every core and the chip. Another begins as soon as there is
+    room for it beside the others, or when they are done, whichever Ashen of this user they come from. Together they would take
+    about as long, and more memory than there is. `waits` hears None when that begins, and then how many seconds it took. Gives
+    a call for when the film has shown what it holds."""
+    global films
+    file = began = None
+    said = False
+    try:
+        while not films:
+            try: file = room()
+            except OSError: break                                # where no file can be locked each goes by itself, as spare() says
+            if file is not None: break
+            began = began or monotonic()
+            if waits and not said and monotonic()-began > 1: said = waits(None) or True
+            sleep(.2)
+        films += 1
+        try:
+            if waits and began: waits(monotonic()-began)
+            yield lambda: file is not None and promise(file, os.getpid(), 0)
+        finally: films -= 1
+    finally:
+        if file is not None: os.close(file)
+
+
 @contextmanager
 def held(most):
     """Cores that no helper has now, at most so many of them, for as long as this goes on. Gives how many there are."""
@@ -208,7 +263,7 @@ class Machine:
 
     def __enter__(self):
         self.began, self.cpu, self.spans, self.helpers = monotonic(), process_time(), [], 0
-        self.frame_helpers = 0
+        self.frame_helpers = self.late = 0
         self.accounts.append(self)
         return self
 
@@ -222,6 +277,10 @@ class Machine:
             one.cpu -= cpu
             one.spans.extend(spans)
 
+    def waited(self, seconds):
+        """Seconds in line behind other films. They say nothing about how well the cores were used."""
+        self.began, self.late = self.began+seconds, self.late+seconds
+
     @classmethod
     def most(cls, helpers, frames=False):
         for one in cls.accounts:
@@ -232,4 +291,5 @@ class Machine:
         """How many cores were at work on average, the most helpers at once, and the part of the time the chip had work."""
         wall = monotonic()-self.began
         out = {"cores": round((process_time()-self.cpu)/wall, 1), "helpers": self.helpers, "frame_helpers": self.frame_helpers}
+        if self.late: out["waited"] = round(self.late, 1)
         return {**out, "chip": round(union(self.spans, self.began)/wall, 2)} if self.spans else out

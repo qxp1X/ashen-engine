@@ -2332,7 +2332,7 @@ struct CoreRenderer {
         [e setTexture:reach atIndex:0];
         [e setTexture:reached atIndex:1];
         [e dispatchThreads:MTLSizeMake(reach.width,reach.height,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
-        const int count = int(view[79]), span[] = {before,looks};
+        const int count = int(view[79]), span[] = {before,looks,flashes != 0,0};
         [e setBytes:span length:sizeof(span) atIndex:0];
         simd_float4 offsets[9];
         for (int k=0;k<9;++k) {

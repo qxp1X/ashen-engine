@@ -73,6 +73,10 @@ class Work:
     def kin(self, item):
         """Items of a kind share what the first of them makes, so whoever began one kind stays with it."""
 
+    def overlap(self, item, answer):
+        """How many neighbouring views a second renderer would have to repeat."""
+        return 0
+
     def second(self, item):
         """Where in the film this item belongs."""
         return item
@@ -122,8 +126,9 @@ def bulk(result):
 # A helper.
 
 def serve(link, life):
-    from . import engine, update
+    from . import engine, machine, update
     global inside
+    machine.films += 1                                           # what is drawn in here is a part of what somebody waits for
     inside, link = True, socket.socket(fileno=link)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     with suppress(PermissionError): os.nice(10)                  # windows and whoever asked come first, where allowed
@@ -234,6 +239,7 @@ class Helper:
         self.taken = self.spoke
         self.owes = self.last = self.holds = 0                   # items without an answer, those of the last order, bytes
         self.shown = False                                       # whether it has made something, and so holds what that needs
+        self.drew = False                                        # whether any of its answers used the GPU
         self.lends = False                                       # whether it is at somebody's list
         self.undelivered = False
         self.left = None                                         # when it may be asked to leave what it has not begun
@@ -364,7 +370,7 @@ class Foreman(threading.Thread):
         except Exception as problem:
             self.wrong = problem
         finally:
-            while self.crew: self.part(self.crew[-1], warm=not self.failures and not self.crew[-1].owes)
+            while self.crew: self.part(self.crew[-1], warm=not self.failures and not self.crew[-1].owes and spare() >= 0)
             if self.packed: os.close(self.packed)
         if (wrong := self.wrong) and not self.failures and select.select([], [2], [], 1)[1]:           # nothing is said where nobody reads
             said = f"The rest is done in one process. {type(wrong).__name__}: {wrong}"
@@ -383,8 +389,9 @@ class Foreman(threading.Thread):
         self.table.give_back(h)
         if h is self.going:                                      # it goes for good, whoever sends it
             self.going, self.went, warm = None, True, False
-            with self.table.news: self.job.recent.clear()        # what the chip did with it says nothing about now
-        if self.table.sequence > 1: self.job.leave()             # what it had not drawn comes first now, not the end of a long run
+            with self.table.news:
+                self.job.recent.clear()                      # measure again without that renderer
+                self.table.load = 1.
         self.table.workers = 1+len(self.crew)-self.away
         self.since, self.rates = None, []
         with suppress(OSError):
@@ -406,21 +413,23 @@ class Foreman(threading.Thread):
         worth = self.job.wants_help(lists)
         # A renderer can grow by gigabytes between opening a shot and returning
         # its first frame. Measure that before opening another on the same GPU.
-        gpu_bound = self.job.chip > 0 and (self.table.sequence > 1 or self.job.chip >= self.job.cpu)
-        if self.table.sequence and n > len(shown) and (gpu_bound or self.away or not shown):
-            worth = False
+        if self.table.sequence and n > len(shown) and (self.job.gpu_bound() or self.away or not shown):
+            # A helper working through a CPU list has no first frame to report.
+            # It can still use company once it has actually begun lending.
+            worth = lists > start() and all(h.shown or h.lends for h in self.crew)
         worth = worth and all(h.owes or h.lends or monotonic()-h.taken < start(h.kind) for h in self.crew)
         if self.going or self.went and self.full() is not False: worth = False       # first see how the chip does without the one that went
-        if not worth and (not n or monotonic()-self.looked < .1): return
+        if not worth and (not (n or idle) or monotonic()-self.looked < .1): return
         self.looked = monotonic()
         if monotonic() < self.recheck: return
-        if (idle or n and self.crew[-1].seat is not None) and spare() < 0:         # rather one less than a machine that swaps
+        last = next((h for h in reversed(self.crew) if h.seat is not None), None)                 # not the one that draws for whoever asked
+        if (idle or last) and spare() < 0:                       # rather one less than a machine that swaps
             self.recheck = monotonic()+max(1., self.job.pace())
             if not self.short: self.short = True                 # everybody lets go of what he keeps first
             elif idle: idle.pop().end()
             else:
-                self.size = max(self.size, weight(self.crew[-1].process.pid))
-                self.part(self.crew[-1])
+                self.size = max(self.size, weight(last.process.pid))
+                self.part(last)
             return
         self.short = False
         size = self.size or weight()
@@ -499,7 +508,14 @@ class Foreman(threading.Thread):
             if self.table.sequence > 1 and h.owes >= self.job.work.ahead: continue
             if h.owes > h.last or h.owes and not h.holds: continue
             if h.owes >= self.job.work.ahead and h.owes*self.table.pace(h) > .1: continue        # nothing waits behind something long
-            run = self.table.claim(h, self.job.pace(), start(h.kind) if self.job.count and not h.holds else 0, stay=h.owes > 0)
+            with self.table.news:
+                # A helper for a posted CPU list need not open a renderer too.
+                if self.table.sequence and h.seat is not None and not h.drew:
+                    if self.table.load >= .97: continue
+                    # Only serialize first frames under the same GPU pressure
+                    # that would hold back hiring. CPU-heavy openings can overlap.
+                    if self.job.gpu_bound() and any(q is not h and q.owes and not q.drew for q in self.crew): continue
+                run = self.table.claim(h, self.job.pace(), start(h.kind) if self.job.count and not h.holds else 0, stay=h.owes > 0)
             if not run: continue
             h.owes, h.last, h.left = h.owes+len(run), len(run), monotonic()+SLICE
             if h.owes == h.last: h.spoke = monotonic()
@@ -544,10 +560,11 @@ class Foreman(threading.Thread):
             if word != "made": continue
             batch, wall, cpu, spans, holds = more
             if not h.holds: starts[h.kind] = max(0., monotonic()-h.taken-wall)
-            self.job.timed(h, batch[0][0], len(batch), wall, spans)
+            self.job.timed(h, batch[0], len(batch), wall, spans)
             self.longest, h.spoke, h.holds = max(self.longest, monotonic()-h.spoke), monotonic(), holds
             if h.seat is not None and not h.shown: promise(h.seat, h.process.pid, 0)              # from here on it is seen in what is free
             h.shown = True
+            if spans: h.drew = True
             h.owes -= len(batch)
             Machine.note(cpu, spans)
             for answer in batch:
@@ -587,20 +604,31 @@ class Foreman(threading.Thread):
         """Frames of a film can fill the chip long after somebody came to help with them. From then on the last helper makes nothing
         faster and still holds gigabytes. So it finishes what it has begun and goes, and then the one before it, for as long
         as the chip stays full. When it has time left somebody comes again, and stays twice as long as the last time."""
-        h = self.crew[-1] if self.crew else None
         if self.going not in self.crew: self.going = None
         if self.going:
             if not (self.going.owes or self.going.lends): self.part(self.going)
             return
-        if self.table.sequence == 1 or not h or h.seat is None or not all(h.shown for h in self.crew) or monotonic() < self.calm: return
+        if monotonic() < self.calm: return
+        # A helper lending only CPU time never reports a frame. It neither
+        # keeps an extra renderer alive nor replaces one in this decision.
+        if any(h.owes and not h.shown for h in self.crew): return
+        h = next((h for h in reversed(self.crew) if h.drew and h.seat is not None), None)
+        if h is None: return
         if not self.full(): return
-        self.going = h
-        if h.owes: self.send(h, "leave", ())
+        with self.table.news:
+            one = self.table.with_.get(h)
+            # A new cut starts with just one frame to measure its cost. Don't
+            # discard that window before its only renderer can claim the run.
+            if one and one.at == 1 and not one.count and (not one.met or one.overlap) and one.free:
+                if self.table.next(one, min(self.table.stop, self.table.at+self.table.window)): return
+            self.going = h
+        # Finish the reserved stretch. Memory pressure can still evict it immediately.
+        if h.owes and not (one and one.overlap): self.send(h, "leave", ())
 
     def full(self):
         """Whether the chip has all it can do, or None as long as too few frames have shown it."""
         with self.table.news:
-            enough = self.table.sequence//4
+            enough = self.job.recent.maxlen//4
             if len(self.job.recent) < enough: return None
             return sum(map(bool, self.job.recent)) >= enough and self.job.occupancy() >= .97
 
@@ -614,7 +642,9 @@ class Job:
         self.work, self.items = work if isinstance(work, Work) else Call(work), items
         self.table, self.flowing = Table(len(items), [self.work.kin(x) for x in items], self.work.builds, self.work.sequence), flowing
         if flowing: self.table.window = cores()                  # until a result has shown how much many of them hold
-        self.recent = deque(maxlen=self.table.sequence)        # completed GPU intervals, across every frame worker
+        # Independent exposures can also fill the GPU. Keep enough history
+        # to distinguish sustained load from the first few frames.
+        self.recent = deque(maxlen=max(32, self.table.sequence) if self.table.sequence else 0)
         self.heaviest = 1
         self.made = self.foreman = self.lost = None
         self.path = sys.path[:]                                  # where what the items need is found
@@ -639,17 +669,29 @@ class Job:
         """Seconds of an item that others could take over. While the chip works, or something else is waited for, nobody can."""
         return min(self.cpu, max(0., self.wall-self.chip))/self.count if self.count else self.pace()
 
-    def timed(self, worker, k, count, wall, spans):
+    def timed(self, worker, first, count, wall, spans):
+        k, state, answer = first
         with self.table.news:
+            one = self.table.kin[k]
+            if self.table.sequence > 1 and not one.met and state == DONE:
+                one.overlap = self.work.overlap(self.items[k], answer)
             self.table.timed(worker, k, count, wall, union(spans))
-            if self.table.sequence > 1: self.recent.append(spans)
+            if self.table.sequence:
+                self.recent.append(spans)
+                self.table.load = self.occupancy()
+
+    def gpu_bound(self):
+        """Measure one new renderer at a time for shared views or GPU-heavy frames."""
+        return self.chip > 0 and (self.table.sequence > 1 or self.chip >= self.cpu)
 
     def occupancy(self):
         """Use completed GPU work, counting overlapping queues once. Reconsider as the shot changes."""
         spans = [span for batch in self.recent for span in batch]
         if not spans: return 0.
-        # The first frame can include a whole exposure window. Wait for normal frames.
-        if len(self.recent) <= self.work.ahead: return 1.
+        # A cold exposure window can fill the GPU. Independent frames limited
+        # by CPU work can start together before a full history is available.
+        if len(self.recent) <= self.work.ahead:
+            return 0. if self.table.sequence == 1 and self.cpu > self.chip else 1.
         length = max(end for _, end in spans)-min(start for start, _ in spans)
         return union(spans)/length if length > 0 else 0.
 
@@ -662,14 +704,14 @@ class Job:
             if self.table.sequence:
                 end = min(self.table.stop, self.table.at+self.table.window)
                 if not any(self.table.next(one, end) for one in self.table.kinds.values()): return False
-                # First-frame setup includes building shared assets. Charging
-                # that to every worker can keep a whole CPU-bound shot serial.
+                # This applies to a fresh cut too. CPU-only work has no GPU intervals.
+                if self.table.load >= .97: return False
                 if self.table.sequence == 1: return self.table.free >= self.work.ahead
                 # The idle part of a run must pay for redrawing its neighbours.
                 # Another shot has no such overlap, nor do CPU-only tasks.
                 gain, kind = self.table.best(self.pace())
                 if gain <= start() or kind is None: return False
-                if kind.at and (load := self.occupancy()):
+                if kind.at and not kind.overlap and (load := self.table.load):
                     run = min(self.table.sequence, min(kind.free, self.table.window)/(kind.at+1))
                     if run*(1-load) <= load*self.table.sequence/8: return False
                 return True
@@ -677,6 +719,10 @@ class Job:
 
     def mine(self, wait):
         with self.table.news:
+            # A helper can give back the first missing frame before it leaves,
+            # even with no debt left at part(). Check before starting more work.
+            if self.table.sequence > 1 and self.run and self.table.at < self.run[0] and self.table.who[self.table.at] is None:
+                self.leave()
             if not self.run: self.run, self.left = self.table.claim(self, self.pace(), stay=not wait), monotonic()+SLICE
             self.idle = not self.run
             if self.run:
@@ -711,7 +757,7 @@ class Job:
         else:
             self.count, self.wall, self.cpu, self.chip = self.count+1, self.wall+wall, self.cpu+cpu, self.chip+union(spans)
         self.weigh(answer[2])
-        self.timed(self, answer[0], 1, wall, spans)
+        self.timed(self, answer, 1, wall, spans)
         self.table.settle(*answer)
         if not self.asked and self.count: self.call()
         return True

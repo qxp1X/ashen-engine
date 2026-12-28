@@ -1,7 +1,7 @@
 """Preview and stream the same camera samples through the selected renderer."""
 from bisect import bisect_right
 from collections import deque
-from contextlib import closing, redirect_stdout, suppress
+from contextlib import closing, nullcontext, redirect_stdout, suppress
 from copy import copy
 from itertools import combinations
 from functools import lru_cache, partial
@@ -25,7 +25,7 @@ from .direct import Script
 from .flatten import material_row
 from .lens import walk
 from .live import Live, allow, moved, opened
-from .machine import Machine
+from .machine import Machine, film
 from .scene import Shot, framing
 from .schema import Problem
 from .quality import resolve
@@ -280,7 +280,7 @@ class Drawing(Reader):
     from one frame to the next only saves work. For the crew it gives each picture with what the film tells about that moment."""
     ahead, builds = 3, True
 
-    def __init__(self, shot, plan, settings, size, name="full", *, action="render", report=None, reusable=None, running=False, draft=False, renderer_type=Renderer):
+    def __init__(self, shot, plan, settings, size, name="full", *, action="render", report=None, reusable=None, running=False, draft=False, renderer_type=Renderer, defer=False):
         """`running` says that frames are asked for one after another, so each can share its poses with the next. A `draft`
         may be a few pixels off where something curves."""
         self.running, self.draft = (running or draft) and hasattr(renderer_type, "sweep"), draft
@@ -290,9 +290,15 @@ class Drawing(Reader):
         self.reusable = getattr(shot,"static",False) if reusable is None else reusable
         self.show(shot)
         self.made = dict(settings=settings, size=size, name=name, action=action, reusable=self.reusable, running=running, draft=draft, renderer_type=renderer_type)
-        self.renderer = renderer_type(*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048,
-                                      source=shot.source if isinstance(shot, Script) else None, **settings)
         if hasattr(renderer_type, "worked"): self.chip = renderer_type.worked
+        self.renderer = None
+        if not defer: self._create_renderer()
+
+    def _create_renderer(self):
+        size, name = self.size, self.made["name"]
+        shadow = 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048
+        source = self.shot.source if isinstance(self.shot, Script) else None
+        self.renderer = self.made["renderer_type"](*size, shadow, source=source, **self.made["settings"])
         self.report["shader"] = self.renderer.shader_sha256
 
     def show(self, shot):
@@ -307,7 +313,8 @@ class Drawing(Reader):
         self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
         self.frozen, self.near, self.laid, self.cut = None, {}, {}, 0.
         self.memory, self.said = plan.get("neighbours",0), {}
-        # Keep a rolling exposure on one worker for several whole windows.
+        self.lens_times = {}
+        self.cuts = tuple(c["at"] for c in shot.data.get("cuts", ()))
         self.sequence = max(1, 16*self.memory) if self.action == "render" else 0
 
     def __enter__(self):
@@ -322,18 +329,30 @@ class Drawing(Reader):
         # made here. Its pose cache and GPU slots still belong to it alone.
         paths = {lo: path for lo, path in self.paths.copy().items() if path} if self.memory else {}
         survey = dict(paths=paths, lenses={lo: self.lenses[lo] for lo in paths})
-        return partial(Drawing, **self.made), (self.shot, self.plan), survey
+        # A helper may only lend a hand on CPU work. Don't allocate a renderer
+        # while unpacking the job, before any frames have been assigned.
+        return partial(Drawing, defer=True, **self.made), (self.shot, self.plan), survey
 
     def open(self):
         super().open()
-        self.__enter__()
+        if self.renderer is not None: self.__enter__()
 
     def close(self):
-        self.__exit__(None, None, None)
+        if self.renderer is not None: self.__exit__(None, None, None)
         super().close()
+
+    def kin(self, t):
+        # Exposure samples never cross a cut. Each cut can use a separate renderer.
+        if self.memory and self.sequence: return bisect_right(self.cuts, t)
+
+    def overlap(self, item, answer):
+        return 2*self.memory
 
     def start(self, t):
         went()
+        if self.renderer is None:
+            self._create_renderer()
+            self.__enter__()
         pixels = self(t)
         facts = [some.copy() for some in self.facts]
         for some in self.facts: some.clear()
@@ -349,7 +368,9 @@ class Drawing(Reader):
         return answer                                    # pictures() hears what comes with it
 
     def counts(self):
-        return {k: v for k, v in self.renderer.device.items() if k in ("geometry_packs", "geometry_reuses", "acceleration_builds", "ray_pass_frames")}
+        keys = ("geometry_packs", "geometry_reuses", "acceleration_builds", "ray_pass_frames",
+                "temporal_starts", "temporal_looks", "temporal_reuses")
+        return {k: v for k, v in self.renderer.device.items() if k in keys}
 
     def pictures(self, times):
         """The pixels at each time, whoever draws them. Afterwards the report tells about all of them."""
@@ -374,7 +395,12 @@ class Drawing(Reader):
         shot, report = self.shot, self.report
         settled = None
         if views := self.lenses.get(self.cut):
-            lenses, settled = views[min(views,key=lambda t: abs(time-t))]
+            # walk() inserts by time. On a tie the earlier lens still wins.
+            if self.cut not in self.lens_times: self.lens_times[self.cut] = tuple(views)
+            times = self.lens_times[self.cut]
+            i = bisect_right(times, time)
+            if i and (i == len(times) or time-times[i-1] <= times[i]-time): i -= 1
+            lenses, settled = views[times[i]]
             shot.sites["lenses"] = {**lenses, "still": True}
         if self.frozen is not None:
             return self.seen(*shot.frame(time,self.frozen))
@@ -809,13 +835,21 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     name = getattr(shot, "name", None)
     if name:
         report["name"] = name
+
+    def waits(seconds):
+        live.say(doing="waiting" if seconds is None else action)
+        if seconds is not None: machine.waited(seconds)
+        if seconds is None or seconds > 1: print("Another film is being drawn, and there is not enough free memory for both. This one waits and then begins by itself."
+              if seconds is None else f"It begins now, after {seconds:.0f} s.", file=sys.stderr, flush=True)
     with (Machine() as machine,
           Live(keep=revision == "0"*20, doing=action, folder=str(TAKES/directory.name), name=name, width=w, height=h, frames=frames, fps=fps,
                revision=revision, at=at, geometry=plan["geometry"]) as live,
+          film(waits) if action == "render" else nullcontext(lambda: None) as shown,
           Drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable, running=action == "render",
                   renderer_type=renderer_type) as draw):
         def drawn_at(times):
             for pixels in draw.pictures(times):
+                shown()
                 live.notice(pixels)
                 yield pixels
 
@@ -885,7 +919,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     report.update(file=str(dest), take=directory.name, machine=machine.told(), elapsed=round(perf_counter()-start, 3))
     receipt = directory/"receipt.json"
     receipt.write_text(json.dumps(report, indent=2)+"\n")
-    result = {k: report[k] for k in ("revision","take","file","moved","elapsed","frames","fps","audio","luma_5_50_95","times")
+    result = {k: report[k] for k in ("revision","take","file","moved","elapsed","machine","frames","fps","audio","luma_5_50_95","times")
               if k in report}
     result["receipt"] = str(receipt)
     if "grasp_summary" in report:

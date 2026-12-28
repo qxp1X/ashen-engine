@@ -82,14 +82,17 @@ CMTime gap(AVAsset *asset) {
     return sound ? CMTimeMinimum(start, played(sound).target.start) : start;
 }
 
-AVAssetReader *reader(AVAsset *asset, AVAssetReaderTrackOutput *output, CMTime start, NSString *__strong *why) {
+AVAssetReader *reader(AVAsset *asset, AVAssetReaderTrackOutput *output, CMTime start, NSString *__strong *why,
+                      CMTime until = kCMTimeInvalid) {
     NSError *error = nil;
     auto r = [AVAssetReader assetReaderWithAsset:asset error:&error];
     if (r && [r canAddOutput:output]) {
         output.alwaysCopiesSampleData = NO;
         [r addOutput:output];
         // An open-ended range now and then loses the last few milliseconds of compressed sound.
-        r.timeRange = CMTimeRangeFromTimeToTime(start, CMTimeRangeGetEnd(output.track.timeRange));
+        auto end = CMTimeRangeGetEnd(output.track.timeRange);
+        if (CMTIME_IS_NUMERIC(until)) end = CMTimeMinimum(end, until);
+        r.timeRange = CMTimeRangeFromTimeToTime(start, end);
         if ([r startReading]) return r;
         error = r.error;
     }
@@ -589,11 +592,14 @@ NSString *shrink(AVAssetWriter *writer, const char *path, int width, int height,
             const auto range = part.CMTimeRangeValue;
             auto output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:shown outputSettings:decoded];
             NSString *why = nil;
-            auto r = reader(asset, output, range.start, &why);
+            // A later HEVC pass can ask for only a short section of the film.
+            // End its reader there instead of decoding the entire remaining track.
+            const auto end = CMTimeRangeGetEnd(range);
+            auto r = reader(asset, output, range.start, &why, end);
             while (auto frame = why ? nullptr : [output copyNextSampleBuffer]) {
                 @autoreleasepool {
                     if (CMSampleBufferGetImageBuffer(frame) &&
-                        CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(frame), CMTimeRangeGetEnd(range)) < 0 &&
+                        CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(frame), end) < 0 &&
                         !(wait(writer, picture) && [picture appendSampleBuffer:frame]))
                         why = reason(writer.error, @"A frame could not be written.");
                     CFRelease(frame);

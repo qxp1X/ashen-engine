@@ -118,6 +118,8 @@ jobs:
         run: ./run.sh setup
       - name: Metal shadow check
         run: ./run.sh core doctor
+      - name: Lamps on sculptures
+        run: .venv-metal/bin/python -I -B mac/tests/test_lamps.py
       - name: Previews
         run: |
           ./run.sh agent preview start --at 0.8

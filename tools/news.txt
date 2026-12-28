@@ -1,8 +1,6 @@
-Studio City 1.12
-Big films draw much faster, with the same picture. Every core and the graphics chip work together.
-Ashen uses only the memory that is free right now, and gives it back when other apps need it.
-Wet streets mirror cleanly, also beside a lake.
-Neon and other glowing things light what stands around them.
-Large towns are made on every core.
-Sculptures speak, blink and frown.
-Dances stay on the beat of your music.
+Studio City 1.13
+Long shots draw faster again, with the same picture.
+Ask for several films at once. When memory is short, one waits its turn and says so.
+Every lamp lights skin and cloth, also at night among many others.
+Sculptures smile, and figures skate.
+Hair follows lines that you draw.

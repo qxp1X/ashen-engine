@@ -12,7 +12,7 @@ Start from `main` in a full checkout. Pick one change and the [shot that shows i
 
 Explain what changed, what you verified and what remains unchecked. For rendering changes, compare the same frame before and after. Give the scene, command, OS, device, driver or Metal version, Python and package versions. Say whether Standard changed. For motion, check the movie as well as the board.
 
-Run `./run.sh agent capabilities` on the target machine. On Linux `./run.sh test` runs the checks. [CI](https://github.com/embwl0x/ashen-engine/blob/main/.github/workflows/checks.yml) covers Ubuntu x86_64 and ARM64. Keep release checks intact. Record evidence and open limits in [QUALITY.md](QUALITY.md).
+Run `./run.sh agent capabilities` on the target machine. On Linux `./run.sh test` runs the checks. After setup on a Mac, `.venv-metal/bin/python -I -B mac/tests/test_lamps.py` checks lamps on sculptures. [CI](https://github.com/embwl0x/ashen-engine/blob/main/.github/workflows/checks.yml) covers Ubuntu x86_64 and ARM64. Keep release checks intact. Record evidence and open limits in [QUALITY.md](QUALITY.md).
 
 ## Licences and credits
 

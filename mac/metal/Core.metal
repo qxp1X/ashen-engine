@@ -2859,7 +2859,9 @@ inline Arrival coming(float3 p, float3 n, float wrap, float4 dice, constant Core
     for (int i=0; i<int(view.room.x); ++i) {
         float far2; float3 q = lampPoint(view.lamps[i],p,dice.x,dice.y,far2), l = q-p; float d2 = dot(l,l);
         float3 to = l*rsqrt(d2), w = lampLight(view.lamps[i],to,far2);
-        float share = dot(w,float3(.3f,.5f,.2f))*saturate(dot(n,to)+wrap); total += share;
+        float share = dot(w,float3(.3f,.5f,.2f))*saturate(dot(n,to)+wrap);
+        if (share <= 0.f) continue; // while nothing shines yet it would use the draw up and leave all to the last lamp
+        total += share;
         if (d*total <= share) { d = saturate(d*total/max(share,1e-9f)); way = to; light = w; target = q; kept = share; }
         else d = saturate((d*total-share)/max(1e-9f,total-share));
     }
@@ -5762,18 +5764,22 @@ inline bool fine(array<texture2d<half>,9> way, int k, float2 at, Seen s, constan
 // Beside that how much light from all around lies here in each look, to tell a flash from what is only chance.
 kernel void coreStrand(array<texture2d<half>,9> way [[texture(9)]], texture2d<float,access::write> out [[texture(1)]],
                        array<texture2d<float>,9> soft [[texture(20)]], texture2d_array<float,access::write> level [[texture(2)]],
-                       constant int2 &span [[buffer(0)]], constant CoreView &v [[buffer(1)]], constant float4 *offset [[buffer(2)]],
+                       constant int4 &span [[buffer(0)]], constant CoreView &v [[buffer(1)]], constant float4 *offset [[buffer(2)]],
                        uint2 tile [[thread_position_in_grid]]) {
     const float2 size = v.viewportAndFlags.xy;
     Seen best = {0,0,0};
     for (int l=0;l<span.y;++l) {
         const int k = (span.x+l)%span.y;
-        float3 sum = 0;
-        for (int y=-6;y<10;++y) for (int x=-6;x<10;++x) {
-            const float3 c = soft[k].read(uint2(clamp(float2(tile*16)+12.f*float2(x,y)+2.f,0.f,size-1.f))).rgb;
-            sum += c/(1.f+c);
+        // Only a flagged look and the present one need tile lighting for comparison.
+        // Keep the motion search below for every look, including a steady light.
+        if (span.z && (k==span.x || offset[k].z>0.f)) {
+            float3 sum = 0;
+            for (int y=-6;y<10;++y) for (int x=-6;x<10;++x) {
+                const float3 c = soft[k].read(uint2(clamp(float2(tile*16)+12.f*float2(x,y)+2.f,0.f,size-1.f))).rgb;
+                sum += c/(1.f+c);
+            }
+            level.write(float4(sum/256.f+.01f,1),tile,k);
         }
-        level.write(float4(sum/256.f+.01f,1),tile,k);
         for (int y=0;y<16;++y) for (int x=0;x<16;++x) {
             const float2 at = float2(tile*16)+float2(x,y)+.5f+offset[k].xy;
             if (any(at-offset[k].xy>=size)) continue;
@@ -5790,7 +5796,7 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                        texture2d<float,access::write> out [[texture(19)]],
                        array<texture2d<float>,9> soft [[texture(20)]], texture2d<float> strands [[texture(29)]],
                        texture2d_array<float> level [[texture(30)]], texture2d<float,access::write> light [[texture(31)]],
-                       constant int2 &span [[buffer(0)]], constant CoreView &v [[buffer(1)]],
+                       constant int4 &span [[buffer(0)]], constant CoreView &v [[buffer(1)]],
                        constant float4 *offset [[buffer(2)]], uint2 p [[thread_position_in_grid]]) {
     const float2 size = v.viewportAndFlags.xy, here = float2(p)+.5f;
     const Lens l = lensOf(v);
@@ -5810,11 +5816,13 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
     const Seen own = lookAt(way,now,here,offset,sky);
     t[0] = follow(way,own,here,now,looks,offset,sky,size);
     float longest = .5f*l.shutter*length(own.way)+abs(spreads(own.near,v,l));
-    Seen front = own, back = own;
-    float2 before = here, behind = here;
+    // The same four samples also find the background behind a thin wire.
+    Seen front = own, back = own, ground = own;
+    float2 before = here, behind = here, beside = here;
     for (int j=0;j<4;++j) {
         float2 q = clamp(here+float2(j&1 ? 1.5f : -1.5f,j&2 ? 1.5f : -1.5f),.5f,size-.5f);
         Seen s = lookAt(way,now,q,offset,sky);
+        if (s.near<ground.near) { ground = s; beside = q; }
         if (length(s.way-own.way)*max(l.shutter,float(looks>1))+abs(spreads(s.near,v,l)-spreads(own.near,v,l))<=.1f) continue;
         if (s.near>front.near*1.01f) { front = s; before = q; }
         if (s.near<back.near*.99f) { back = s; behind = q; }
@@ -5834,13 +5842,7 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
 
     // A wire or a far railing falls between the points of one look and shows in the next. Where one passes, every look has its
     // say, so the wire is as strong as the share of them that saw it.
-    Seen strand = own, ground = own;
-    float2 beside = here;
-    for (int j=0;j<4;++j) {
-        const float2 q = clamp(here+float2(j&1 ? 1.5f : -1.5f,j&2 ? 1.5f : -1.5f),.5f,size-.5f);
-        const Seen s = lookAt(way,now,q,offset,sky);
-        if (s.near<ground.near) { ground = s; beside = q; }
-    }
+    Seen strand = own;
     bool wire = ground.name!=own.name && fine(way,now,here,own,offset,sky,size);
     float2 passes = here;
     // It may go another way than what is behind it. The tiles round here know how such things go.
@@ -5867,10 +5869,14 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
     // A flash or a lamp that goes out stays in its own frame, wherever it is what lights this place.
     float even[9];
     constexpr sampler across(filter::linear);
-    const float3 lies = level.sample(across,here/16.f/float2(level.get_width(),level.get_height()),uint(now)).rgb;
-    for (int k=0;k<looks;++k) {
-        const float3 g = lies/level.sample(across,here/16.f/float2(level.get_width(),level.get_height()),uint(k)).rgb, far = max(g,1.f/g);
-        even[k] = offset[k].z>0.f ? smoothstep(3.5f,2.5f,max3(far.r,far.g,far.b)) : 1.f;
+    for (int k=0;k<looks;++k) even[k] = 1.f;
+    if (span.z) {
+        const float2 tile = here/16.f/float2(level.get_width(),level.get_height());
+        const float3 lies = level.sample(across,tile,uint(now)).rgb;
+        for (int k=0;k<looks;++k) if (offset[k].z>0.f) {
+            const float3 g = lies/level.sample(across,tile,uint(k)).rgb, far = max(g,1.f/g);
+            even[k] = smoothstep(3.5f,2.5f,max3(far.r,far.g,far.b));
+        }
     }
 
     const int count = looks*clamp(int(ceil(max(9.f,2.f*longest)/float(looks))),1,8);
@@ -5881,15 +5887,20 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
         const float time = (fract(.5f+float(i)*.7548777f)-.5f)*l.shutter, a = float(i)*2.3999632f;
         const float2 pupil = l.open>0.f ? float2(cos(a),sin(a))*sqrt((float(i)+.5f)/float(count)) : float2(0);
         if (wire) {
-            Seen s;
+            Seen s = {0,0,0};
             float2 at;
             const bool met = meets(way,k,now,line,here,time,pupil,.5f,-1.f,offset,sky,size,v,l,s,at);
+            bool valid = met;
             if (!met) {
                 at = here-time*ground.way-pupil*spreads(ground.near,v,l)+wall.gone[k];
-                if (all(at-offset[k].xy>=0.f) && all(at-offset[k].xy<size)) s = lookAt(way,k,at,offset,sky); else s.near = 1e9f;
+                valid = all(at-offset[k].xy>=0.f) && all(at-offset[k].xy<size);
+                if (valid) {
+                    s = lookAt(way,k,at,offset,sky);
+                    if (s.name==strand.name && s.near>ground.near) { k = now; at = beside; s = ground; }
+                }
             }
-            if (s.name==strand.name && s.near>ground.near && !met) s = lookAt(way,k=now,at=beside,offset,sky);    // it hides what is behind it from this look
-            if (s.near<=strand.near*1.01f) { const float3 c = float3(image[k].read(uint2(at-offset[k].xy)).rgb); sum += seenLight(c,much); raw += c; continue; }
+            // Both projections can leave the image. In that case use the ordinary reconstruction.
+            if (valid && s.near<=strand.near*1.01f) { const float3 c = float3(image[k].read(uint2(at-offset[k].xy)).rgb); sum += seenLight(c,much); raw += c; continue; }
         }
         // First what the present look says of this moment and this part of the lens, then the same from look k. That one knows
         // finer edges, but only of what stands there now: an arm may have been elsewhere, and the wall behind it in sight.

@@ -1257,9 +1257,10 @@ class Renderer:
         """Start a frame of one frozen pose. With subframes only the camera sample changes."""
         with self._lock:
             self._make_current()
-            geometry = self._geometry(scene, shadows, camera)
+            shown = mirror(scene, camera.eye)
+            geometry = self._geometry(scene, shadows, camera, shown=shown)
             for i in range(self._subframes):
-                result = self._sample(scene, camera, shadows, i, scene.surface_time, geometry)
+                result = self._sample(scene, camera, shadows, i, scene.surface_time, geometry, shown)
             return lambda: result
 
     def expose(self, poses, frame_time, *, shadows=True):
@@ -1272,7 +1273,7 @@ class Renderer:
             for i in range(self._subframes):
                 scene, camera = next(it)
                 self._make_current()
-                result = self._sample(scene, camera, shadows, i, frame_time, None)
+                result = self._sample(scene, camera, shadows, i, frame_time, None, mirror(scene, camera.eye))
             return lambda: result
 
     def _keep_blocks(self, blocks):
@@ -1305,7 +1306,7 @@ class Renderer:
             return SimpleNamespace(first=vertices[starts], bounds=_bounds(vertices, starts), corrected=errors is not None,
                                    drawn=drawn, resources=kept)
 
-    def _geometry(self, scene, shadows, camera=None, view=None):
+    def _geometry(self, scene, shadows, camera=None, view=None, *, shown=None):
         # Only immutable Studio geometry gets a token, as on the Mac. Every other
         # pose is packed again, and a frozen one stays on the GPU between subframes.
         stamp = getattr(scene, "_static_token", None)
@@ -1323,7 +1324,7 @@ class Renderer:
                     continue
                 if view is None:
                     view = camera.matrix(self.width / self.height)
-                keep = _metal._seen(item, view, mirror(scene, camera.eye))
+                keep = _metal._seen(item, view, shown)
                 if not keep.all():
                     scene.objects[i] = item.subset(keep)
         scene = visible_ranges(scene)
@@ -1525,7 +1526,7 @@ class Renderer:
         geometry.glass_levels, geometry.picture_levels = glass_levels, picture_levels
         return geometry
 
-    def _sample(self, scene, camera, shadows, i, frame_time, geometry):
+    def _sample(self, scene, camera, shadows, i, frame_time, geometry, shown):
         if not np.isfinite([scene.ambient, scene.fog]).all() or min(scene.ambient, scene.fog) < 0:
             raise ValueError("ambient and fog must be finite and nonnegative")
         horizon = vector(scene.horizon, "horizon")
@@ -1560,8 +1561,7 @@ class Renderer:
                 vp[:2] += np.outer(pupil * focal / distance, vp[3])
             vp[:2] -= np.outer(jitter, vp[3])
         if geometry is None:
-            geometry = self._geometry(scene, shadows, camera, vp)
-        shown = mirror(scene, camera.eye)
+            geometry = self._geometry(scene, shadows, camera, vp, shown=shown)
         reflection = shown is not None
         shown = shown if reflection else 0.0
         plane = shown if scene.reflection_z is None else float(scene.reflection_z)       # the water that wets a shore

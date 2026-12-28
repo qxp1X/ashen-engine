@@ -14,7 +14,7 @@ from .later import Later
 from .once import lasting
 from . import skyline
 from .schema import LIGHTS, ROOFTOP, Unwritten
-from .traffic import lanes, pavement, ride, ring, routes, unmet
+from .traffic import lanes, pavement, ride, ring, routes, shop_staff
 
 from .sculpt import Figure, norm, pigment, triangle_count
 from .swarm import Swarm, turns
@@ -3551,8 +3551,8 @@ def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
     # Everybody in the town is asked for at once: those on foot, those in the shops and those who ride.
     folk = [(one,"") for one in pavement(scene,foot,t,name,seed,eye,fov,pixels)]
     if not getattr(scene,"still",False) and getattr(scene,"world",{}).get("people",1):
-        for shop,places in mesh.folk:
-            if not (there:=unmet(host,places)).any(): continue
+        for (shop,places),there in shop_staff(host,mesh.folk):
+            if not there.any(): continue
             folk.append((staff(places).drawing(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,host.casts_shadow,host.material.tag,True,fov,pixels,there),f".{shop}"))
     aboard = [] if getattr(scene,"still",False) else ride(scene,host,t,name,town,daylight,eye,fov,pixels)
     shown = at_once([one for one,_ in folk+aboard])

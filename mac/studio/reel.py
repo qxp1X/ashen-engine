@@ -288,7 +288,9 @@ class Layer:
     def __call__(self, k):
         with self.home:
             if not self.movie:
-                return self.draw(self.first+k/self.fps)
+                picture = self.draw(self.first+k/self.fps)
+                self.next = k+1
+                return picture
             if k != self.next:
                 if self.frames is not None: self.frames.close()
                 self.frames = self.film(k)
@@ -343,23 +345,39 @@ class Reel(Work):
         if isinstance(item, dict): return partial(glance, item)
         went()
         piece, i = self.pieces[item[0]], item[1]
-        wanted = [(l["draw"], k if l["draw"] in self.kin(item)[:k] else 0) for k, l in enumerate(piece["layers"])]     # a shot that blends into itself stands open twice
+        draws = self.kin(item)
+        wanted = [(d, k if d in draws[:k] else 0) for k, d in enumerate(draws)]     # a shot that blends into itself stands open twice
+        # After a shot blends into itself the incoming layer has the next
+        # exposure (or movie frame). Keep it in the first slot from here on.
+        first, other = wanted[0], (draws[0], 1)
+        if first in self.layers and other in self.layers:
+            at = piece["layers"][0]["at"]+i
+            if self.layers[other].next == at and self.layers[first].next != at:
+                self.layers[first], self.layers[other] = self.layers[other], self.layers[first]
         for one in [q for q in self.layers if q not in wanted][:-1]:           # one more may stay, as a blend leads on to the next
             self.layers.pop(one).close()
         for one in wanted:
             if one not in self.layers: self.layers[one] = Layer(self.draws[one[0]], self.job)
         layers = [self.layers[one] for one in wanted]
+        # Only an opened shot knows whether it actually gathered neighbouring views.
+        overlap = max((2*l.draw.memory for l in layers if l.draw), default=0)
         finish = blend(layers, piece, i, self.job["codec"] == "hdr")
         for l in layers: l.under += 1
 
         def picture():
             try:
-                return finish(), agreed(l.home.sources() for l in layers), next((l.kind for l in layers if l.kind), None)
+                return finish(), agreed(l.home.sources() for l in layers), overlap, next((l.kind for l in layers if l.kind), None)
             finally:
                 for l in layers:
                     l.under -= 1
                     if l.over: l.close()
         return picture
+
+    def overlap(self, item, answer):
+        return 0 if isinstance(item, dict) else answer[2]
+
+    def take(self, item, answer):
+        return answer if isinstance(item, dict) else answer[:2]+answer[3:]      # the pixels, their files and what drew them
 
     def close(self):
         while self.layers: self.layers.popitem()[1].close()

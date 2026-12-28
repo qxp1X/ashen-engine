@@ -734,12 +734,23 @@ def fleet(tracks,sizes,rows):
     return list(zip(goes,np.split(there,first[1:-1])))
 
 
-def unmet(host,places):
-    """Which of those who stand somewhere are in nobody's way."""
-    from .lens import past
-    rows,at = past(host),np.asarray(places,float)[:,:3]
-    if not len(rows): return np.ones(len(at),bool)
+def standing(rows,places):
+    """Which of those standing here are clear of the whole camera passage."""
+    at = np.asarray(places,float)[:,:3]
     return ~met(rows,at[None],np.array([0.,1.]),(.35,.35,.35,1.9))
+
+
+def unmet(host,places):
+    kept = free(host,places,lambda rows: standing(rows,places))
+    return np.ones(len(places),bool) if kept is None else kept
+
+
+def shop_staff(host,folk):
+    """Keep all the shops of a town in one entry, so they cannot evict one another."""
+    if not folk: return ()
+    kept = free(host,folk,lambda rows: [standing(rows,places) for _,places in folk])
+    if kept is None: kept = (np.ones(len(places),bool) for _,places in folk)
+    return zip(folk,kept)
 
 
 def on_foot(scene,host,name,seed):

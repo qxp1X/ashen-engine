@@ -35,6 +35,7 @@ enum Words {
         var lines: [String] = []
         for film in films {
             switch film.doing {
+            case "waiting": lines.append("\(film.title) waits for another film")
             case "joining": lines.append("Putting \(film.title) together")
             case "watching": lines.append("Watching \(film.title) through")
             case "making copies": lines.append("Making copies of \(film.title) to share")
@@ -50,6 +51,7 @@ enum Words {
         for run in runs where run.doing != "piece" {
             let name = run.name.map(Reader.plain)
             switch run.doing {
+            case "waiting": lines.append((name ?? "A film")+" waits for another film")
             case "sound": lines.append("Adding sound"+(name.map { " to \($0)" } ?? ""))
             case "sculpt": lines.append("Shaping "+(name ?? "something new"))
             case "bring": lines.append("Bringing "+(name ?? "a picture")+" to life")
