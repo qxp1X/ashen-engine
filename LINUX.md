@@ -55,7 +55,7 @@ Check `cloth.status` and `sculpting.status` in capabilities. Each solver builds 
 
 Under WSL2 Ashen draws on the CPU unless you set `ASHEN_WSL_GPU=1`. Then it first tries Mesa's d3d12 driver, the way to the Windows GPU, in a short process of its own. `ASHEN_WSL_GPU=1 ./run.sh doctor` names a device such as `D3D12 (NVIDIA GeForce RTX 5060)` if that works. If it does not, a line on stderr says so and the CPU draws. Then update WSL (`wsl --update` in Windows) and the Windows GPU driver, and check that `libgl1-mesa-dri` or `mesa-dri-drivers` is installed.
 
-This is new. It was tried on one computer, and nobody has compared its Studio pictures with those of the CPU yet. After that first try Ashen does not go back to the CPU by itself: when the driver fails later, the command fails. Run it again without `ASHEN_WSL_GPU`. A GPU and llvmpipe do not draw exactly the same picture, so draw a film on one of them from start to end.
+This is new and was tried on one computer, with a GeForce RTX 5060 and Mesa 26.0. The Bridge `preview` took 13 to 17 seconds there and 55 to 57 on the CPU, while other programs were running. A short film took about as long on both. The pictures of the two differ by about one level of 255 on average. Sculptures were not compared. After that first try Ashen does not go back to the CPU by itself: when the driver fails later, the command fails. Run it again without `ASHEN_WSL_GPU`. A GPU and llvmpipe do not draw exactly the same picture, so draw a film on one of them from start to end.
 
 When `GALLIUM_DRIVER`, `LIBGL_ALWAYS_SOFTWARE`, `ASHEN_EGL_DEVICE` or `ASHEN_GL_BACKEND` is set, that choice stands and `ASHEN_WSL_GPU` has no effect. `GALLIUM_DRIVER=d3d12` set by hand uses the driver without trying it first.
 
