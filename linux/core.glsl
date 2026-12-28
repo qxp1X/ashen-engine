@@ -884,6 +884,7 @@ Arrival arriving(vec3 p, vec3 n, float wrap, vec4 dice, vec3 facet, CoreEmitter 
         float far2;
         vec3 l = lampPoint(lamp, p, dice.x, dice.y, far2) - p, to = l * inversesqrt(dot(l, l)), w = lampLight(lamp, to, far2);
         float share = dot(w, vec3(.3, .5, .2)) * saturate(dot(n, to) + wrap);
+        if (!turns && share <= 0.0) continue; // while nothing shines yet it would use the draw up and leave all to the last lamp
         total += share;
         if (turns || d * total <= share) {
             d = saturate(d * total / max(share, 1e-9));

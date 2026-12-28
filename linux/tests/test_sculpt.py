@@ -391,6 +391,25 @@ class Drawing(Sculpted):
                 self.assertTrue(any(k.startswith("surface life") and k.endswith("day") for k in renderer.programs))
                 self.assertGreater(image.std(), 5)
 
+    def test_the_order_of_lamps_does_not_matter(self):
+        red, blue = [((x, -1.2, .3), color, 3) for x, color in ((-.3, "#ff2010"), (.3, "#1020ff"))]
+        for name, mesh in self.posed().items():
+            if name not in ("skin", "ball", "fur", "collar"): continue
+            with self.subTest(part=name):
+                seen = []
+                for lamps in ((red, blue), (blue, red)):
+                    stage = self.stage({name: mesh})
+                    stage.light(power=0, ambient=0)
+                    stage.lamp((0, 3, .1), power=.5) # behind, where it lights nothing in view
+                    for lamp in lamps:
+                        stage.lamp(*lamp)
+                    seen.append(self.shoot(stage)[0])
+                empty = self.stage({})
+                empty.light(power=0, ambient=0)
+                there = np.abs(seen[0]-self.shoot(empty)[0]).max(2) > 20
+                self.assertGreater(np.count_nonzero(there), 50)
+                self.assertLess(np.abs(seen[0][there].mean(0)-seen[1][there].mean(0)).max(), 6)
+
     def test_closing_lets_go_of_all_points(self):
         self.assertFalse(self.shoot(self.stage())[1]._kept)
 

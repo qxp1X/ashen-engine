@@ -1,6 +1,6 @@
 # About this Linux fork
 
-This is an unofficial community fork for Linux and WSL2, published at <https://github.com/qxp1X/ashen-engine>. It builds on [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine) at commit `e444fc9b`, which is Studio City 1.12 and six later pull requests. That is an independent fork of [Nick's Ashen Engine](https://github.com/nkieswetter/ashen-engine). Neither of them is affiliated with this fork or endorses it. Report problems with what is listed here in [the issues of this fork](https://github.com/qxp1X/ashen-engine/issues), not to them.
+This is an unofficial community fork for Linux and WSL2, published at <https://github.com/qxp1X/ashen-engine>. It builds on [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine) at commit `c5c54830`, which is Studio City 1.12 and seven later pull requests. That is an independent fork of [Nick's Ashen Engine](https://github.com/nkieswetter/ashen-engine). Neither of them is affiliated with this fork or endorses it. Report problems with what is listed here in [the issues of this fork](https://github.com/qxp1X/ashen-engine/issues), not to them.
 
 ## Who made what
 
