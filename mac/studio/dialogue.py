@@ -1,4 +1,7 @@
-"""Optional local speech, dialogue automation and bounded stereo room tails."""
+"""Optional local speech, dialogue automation and bounded stereo room tails.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: places where Linux chooses a voice by the language of a line.
+"""
 from difflib import get_close_matches
 from functools import cache
 from pathlib import Path
@@ -18,6 +21,7 @@ SAY = "/usr/bin/say"
 ROOMS = ("dry","studio","hall")
 CHECK = "Check the installed macOS speech voice"     # Linux reads lines with espeak-ng and says so in its own words
 MISSING = "Use macOS with an installed speech voice"
+LANGUAGES = ()                                      # what the `language` of a line may be. Linux has two, and the Mac goes by its voice
 
 
 @cache
@@ -34,6 +38,17 @@ def voiced(name, field):
         return name and voices()[name.casefold()]
     near = [voices()[n] for n in get_close_matches(name.casefold(),voices(),5,.5)]
     raise Problem(field,f"No voice called {name} on this Mac. "+("Close to it: "+", ".join(dict.fromkeys(near))+". " if near else "")+"say -v '?' lists them, and System Settings adds more under Spoken Content")
+
+
+
+def chosen(line, field):
+    """The voice that reads a line. `field` is the path of the line."""
+    return voiced(line.get("voice"),field+".voice")
+
+
+def readers(lines):
+    """What the receipt says about the voices of these lines. macOS does not tell their licences."""
+    return []
 
 
 def stretch(speech, n):
@@ -69,7 +84,7 @@ def synthesized(text, voice, folder):
 
 def spoken(line, field):
     """Feed plain text to the installed system voice, never shell syntax or paths."""
-    voice = voiced(line.get("voice"),field)
+    voice = chosen(line,field)
     # Trim the synthesizer's preroll and trailing pause before matching phrase duration.
     with tempfile.TemporaryDirectory() as tmp:
         try:

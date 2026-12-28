@@ -1,4 +1,7 @@
-"""Lines that Piper reads. A small script stands in for it, so no test needs Piper, a voice or a network."""
+"""Lines that Piper reads. A small script stands in for it, so no test needs Piper, a voice or a network.
+
+Added 2026-12-28 by qxp1X, unofficial Linux work.
+"""
 import hashlib
 import json
 import os
@@ -97,7 +100,7 @@ class Piper(unittest.TestCase):
     def test_a_line_becomes_sound(self):
         self.install(JOE, JIRKA)
         text = "-v $(touch x); `id` \"quoted\" & more"
-        audio = self.heard(line(text, voice=JOE), dict(line("Příliš žluťoučký kůň.", voice=JIRKA), at=1.3, duration=.6))
+        audio = self.heard(line(text, voice=JOE, language="en"), dict(line("Příliš žluťoučký kůň.", voice=JIRKA), at=1.3, duration=.6))
         self.assertGreater(np.abs(audio[10000:57000]).max(), .1)
         self.assertGreater(np.abs(audio[63000:90000]).max(), .1)
         self.assertLess(np.abs(audio[:9000]).max(), .002)
@@ -115,6 +118,68 @@ class Piper(unittest.TestCase):
         os.environ["ASHEN_SPEECH"] = "piper"
         self.heard(line())
         self.assertEqual(len(self.calls()), 1)
+
+    def test_czech_is_not_read_by_an_english_voice(self):
+        self.install(JOE, JIRKA)
+        for setting, voice in (("", {"voice": JOE}), ("piper", {})):
+            with patch.dict(os.environ, ASHEN_SPEECH=setting):
+                for text in ("Mlha se pomalu zvedá.", "Kde je doma?", "Ano.", "Dobré ráno", "Straße"):
+                    with self.subTest(text=text, **voice):
+                        self.assertIn('"language": "cs"', self.problem(line(text, **voice), field="dialogue.0.language"))
+                with self.subTest("a voice of another language", **voice):
+                    if voice: self.assertIn("does not read the language cs", self.problem(line("Ano.", language="cs", **voice)))
+        self.assertEqual(self.calls(), [])
+        for text in ("Meet me at the café.", "Go on, ten to one.", "We're naïve, aren't we?", "3 + 4!"):
+            self.heard(line(text, voice=JOE))
+        self.heard(line("Zoë Dvořák", voice=JOE, language="en"), dict(line("Kde je doma?", voice=JIRKA), at=1.3, duration=.6))
+        self.heard(line("Ano.", voice=JIRKA, language="cs"))
+        self.assertEqual(len(self.calls()), 7)
+        os.environ["ASHEN_SPEECH"] = "piper"
+        self.assertIn(JIRKA, self.problem(line("Ano.", language="cs")))              # that voice speaks only by its name
+        self.assertIn("\"cs\"", self.problem(line("Ja.", language="de"), field="sound.dialogue[0].language"))
+
+    def test_espeak_goes_by_the_language_too(self):
+        known = {"cs": "cs", "czech": "cs", "en-gb": "en-gb", "alex": "en+Alex", "german": "de"}
+        with patch.object(dialogue, "ESPEAK", "espeak-ng"), patch.object(dialogue, "voices", lambda: known):
+            for more, voice in (({"language": "cs"}, "cs"), ({"voice": "Czech"}, "cs"), ({"voice": "German"}, "de"), ({"language": "en"}, None), ({"language": "en", "voice": "Alex"}, "en+Alex")):
+                self.assertEqual(dialogue.chosen(line("Dobré ráno", **more), "d"), voice)
+            for more in ({}, {"voice": "Alex"}, {"voice": "en-gb"}):
+                with self.subTest(**more), self.assertRaisesRegex(Problem, '"language": "cs"'):
+                    dialogue.chosen(line("Dobré ráno", **more), "d")
+            for more in ({"language": "cs", "voice": "Alex"}, {"language": "en", "voice": "cs"}):
+                with self.subTest(**more), self.assertRaisesRegex(Problem, "does not read"):
+                    dialogue.chosen(line(**more), "d")
+            told = dialogue.readers([line(), line("Ano.", language="cs"), line()])
+            self.assertEqual([(t["voice"], t["language"], t["engine"]) for t in told], [("en", "en", "eSpeak NG"), ("cs", "cs", "eSpeak NG")])
+            self.assertTrue(all("GPL-3.0" in t["licence"] for t in told))
+
+    def test_the_receipt_names_voices_and_licences(self):
+        from studio import agent
+        self.install(JOE, JIRKA)
+        plan = sound.plan({"dialogue": [line(voice=JOE), dict(line("Ano.", voice=JIRKA), at=1.3, duration=.3), line(voice=JOE)]}, 2.)
+        joe, jirka = plan["speech"]
+        self.assertEqual((joe["voice"], joe["language"], joe["licence"]), (JOE, "en", "CC0 (voice card)"))
+        self.assertEqual((jirka["voice"], jirka["language"], jirka["engine"]), (JIRKA, "cs", "Piper"))
+        self.assertIn("CC BY 4.0", jirka["credit"])
+        self.assertNotIn("speech", sound.plan({"cues": [{"at": 1, "kind": "bell"}]}, 2.))
+        with tempfile.TemporaryDirectory() as takes, patch.object(agent, "TAKES", Path(takes)):
+            made = agent.act("sound", {"seconds": 2, "dialogue": [line(voice=JOE)]})
+            self.assertEqual(json.loads(Path(made["receipt"]).read_text())["sound"]["speech"], [joe])
+
+    def test_a_film_names_its_voices(self):
+        from studio import film
+        self.install(JOE)
+        shot = {"name": "one", "seconds": 1.5, "dialogue": [line(voice=JOE)], "scene": {
+            "version": "1", "duration": 1.5, "camera": {"eye": [0, -4, 1], "target": [0, 0, .5]}, "light": {"direction": [1, -1, 1]}, "materials": {"paint": {"color": "#c04020"}},
+            "objects": {"box": {"shape": "box", "material": "paint"}}}}
+        for score in (None, "def score(t):\n    return 0*t\n"):
+            folder = self.folder/f"film-{bool(score)}"
+            (folder/"pieces"/film.WORK).mkdir(parents=True)
+            if score: (folder/"score.py").write_text(score)
+            one = film.Film(folder, False, True, {"title": "Line", "sound": "score.py" if score else {"soundtrack": "effects"}, "shots": [shot]})
+            film.drawn(one, one.pieces(), lambda *_: None)
+            done = film.finish(one, one.pieces(), {}, [], film.planned(one, []))
+            self.assertEqual([s["voice"] for s in done["speech"]], [JOE])
 
     def test_what_is_missing_comes_with_the_commands(self):
         message = self.problem(line(voice=JIRKA))

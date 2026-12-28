@@ -6,6 +6,8 @@ lines that name no voice too, in English. Everything else stays with eSpeak NG, 
 Piper is a separate GPL-3.0-or-later program. Nothing here imports, ships or downloads it, or its voices: if something
 is missing, the message has the commands. Only the voices listed below can speak, and a voice file must have the listed
 SHA-256. None of them may imitate a person, so there is no way to clone a voice or to pass in a file of your own.
+
+Added 2026-12-28 by qxp1X, unofficial Linux work.
 """
 from functools import cache
 import hashlib
@@ -22,12 +24,12 @@ SOURCE = "huggingface.co/rhasspy/piper-voices"
 REVISION = "97f2183611472245675bc257b5849a85ad0e853e"
 VOICES = {
     "en_US-joe-medium": dict(
-        folder="en/en_US/joe/medium", size=63221984,
+        language="en", folder="en/en_US/joe/medium", size=63221984,
         sha256="abf4b998e34045cbd00eaf050de2de620f81ded6eb8b85a24b022a1c2b3f08d2",
         config="9b91a652090ffa8a49e36569afa9acc8ead2b3a22a950e8e6ca11914f3e85d56",
         licence="CC0 (voice card)"),
     "cs_CZ-jirka-medium": dict(
-        folder="cs/cs_CZ/jirka/medium", size=63221984,
+        language="cs", folder="cs/cs_CZ/jirka/medium", size=63221984,
         sha256="9bc0b76bb8f26e1d542bf7ed2ce8a6c764605a5f6edcc7663bd637d0b684c5d9",
         config="0f3e02a631b1c17b4d6bb2fda7f113d5d52788c6494884f4e376b4b6f50cea1e",
         licence="CC0 (voice card)",
@@ -35,17 +37,17 @@ VOICES = {
         note="The voice card and the maintainer of Piper call the recordings CC0. No published statement by the "
              "speaker was found. Weak r and ř have been reported."),
 }
-JOE = "en_US-joe-medium"
+JOE, JIRKA = VOICES
 
 
 class Trouble(RuntimeError):
     """Why Piper did not read a line, in words for the person."""
 
 
-def reads(name):
+def reads(name, language="en"):
     """The voice of Piper that a line means, or None when the line is for eSpeak NG. `name` is None if it names none."""
     if name is None:
-        return JOE if os.environ.get("ASHEN_SPEECH", "").strip().lower() == "piper" else None
+        return JOE if language == "en" and os.environ.get("ASHEN_SPEECH", "").strip().lower() == "piper" else None
     return next((voice for voice in VOICES if voice.casefold() == name.casefold()), None)
 
 
