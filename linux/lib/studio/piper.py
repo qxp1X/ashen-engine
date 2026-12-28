@@ -44,10 +44,10 @@ class Trouble(RuntimeError):
     """Why Piper did not read a line, in words for the person."""
 
 
-def reads(name, language="en"):
+def reads(name):
     """The voice of Piper that a line means, or None when the line is for eSpeak NG. `name` is None if it names none."""
     if name is None:
-        return JOE if language == "en" and os.environ.get("ASHEN_SPEECH", "").strip().lower() == "piper" else None
+        return JOE if os.environ.get("ASHEN_SPEECH", "").strip().lower() == "piper" else None
     return next((voice for voice in VOICES if voice.casefold() == name.casefold()), None)
 
 

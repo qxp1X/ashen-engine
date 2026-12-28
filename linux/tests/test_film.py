@@ -70,6 +70,15 @@ class Devices(unittest.TestCase):
             self.assertTrue(piece.good())
             self.assertFalse([f for f in self.finish(one) if f["id"] == "two devices"])
 
+    def test_one_encoder_for_all_pieces_and_a_note_of_it(self):
+        import encode
+        one = self.film(first="#c04020", second="#2040c0")
+        for encoder in ("libx264", None):
+            with patch.object(encode, "stream", wraps=encode.stream) as stream:
+                film.drawn(one, one.pieces(), lambda *_: None, encoder=encoder)
+            self.assertEqual([call.kwargs.get("encoder") for call in stream.call_args_list], [encoder]*2)
+            self.assertEqual([film.encoded(p) for p in one.pieces()], [encoder]*2)
+
 
 if __name__ == "__main__":
     unittest.main()
