@@ -211,6 +211,79 @@ class Drawing(Sculpted):
                 plain = flatten(scene, False, optics=True, **more)[0]
                 native = flatten(scene, False, optics=True, fill=Spread(scene, {}), **more)[0]
                 np.testing.assert_allclose(native, plain, atol=2e-6)
+                fill = Spread(scene, {}, share=True)
+                shared = flatten(scene, False, optics=True, fill=fill, **more)[0]
+                self.assertLess(len(shared), len(native)/2)
+                np.testing.assert_array_equal(shared[fill.index], native)
+
+    def test_corners_share_the_points_they_meet_in(self):
+        """The picture is the same to the last bit, also for a point without a side and a cut-down copy."""
+        from ashen_core import Renderer
+        parts = dict(self.posed())
+        parts["bare"] = bare = copy(self.made.meshes["skin"])
+        bare.positions, bare.normals = bare.positions + np.float32([.12, 0, 0]), bare.normals.copy()
+        bare.normals[::5], bare.corners = 0, bare.corners[:len(bare.corners)//6*3]
+        far = self.stage(parts, (.7, -.8, .16))
+        far.scene.objects[0].position = np.array([200.1, 0, .03])
+        for scene, options in ((self.stage(parts), {}), (self.stage(parts), {"lifelike": True}), (self.stage(parts), {"subframes": 4, "lighting": "reflections"}), (far, {})):
+            seen = []
+            for share in (True, False):
+                with self.subTest(**options), Renderer(192, 192, 512, 1, **options) as renderer:
+                    self.assertTrue(renderer._share)
+                    renderer._share = share
+                    seen.append(renderer.render(scene.scene, scene.view))
+                    self.assertEqual("index" in renderer._refilled, share)
+            np.testing.assert_array_equal(*seen)
+
+    def test_corners_go_to_the_card_only_when_they_change(self):
+        from ashen_core import Renderer
+        parts = dict(self.posed())
+        cut = {**parts, "skin": copy(parts["skin"])}
+        cut["skin"].rest = copy(cut["skin"].rest)
+        cut["skin"].rest.corners = np.roll(cut["skin"].rest.corners, 300)
+        with Renderer(192, 192, 512, 1) as renderer:
+            sent, refill = [], renderer._refill
+            def noted(name, rows, fresh=True):
+                if name == "index":
+                    sent.append(fresh)
+                return refill(name, rows, fresh)
+            with mock.patch.object(renderer, "_refill", noted):
+                first, again, changed, back = (renderer.render(s.scene, s.view) for s in map(self.stage, (parts, parts, cut, parts)))
+        self.assertEqual(sent, [True, False, True, True])
+        np.testing.assert_array_equal(first, again)
+        np.testing.assert_array_equal(first, back)
+        np.testing.assert_array_equal(first, changed)
+
+    def test_the_limit_counts_rows(self):
+        from ashen_core import Renderer, deform         # deform takes the limit as it is when it is first read
+        from studio import flatten
+        stage = self.stage()
+        for item in stage.scene.objects:            # nothing here can be drawn in fewer points
+            item.mesh = copy(item.mesh)
+            item.mesh.__dict__.pop("own", None)
+        corners = sum(map(flatten.filled, stage.scene.objects))
+        with mock.patch.object(flatten, "LIMIT", corners//6), Renderer(64, 64, 256, 1) as renderer:
+            renderer.render(stage.scene, stage.view)
+            renderer._share = False
+            with self.assertRaisesRegex(ValueError, f"This scene has {corners//3:,} triangles"):
+                renderer.render(stage.scene, stage.view)
+
+    def test_a_crowd_that_is_refused_takes_no_memory(self):
+        from ashen_core.deform import Spread, filled
+        from studio.swarm import Swarm
+        one = self.stage().scene.objects[0]
+        many = Swarm.of(one, np.stack([np.eye(3)]*4000), np.zeros((4000, 3)))
+        fill = Spread(SimpleNamespace(objects=[many]), {}, share=True)
+        self.assertGreater(fill.room(many, filled(many)), 3*8_000_000)
+        self.assertFalse(fill.index[filled(one):].any())
+
+    def test_a_hook_that_counts_corners_gets_them_all(self):
+        from ashen_core import Renderer
+        from ashen_core.renderer import SOURCE
+        text = SOURCE.read_text()
+        self.assertIn("    vLocal =", text)
+        with Renderer(64, 64, 256, 1, source=text.replace("    vLocal =", "    vEmission += float(gl_VertexID % 3) * 1e-9;\n    vLocal =")) as renderer:
+            self.assertFalse(renderer._share)
 
     def test_each_look_has_its_own_light(self):
         from ashen_core.deform import bent
@@ -333,6 +406,116 @@ class Drawing(Sculpted):
         self.assertGreater(self.shoot(stage, source=source)[0].std(), 5)
 
 
+class Forms(Sculpted):
+    """Shapes a sculpture was given, blended under its bones."""
+    PUSH = {"at": [0, -2, 6], "size": 1.5, "soft": 1.5, "move": [0, -1, 0]}
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        from studio.sculpture import build
+        cls.plain = cls.made
+        cls.made = build({**STALK, "shapes": {
+            "bump": {"push": {"bump": cls.PUSH}},
+            "flush": {"tint": {"spot": {"at": [0, -2, 6], "size": 1, "color": "#ff0000", "strength": .5}}},
+            "both": {"moves": {"at": [[0, -2, 6], [0, -2, 7]], "move": [[0, -1, 0], [0, -1, 0]], "colour": [[.5, 1, 1]]*2, "reach": 2}}}})
+
+    def points(self, shapes, part="skin", **how):
+        return self.made.at(.4, shapes=shapes, **how)[0][part].rest
+
+    def test_without_an_amount_nothing_changes(self):
+        for shapes in (None, {}, {"bump": 0}):
+            for part, mesh in self.made.at(.4, shapes=shapes)[0].items():
+                self.assertIs(mesh.rest, self.made.meshes[part])
+        with self.assertRaisesRegex(ValueError, "No shape called grin. Here: bump, flush, both"):
+            self.made.at(0, shapes={"grin": 1})
+        with self.assertRaisesRegex(ValueError, "has none"):
+            self.plain.at(0, shapes={"bump": 1})
+
+    def test_amounts_scale_and_add_up(self):
+        rest = self.made.meshes["skin"].positions
+        whole, half = (self.points({"bump": k}).positions-rest for k in (1, .5))
+        self.assertAlmostEqual(whole[:, 1].min(), -.01, 4)       # a centimetre towards the front
+        self.assertLess(np.abs(whole[:, [0, 2]]).max(), 1e-6)
+        np.testing.assert_allclose(half, whole/2, atol=1e-6)
+        far = np.abs(rest-np.array([0, -.02, .06+self.made.lift/100])).max(1) > .035
+        self.assertEqual(np.abs(whole[far]).max(), 0)
+        two = self.points({"bump": .5, "both": 1}).positions-rest
+        np.testing.assert_allclose(two, half+self.points({"both": 1}).positions-rest, atol=1e-6)
+
+    def test_what_faces_a_way_turns_along(self):
+        from studio.shapes import facing
+        mesh = self.points({"bump": 1})
+        moved = np.linalg.norm(mesh.positions-self.made.meshes["skin"].positions, axis=1) > 1e-3
+        close = (mesh.normals*facing(mesh.positions.astype(float), np.asarray(mesh.corners))).sum(1)[moved]
+        self.assertGreater(np.quantile(close, .02), .97)
+        np.testing.assert_allclose(np.linalg.norm(mesh.normals[moved], axis=1), 1, atol=1e-5)
+
+    def test_colours_change_where_they_should(self):
+        base = self.made.meshes["skin"]
+        near = np.linalg.norm(base.positions-[0, -.02, .06+self.made.lift/100], axis=1).argmin()
+        was = base.surface[near, :3]
+        for name, wanted in (("flush", (was+[1, 0, 0])/2), ("both", was*[.5, 1, 1])):
+            look = self.points({name: 1}).surface
+            np.testing.assert_allclose(look[near, :3], wanted, atol=.02)
+            np.testing.assert_array_equal(look[:, 3:], base.surface[:, 3:])
+        self.assertIs(self.points({"bump": 1}).surface, base.surface)
+
+    def test_eyes_stay_and_what_grows_goes_along(self):
+        parts = self.made.at(.4, shapes={"bump": 1})[0]
+        self.assertIs(parts["ball"].rest, self.made.meshes["ball"])
+        self.assertGreater(np.abs(parts["fur"].rest.positions-self.made.meshes["fur"].positions).max(), .005)
+
+    def test_bones_bend_what_shapes_made(self):
+        from ashen_core.deform import bent
+        plain, shaped = (bent(self.made.at(0, pose=BENT, life=0, shapes=k)[0]["skin"]) for k in (None, {"bump": 1}))
+        step = np.linalg.norm(shaped.positions-plain.positions, axis=1)
+        self.assertAlmostEqual(step.max(), .01, 3)
+        np.testing.assert_array_equal(shaped.still, plain.still)     # pores stay where they are on the skin
+        few = self.made.at(0, pose=BENT, life=0, shapes={"bump": 1})[0]["skin"].seen(.002)
+        self.assertLess(len(few.rest.positions), len(plain.positions))
+        self.assertGreater(np.abs(few.rest.positions-few.rest.base.positions).max(), .009)
+
+    def test_a_scene_blends_them_over_time(self):
+        from studio.schema import Problem
+        from studio.scene import Shot
+        from studio.sculpture import scene
+        said = scene("stalk", self.made, 0, duration=2)
+        said["objects"]["stalk"]["shapes"] = {"both": 0}
+        said["tracks"] = {"objects.stalk.shapes.bump": [[0, 0], [1, 1]]}
+        shot, base = Shot(said, {"stalk": self.made}), self.made.meshes["skin"]
+        deep = [max(np.abs(o.mesh.rest.positions-base.positions).max() for o in shot.frame(t)[0].objects if len(o.mesh.corners) == len(base.corners)) for t in (0, 1)]
+        self.assertAlmostEqual(deep[0], 0, 6)
+        self.assertAlmostEqual(deep[1], .01, 4)
+        said["tracks"] = {"objects.stalk.shapes.grin": [[0, 0], [1, 1]]}
+        with self.assertRaisesRegex(Problem, "No shape called grin"):
+            Shot(said, {"stalk": self.made})
+
+    def test_lips_part(self):
+        from studio.shapes import Moves, upper
+        mouth = SimpleNamespace(at=np.zeros(3), turn=np.eye(3), size=2., middle=lambda u: 0*u)
+        places = np.array([[x, 0, z] for x in (-1., 0, 1) for z in (-.1, .1)])
+        moves = Moves({"at": np.concatenate((places, places)), "move": [[0, 0, 1]]*6+[[0, 0, -1]]*6, "side": [1]*6+[2]*6, "reach": 3})
+        lips = np.array([[0, 0, .05], [0, 0, -.05]])
+        np.testing.assert_allclose(moves(lips, upper(mouth, lips))[0], [[0, 0, 1], [0, 0, -1]], atol=1e-6)
+        cheek = np.column_stack((np.full(60, 3.5), np.zeros(60), np.linspace(-.6, .6, 60)))      # past the corner nothing tears
+        self.assertLess(np.abs(np.diff(moves(cheek, upper(mouth, cheek))[0][:, 2])).max(), .06)
+
+    def test_moves_come_from_a_file(self):
+        from studio.schema import Problem
+        from studio.sculpture import merge
+        with tempfile.TemporaryDirectory() as home:
+            file = Path(home)/"smile.npz"
+            np.savez(file, at=np.zeros((4, 3)), move=np.ones((4, 3)))
+            doc, _ = merge(STALK, {"shapes": {"smile": {"moves": str(file)}}})
+            self.assertEqual(doc["shapes"], {"smile": {"moves": str(file.resolve())}})
+            self.assertNotIn("shapes", merge(doc, {"shapes": {"smile": None}})[0])
+            np.savez(file, at=np.zeros((4, 3)), move=np.ones((3, 3)))
+            for wrong in ({"moves": str(file)}, {"moves": str(file)+"x"}, {"stretch": {}}, {"tint": {"a": {"at": [0, 0, 0]}}}, {"shift": {"chin": [0, 1]}}, 3):
+                with self.subTest(wrong), self.assertRaises(Problem):
+                    merge(STALK, {"shapes": {"smile": wrong}})
+
+
 class Hairs(unittest.TestCase):
     def test_width_and_count_are_apart(self):
         from studio import hair as strands
@@ -354,6 +537,29 @@ class Hairs(unittest.TestCase):
         np.testing.assert_allclose(brows, [[5200, .0098], [600, .0098], [600, .005]])
         self.assertAlmostEqual(hair[1, 1]/hair[0, 1], 4**.82, 1)  # fewer strands are wider
         self.assertAlmostEqual(hair[2, 1]/.01, hair[0, 1]/.0145, 1)  # unless told how wide
+
+    def test_guides_lead_the_hair(self):
+        from studio import hair as strands
+        from studio.schema import Problem
+        from studio.sculpture import settings
+        rng = np.random.default_rng(0)
+        roots = np.column_stack((rng.uniform(-6, 6, 3000), rng.uniform(-2, 2, 3000), np.zeros(3000)))
+        # Left of the middle it is drawn to the left, right of it to the right.
+        lines = [[[x, 0, 0], [x*1.5, 0, 2], [x*3, 0, -8], [x*3, 0, -20]] for x in (-5, -2, 2, 5)]
+        path, wide, tone = strands.guided(lines, roots, np.random.default_rng(1), wave=.3)
+        np.testing.assert_allclose(path[:, 0], roots, atol=1e-6)
+        self.assertEqual((len(wide), len(tone)), (3000, 3000))
+        side = np.abs(roots[:, 0]) > 2
+        self.assertGreater((np.sign(path[side, -1, 0]) == np.sign(roots[side, 0])).mean(), .97)
+        self.assertLess(np.median(path[:, -1, 2]), -10)
+        self.assertGreater(np.ptp(path[:, -1, 2]), 5)  # ends of many lengths
+        step = np.linalg.norm(np.diff(path, axis=1), axis=2)
+        self.assertLess(step.max(), 3*np.median(step)+.5)  # no strand jumps
+        again = strands.guided(lines, roots, np.random.default_rng(1), wave=.3)[0]
+        np.testing.assert_array_equal(path, again)
+        for wrong in ([[[0, 0, 0]]], [[[0, 0], [1, 1]]], [[[0, 0, 0], [0, 0, 0]]], [3]):
+            with self.subTest(wrong), self.assertRaises(Problem):
+                settings("hair", {"grow": "hair", "guides": wrong})
 
 
 class Actions(unittest.TestCase):

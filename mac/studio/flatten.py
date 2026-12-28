@@ -10,7 +10,7 @@ from copy import copy
 import numpy as np
 
 BATCH = 16384  # corners per batch of temporary transforms and normal lengths
-LIMIT = 8_000_000  # triangles, about 1.5 GB of rows
+LIMIT = 8_000_000  # triangles, about 1.5 GB of rows. Where corners share them, more triangles fit
 
 
 def visible_ranges(scene):
@@ -309,7 +309,8 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
     a buffer of world-space edge offsets only if there are ribbons.
     fill can make the rows and lay out some items faster. It gets the rows,
     where those of an item start and end, the item and one row per copy with
-    its material. False leaves the item to this function.
+    its material. False leaves the item to this function. Its room says how
+    many rows an item gets, for corners that meet in a point can share one.
     """
     own = 15+optics
     width = own+4*data+4*matter+3*local
@@ -324,8 +325,11 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
         return np.empty((0, width), "f4"), None
     corners = [getattr(item.mesh, "corners", None) for item in items]
     sizes = [filled(item) for item in items]
+    triangles = sum(sizes)//3
+    if fill:
+        sizes = [fill.room(item, size) for item, size in zip(items, sizes)]
     if sum(sizes) > 3*LIMIT:
-        raise ValueError(f"This scene has {sum(sizes)//3:,} triangles and this renderer draws up to {LIMIT:,}. "
+        raise ValueError(f"This scene has {triangles:,} triangles and this renderer draws up to {LIMIT:,}. "
                          "Use fewer or simpler copies, or render it on a Mac")
     vertices = fill.rows(sum(sizes), width) if fill else np.empty((sum(sizes), width), "f4")
     start = pending = 0

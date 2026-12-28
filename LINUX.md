@@ -168,6 +168,19 @@ Give it a scene with a [sculpture of a person](SCULPTING.md#use-it-in-a-scene). 
 
 A Mac traces light through skin and into eyes instead, and has no such option.
 
+Metal, eyes, skin and polished leather look flat under an even sky, because there is nothing in it to mirror. `light.panels` puts soft boxes and black flags around the scene that only shiny things see:
+
+```json
+"light": {"panels": [
+  {"toward": [0, -1, 0], "size": [360, 180], "color": "#8a8a8e", "power": 0.6},
+  {"toward": [-0.1, -1, 0.2], "size": [18, 13], "power": 60},
+  {"toward": [-1, -0.3, 0], "size": [14, 80], "color": "#f4f8ff", "power": 4},
+  {"toward": [0, 0, -1], "size": [180, 180], "color": "#202022"}
+]}
+```
+
+`toward` is the direction from the scene to the middle of the panel and `size` its width and height in degrees. `[360, 180]` goes all the way round and `[180, 180]` covers one half, such as the ground. A later panel covers those before it. Panels light nothing and never show in the picture, so keep the lamps and put a panel where each soft box would stand. A small bright one makes the spark in an eye and a large dim one a soft sheen on steel. With panels, metal also mirrors them from below instead of taking the bottom of the picture for the ground. They count as far away and do not move with the camera. Without panels every picture stays as it was. A Mac ignores them.
+
 With raster lighting, `--samples` requests 1, 2 or 4 spatial samples per pixel. The default is 1 for draft or at least 12 subframes, otherwise 4. The driver can round up, for example from 2 to 4 on Mesa llvmpipe. Check `device.samples` in the receipt for the actual count. High and Reflections use one depth and normal per pixel. Increase `--subframes` to smooth edges in those modes.
 
 ## Bridge

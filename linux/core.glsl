@@ -165,9 +165,25 @@ struct CoreEmitter {
     float spread;
 };
 
+// 1: the shot has panels around it, and whatever shines mirrors the panorama they are painted in, on every side.
+uniform float panelled;
+
 uniform sampler2D skyMap;
+vec2 coreHeading(vec3 r) {
+    return vec2(atan(r.y, r.x) / 6.2831853 + .5, asin(clamp(r.z, -1.0, 1.0)) / 3.1415927 + .5);
+}
 vec3 coreSkyReflection(vec3 r, float rough) {
-    vec2 uv = vec2(atan(r.y, r.x) / 6.2831853 + .5, asin(clamp(r.z, -1.0, 1.0)) / 3.1415927 + .5);
+    vec2 uv = coreHeading(r);
+    if (panelled > 0.0 && rough > .2) {
+        // The edge of a panel would show the texels of a small level, so gather the lobe from a finer one.
+        vec3 a = normalize(cross(r, abs(r.z) < .9 ? vec3(0, 0, 1) : vec3(1, 0, 0))), b = cross(r, a), all = vec3(0.0);
+        float wide = 2.0 * rough * rough, fine = log2(max(1.0, .6 * wide * float(textureSize(skyMap, 0).x) / 6.2831853));
+        for (int i = 0; i < 16; ++i) {
+            float turn = 2.3999632 * float(i), off = wide * sqrt((float(i) + .5) / 16.0);
+            all += textureLod(skyMap, coreHeading(normalize(r + off * (cos(turn) * a + sin(turn) * b))), fine).rgb;
+        }
+        return all / 16.0;
+    }
     // The lobe of the mirror takes in this many of the sky's texels.
     float across = 4.0 * rough * rough * float(textureSize(skyMap, 0).x) / 6.2831853;
     return textureLod(skyMap, uv, log2(max(1.0, across))).rgb;
@@ -479,6 +495,7 @@ vec3 coreAround(vec3 dir, float rough) {
     vec3 fill = view.sunlightAndAmbient.w * mix(vec3(.50, .43, .39), vec3(.81, .94, 1.13), .5 + .5 * dir.z);
     float up = smoothstep(-.06 - .9 * rough, .06 + .9 * rough, dir.z);
     vec3 ground = .4 * (fill + view.sunlightAndAmbient.xyz * view.directionAndPower.w * saturate(view.directionAndPower.z));
+    if (panelled > 0.0) return daylightReflection(dir, rough);
     if (view.daylight.x>0.0) return mix(ground,daylightReflection(dir,rough),up);
     return mix(ground, max(sky, .7 * fill), up);
 }
@@ -486,7 +503,8 @@ vec3 coreAround(vec3 dir, float rough) {
 // What a clear mirror sees where it meets nothing: the sky, and the sun or the area light in it.
 vec3 coreOpen(vec3 from, vec3 dir) {
     vec3 sky = coreLinear(mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(dir.z), .58)));
-    if (view.daylight.x>0.0 && view.lamp.w <= 0.0) return daylightReflection(dir,0.);
+    if (panelled > 0.0) sky = daylightReflection(dir, 0.0);
+    if ((panelled > 0.0 || view.daylight.x>0.0) && view.lamp.w <= 0.0) return daylightReflection(dir,0.);
     if (view.lamp.w <= 0.0)
         return sky + pow(saturate(dot(dir, view.directionAndPower.xyz)), 340.0) * view.directionAndPower.w * view.sunlightAndAmbient.xyz;
     vec3 to = view.localArea.xyz - from;
@@ -1115,6 +1133,8 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     // The Mac traces what skin mirrors. Here it is the sky and the ground, as far as the occlusion pass leaves them open.
     fill += .5 * (.028 + .60 * pow(1.0 - saturate(dot(ns, v)), 5.0)) * coreAround(reflect(-v, ns), mix(.6, .4, wet));
 #endif
+    // The oil on skin is a smoother mirror than skin, which only panels bright and narrow enough can show.
+    if (panelled > 0.0) fill += (.028 + .22 * pow(1.0 - saturate(dot(ns, v)), 5.0)) * (1.0 - .9 * covered) * coreAround(reflect(-v, ns), .36);
     return base * scattered / float(looks) + shine / float(looks);
 }
 #endif
@@ -1133,7 +1153,7 @@ vec3 eyeMirrors(vec3 dir) {
     vec2 uv = at.xy / at.w;
     float inside = 1.0 - smoothstep(.85, 1.0, max(abs(uv.x), abs(uv.y)));
     uv = uv * .5 + .5;
-    vec3 there = min(texture(eyeMap, uv).rgb + texture(eyeFill, uv).rgb, vec3(16.0));
+    vec3 there = min(texture(eyeMap, uv).rgb + texture(eyeFill, uv).rgb, vec3(panelled > 0.0 ? 1000.0 : 16.0));
     return mix(seen, there, inside);
 }
 #endif
@@ -1205,7 +1225,9 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
         if (along > 0.0 && off < wide) all += f * lamp.energy.rgb / max(1e-4, wide * wide) * (1.0 - smoothstep(.8, 1.0, off / wide)) * lampSeen(i, p, facet, vec2(.5), 4);
     }
 #ifdef ASHEN_LIFELIKE
-    fill += f * eyeMirrors(back) * mix(.15, 1.0, max(under, tears));
+    // A lid hides a soft box only where it stands in the way, not wherever it shades the sky.
+    float clear = panelled > 0.0 ? smoothstep(.0002, .0012, vOpen) : under;
+    fill += f * eyeMirrors(back) * mix(.15, 1.0, max(clear, tears));
 #elif ASHEN_SCREEN
     fill += f * coreAround(back, .1);
 #endif
@@ -1355,7 +1377,9 @@ layout(location = 5) out vec4 gHook;
 layout(location = 6) out vec4 gLean;
 #endif
 uniform vec2 targetSize;
-uniform int panorama; // 1: draw the whole sky around the eye for reflections
+uniform int panorama; // 1: draw the whole sky around the eye for reflections, 2: the view an eye mirrors
+uniform int panelCount;
+uniform vec4 panels[48]; // three a panel: way and half its width, up and half its height, light. Angles in radians
 
 // The fields Metal sky hooks read as in.name. position is top-down like Metal.
 struct SkyIn {
@@ -1393,6 +1417,21 @@ void main() {
     // inverseCamera already includes the subframe jitter; hooks get the same sample.
     SkyIn fragIn = SkyIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.zw), ndc + view.shutter.xy);
     // ASHEN_SKY
+    if (panorama > 0 && panelCount > 0) {
+        // Panels stand all around, so the ground is in this picture too. A later one covers those before it.
+        vec3 all = mix(coreAround(ray, 0.0), coreLinear(sky), smoothstep(-.06, .06, ray.z));
+        for (int i = 0; i < panelCount; ++i) {
+            vec4 way = panels[3 * i], up = panels[3 * i + 1];
+            vec2 off = abs(vec2(atan(dot(ray, cross(way.xyz, up.xyz)), dot(ray, way.xyz)), asin(clamp(dot(ray, up.xyz), -1.0, 1.0))));
+            vec2 inside = smoothstep(.015, -.015, off - vec2(way.w, up.w));
+            all = mix(all, panels[3 * i + 2].rgb, inside.x * inside.y);
+        }
+        sky = coreGamma(all);
+#if ASHEN_LINEAR
+        fragColor = vec4(all, 1.0);
+        return;
+#endif
+    }
 #if ASHEN_LINEAR
     sky = coreLinear(sky);
 #endif
@@ -2272,7 +2311,10 @@ void main() {
 #if ASHEN_GROW
     if (vFinish.z < .25) direct += 2.0*leafLight(vFinish.z)*base*vec3(1.2,.98,.71)*emitter.energy*lit*(.09+.68*saturate(-dot(n,light)));
 #endif
-    vec3 sheen = mirrored * around * share_;
+    // Paint, plastic and leather have a faint mirror too. Without panels only metal shows what it mirrors.
+    // A floor that shows the mirrored view has the sky in it already.
+    float sees = panelled > 0.0 && !figure && !pool ? 1.0 : share_;
+    vec3 sheen = mirrored * around * sees;
     if (view.daylight.x>0.0 && !figure) {
         vec3 diffuse = saturate(base)*(1.0-metalness)*(1.0-saturate(mirrored));
         vec3 up = view.skyUp.rgb, down = .17*(up+emitter.energy*saturate(view.directionAndPower.z));
@@ -2547,7 +2589,7 @@ void main() {
 #if defined(ASHEN_LIFELIKE) && ASHEN_LIFE && ASHEN_LIFE != 2
         gMaterial.rgb *= vOpen; // light that bounced here has the same way in
 #endif
-        gMirror = pool ? vec4(coreLinear(reflected), mirrorWeight) : vec4(share_, 0.0, 0.0, -coat);
+        gMirror = pool ? vec4(coreLinear(reflected), mirrorWeight) : vec4(sees, 0.0, 0.0, -coat);
         gHook = vec4(rgb - lean * drawn, 0.0);
         gLean = vec4(lean, crease);
     }
@@ -2796,6 +2838,7 @@ vec3 coreTaken(vec2 uv, float lod) {
 // What a ray that leaves the picture downwards meets: ground like the nearest the picture shows.
 // Where the picture looks down on nothing, as in space, there is none and the ray sees what is `open`.
 vec3 coreGround(vec3 dir, float rough, vec3 open) {
+    if (panelled > 0.0) return open;
     vec2 low = vec2(gl_FragCoord.x / view.viewportAndFlags.x, .04);
     if (textureLod(depthMap, low, 0.0).r < 1.0) return coreTaken(low, max(0.0, log2(view.viewportAndFlags.y) - 4.0));
     return normalize(coreLocalAt(low, 1.0) - coreLocalEye()).z < -.04 ? open : coreAround(dir, rough);

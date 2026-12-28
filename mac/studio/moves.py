@@ -6,13 +6,14 @@ import json
 
 import numpy as np
 
-from .schema import MOVES
+from .schema import MOVE, MOVES, validate
 from .sculpt import rotate
-from .steps import AMBLE, RUN, TROT, UP, WALK, Leg, Path, between, ease, flat, spin
+from .steps import AMBLE, RUN, SKATE, TROT, UP, WALK, Leg, Path, between, ease, flat, spin
 
 I = np.eye(3)
 # What can keep time: how many beats one round of a move takes, how many seconds that is by itself and when in it the first beat falls.
-TIMES = {"dance": (2, 1., .25), "sway": (4, 2*np.pi/2.2, np.pi/4.4), "nod": (2, 2*np.pi/5.2, np.pi/5.2), "hop": (2, .95, .72*.95), "cheer": (2, 2*np.pi/7.5, np.pi/7.5)}
+TIMES = {"dance": (2, 1., .25), "sway": (4, 2*np.pi/2.2, np.pi/4.4), "nod": (2, 2*np.pi/5.2, np.pi/5.2), "hop": (2, .95, .72*.95), "cheer": (2, 2*np.pi/7.5, np.pi/7.5), "skate": (4, 1.7, 0.)}
+SPEED = MOVE["anyOf"][1]["properties"]["speed"]
 
 
 def part(R, w):
@@ -33,6 +34,15 @@ def facing(a, b, c, d):
     a, c = np.asarray(a, float)/np.linalg.norm(a), np.asarray(c, float)/np.linalg.norm(c)
     def frame(u, *ways): v = across(u, *ways); return np.column_stack((u, v, np.cross(u, v)))
     return frame(c, d, spin(between(a, c)) @ b) @ frame(a, b).T
+
+
+def rolling(before, item):
+    """The rounds skated by any time. One skate goes over into the next the short way, so each keeps its own beat."""
+    a, b = max(0, item.get("from", 0)), item.get("to", 1e9); fade = min(1.1, (b-a)/3)
+    def own(x): beat = timed(item, x); return (x-a if beat is None else beat)/TIMES["skate"][1]
+    if before is None: return own
+    apart = own(a)-before(a); whole = np.round(apart)
+    return lambda x: before(x)+(own(x)-whole-before(x))*float(ease(a, a+fade, x))
 
 
 def listed(do):
@@ -82,7 +92,7 @@ class Mover:
     def limb(self, name): return self.f.limbs[self.f.named[name]]
 
     def can(self):
-        have = {"idle", "turn", "hop", "sway"} | ({"look", "nod", "bow"} if self.head else set()) | ({"wave", "cheer", "point"} if self.arms else set()) | ({"flap", "fly"} if self.wings else set()) | ({"walk", "run", "dance"} if len(self.legs) > 1 else set())
+        have = {"idle", "turn", "hop", "sway"} | ({"look", "nod", "bow"} if self.head else set()) | ({"wave", "cheer", "point"} if self.arms else set()) | ({"flap", "fly"} if self.wings else set()) | ({"walk", "run", "dance"} if len(self.legs) > 1 else set()) | ({"skate"} if len(self.legs) == 2 else set())
         return [m for m in MOVES if m in have]
 
     # ---- the pieces a move is made of -----------------------------------------------------------
@@ -161,6 +171,15 @@ class Mover:
             for q in self.fingers.get(arm, ()): [add(turn, k, v) for k, v in self.curl(q, .5*quick*go).items()]
         return shift*go, hips
 
+    def roll(self, turn, u, go, lean):
+        """What the rest of the body does on skates: over the leg that carries it, low, and into the bend."""
+        beat = 2*np.pi*u; a, b = np.sin(beat), np.cos(beat); shift = np.array([.075*a, .02, -.085-.025*np.cos(2*beat)])*go; hips = spin(-self.side*10*go) @ spin(-self.ahead*2.5*a*go) @ spin(UP*7*b*go); hips = spin(-self.ahead*lean*go) @ hips
+        self.spine(turn, spin(-self.side*9*go) @ spin(-UP*12*b*go)); self.nods(turn, spin(self.side*15*go) @ spin(UP*4*b*go) @ spin(self.ahead*.6*lean*go))
+        for arm in self.arms:
+            s = self.sided(arm); add(turn, arm, spin(self.side*(4+24*b*s)*go) @ spin(self.ahead*13*s*go))
+            if len(self.limb(arm).joints) > 2: add(turn, arm+".1", spin(self.side*(30+12*b*s)*go))
+        return shift, hips
+
     def awake(self, turn, t, much):
         """Small signs of life: the weight goes from foot to foot, the eyes glance and blink."""
         rng = lambda n, k: np.random.default_rng([n+1000, 7, k]).uniform(-1, 1, 2); n = int(np.floor(t/1.7)); k = float(ease(.42, .47, t/1.7-n)); g = (rng(n, 2)*(1-k)+rng(n+1, 2)*k)*[5., 2.2]*much
@@ -202,23 +221,27 @@ class Mover:
     def at(self, do, t, heading=None, life=0., put=None):
         """Every joint's turn at time t, how far the body has gone and which way it faces. A move may name when it starts and
         ends. `heading` gives the degrees its scene has turned it at any time, so ground already walked stays where it was walked."""
-        walks, faces, asked, turn, high = [], [], [], {}, 0.
+        walks, faces, asked, slides, turn, high, rolls = [], [], [], [], {}, 0., None
         for item in listed(do):
             name = item.get("move"); a, b = item.get("from", -1e9), item.get("to", 1e9)
             if name not in self.able: raise ValueError(f"This figure cannot {name!r}. It can "+", ".join(self.able))
             if b <= a: raise ValueError(f"{name} ends at {b} but starts at {a}. Put `to` after `from`")
+            if "speed" in item and name != "skate": raise ValueError(f"speed goes with skate, not with {name}")
+            if "speed" in item: validate(item["speed"], SPEED, "speed")      # Python is held to what JSON is
             own = timed(item, t)
             if name == "turn": faces.append((a, b, item.get("by")))
             elif name in ("walk", "run"): walks.append((a, b, float(name == "run")))
+            elif name == "skate": slides.append((a, b, float(item.get("speed", 2.4*self.pace/1.18)))); rolls = rolling(rolls, item)
             elif name != "idle": asked.append((name, a, b, own))
-        key = json.dumps([walks, faces]), heading; path = self.paths.get(key) or self.paths.setdefault(key, Path(self, walks, faces, heading)); face = float(path.face(t)); go = 0.
-        if self.walkers: path.lay(t); go, = path.read(t, path.go)
+        key = json.dumps([walks, faces, slides]), heading; path = self.paths.get(key) or self.paths.setdefault(key, Path(self, walks, faces, heading, slides)); face = float(path.face(t)); go = glide = 0.; skates = None
+        if self.walkers: path.lay(t); go, glide = path.read(t, path.go, path.glide); go = max(go, glide)
         for k, v in self.stance.get("turns", {}).items(): turn[k] = v if np.ndim(v) == 2 else rotate(*v).astype(float)
         shift = np.asarray(self.stance.get("shift", (0, 0, 0)))*(1-go); hips = spin(self.ahead*self.stance.get("list", 0)*(1-go))
         if life:
             for k, m in self.f.alive(t, life).items(): add(turn, k, m)
             shift = shift+self.awake(turn, t, life)*(1-go)
         if self.walkers: move, h = self.tread(turn, path, t); shift, hips = shift+move, hips @ h
+        if glide > 1e-4: skates = rolls(t), glide, float(path.read(t, path.lean)[0]); move, h = self.roll(turn, *skates); shift, hips = shift+move, hips @ h
         for name, a, b, own in asked:
             fade = min(.35, (b-a)/3); w = float(ease(a, a+fade, t)*(1-ease(b-fade, b, t)))
             if w == 0: continue
@@ -233,7 +256,7 @@ class Mover:
         if set(put)-known: raise ValueError(f"Only {', '.join(sorted(known))} can be put somewhere, not {', '.join(sorted(set(put)-known))}. Give other joints three turns in degrees")
         hips = hips @ rotate(*mine.get("turn", (0, 0, 0))).astype(float); turn[self.trunk] = hips @ turn.get(self.trunk, I); size = self.long if self.walkers else self.f.height*.5; body = (self.right*shift[0]+self.ahead*shift[1]+UP*(shift[2]+high))*size+self.place(mine.get("move", (0, 0, 0)))
         if not self.walkers: return turn, body, face
-        self.stand(turn, path, t, body, high*size, go, put); world, true = path.read(t, path.world, path.true); self.went[:2] = flat(world, -true); body[:2] += self.went[:2]; return turn, body, face
+        self.stand(turn, path, t, body, high*size, go, put, skates); world, true = path.read(t, path.world, path.true); self.went[:2] = flat(world, -true); body[:2] += self.went[:2]; return turn, body, face
 
     def blend(self, one, two, u):
         """Between two poses. The eyes and head go first, then the trunk, and an arm unrolls from its shoulder to its fingers. Feet
@@ -258,11 +281,14 @@ class Mover:
             for k, r in enumerate(rows): turn[leg.name+(f".{k}" if k else "")] = before.T @ r; before = r
         return turn, body, face
 
-    def stand(self, turn, path, t, body, high, go, put={}):
+    def stand(self, turn, path, t, body, high, go, put={}, skates=None):
         """Join the hips to the feet. The body comes down as far as the longer leg needs."""
         s = self.f; R, T = s.turns({k: v for k, v in turn.items() if k.split(".")[0] not in self.legs}); at, way = path.read(t, path.at, path.way); feet = []
         for leg in self.walkers:
             i = s.named[leg.name]; b = s.start[s.up[i]]+s.grown[i]; q, h, foot, toes = path.foot(leg, t); q = np.array([*flat(q[:2]-at, -way), q[2]+high*.95]); yaw = np.degrees(h-way)+self.stance.get("feet", {}).get(leg.name, (0, 0, 0))[2]*(1-go)
+            if skates:                                                   # on wheels a foot goes along with the body
+                round_, w, lean = skates; u = round_+(.5 if self.sided(leg.name) < 0 else 0); out, on, up, splay, tip = (f(u) for f in SKATE); z = self.sided(leg.name); tight = 1-abs(lean)/36; home = self.homes[leg.name][1]+self.right[:2]*(out*z*tight-np.tan(np.radians(lean))*.75)*self.long+self.ahead[:2]*on*tight*self.long
+                q = q+(np.array([*home, leg.rest[2]+up*self.long+high*.95])-q)*w; yaw = yaw*(1-w)-splay*z*w; foot = foot @ part(foot.T @ spin(self.side*tip), w); toes = toes @ part(toes.T @ foot, w)
             own = put.get(leg.name)
             if own:                                                      # a foot that was put somewhere: `at` is under its ankle, `toes` and `sole` are ways it points and faces
                 foot = facing(self.ahead, -UP, own.get("toes", self.ahead), own.get("sole", (0, 0, -1))); q = (self.place(own["at"]) if "at" in own else np.array([*q[:2], 0.]))+foot @ (UP*leg.rest[2]); feet.append((leg, R[b], R[b] @ leg.joints[0]+T[b], q, own, foot, foot @ spin(self.side*-own.get("bend", 0)))); continue

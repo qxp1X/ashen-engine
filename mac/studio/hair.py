@@ -246,6 +246,32 @@ def locked(lines, rng, *, count=2600, twist=.8, points=26):
     return np.concatenate(out), np.concatenate(wide)
 
 
+def guided(lines, roots, rng, *, wave=.5, loose=1., points=48):
+    """Strands from the skin along the nearest drawn lines, [[x, y, z], ...] from root to tip. They gather in locks of
+    their own width and length, bend together and thin out towards their ends."""
+    u = np.linspace(0, 1, points); drawn = []
+    for l in lines:
+        q = smooth_line(np.array(l, float), 12); s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]; drawn.append(np.stack([np.interp(u*s[-1], s, q[:, k]) for k in range(3)], -1))
+    drawn = np.array(drawn); many = min(len(roots), 520); near = min(4, len(drawn)); own = roots[rng.choice(len(roots), many, replace=False)]
+    far, i = cKDTree(drawn[:, 0]).query(own, near); far, i = far.reshape(many, near), i.reshape(many, near); w = 1/(far+.35)**2.2; w /= w.sum(1, keepdims=True)
+    lock = (drawn[i]*w[..., None, None]).sum(1); lock += (own-lock[:, 0])[:, None]*(1-.3*smooth_(0, .45, u))[None, :, None]+rng.normal(0, .7, (many, 1, 3))*smooth_(.05, .6, u)[None, :, None]
+    def frame(q):                                               # of the lock at large, else its strands flip over in a tight bend
+        for _ in range(60): q = np.concatenate((q[:, :1], (q[:, :-2]+2*q[:, 1:-1]+q[:, 2:])/4, q[:, -1:]), 1)
+        t = np.gradient(q, axis=1); t /= np.maximum(np.linalg.norm(t, axis=2, keepdims=True), 1e-9); a = np.empty_like(t); a[:, 0] = np.cross(t[:, 0], [.3, .5, .81])
+        for k in range(1, points): a[:, k] = a[:, k-1]-t[:, k]*(a[:, k-1]*t[:, k]).sum(1, keepdims=True); a[:, k] /= np.maximum(np.linalg.norm(a[:, k], axis=1, keepdims=True), 1e-9)
+        a[:, 0] = a[:, 1]; return a, np.cross(t, a)
+    # Locks side by side bend nearly in step, a long one in several bows.
+    long = np.linalg.norm(np.diff(lock, axis=1), axis=2).sum(1)[:, None]; a, b = frame(lock); turn = 6.283*u*long/rng.uniform(9, 15, (many, 1))+np.sin(own@[.5, .3, .4])[:, None]+rng.normal(0, .5, (many, 1)); bow = wave*rng.uniform(.7, 2, (many, 1))*smooth_(1, 12, u*long)
+    lock += (bow*np.sin(turn))[..., None]*a+(.55*bow*np.cos(turn))[..., None]*b
+    a, b = frame(lock); pick = cKDTree(own).query(roots+rng.normal(0, .12, roots.shape))[1]; n = len(roots); wisp = pick*9+rng.integers(0, 9, n); m = many*9; fly = rng.random((n, 1))<.06*loose
+    # Each lock holds nine wisps, each wisp its strands.
+    wide = np.exp(rng.normal(-.05, .6, (many, 1))).clip(.3, 2.5)[pick]; at = rng.uniform(0, 6.283, (m, 1))[wisp]+1.6*u; own_ = rng.uniform(0, 6.283, (n, 1))+2.2*u; r = np.interp(u, [0, .5, .8, 1], [.7, .62, .55, .3])*wide*rng.uniform(.35, 1, (m, 1))[wisp]; e = np.interp(u, [0, .2, .6, 1], [.35, .22, .15, .04])*wide*np.sqrt(rng.random((n, 1)))*np.where(fly, 3, 1)
+    path = lock[pick]+(r*np.cos(at)+e*np.cos(own_))[..., None]*a[pick]+(.6*r*np.sin(at)+.8*e*np.sin(own_))[..., None]*b[pick]
+    path += (roots-path[:, 0])[:, None]*(1-smooth_(0, .22, u))[None, :, None]
+    cut = (1-.36*rng.random((m, 1))**1.5)[wisp]*(1-.42*rng.random((n, 1))**1.6); k = np.clip(cut*u*(points-1), 0, points-1.001); i = k.astype(int); f = (k-i)[..., None]; row = np.arange(n)[:, None]
+    return path[row, i]*(1-f)+path[row, i+1]*f, np.where(fly[:, 0], .6, 1), np.exp(rng.normal(0, .12, many)[pick]+rng.normal(0, .12, m)[wisp])
+
+
 def streaked(x, seed=0.):
     """Lighter and darker lines side by side, never quite the same: about 1, for a place `x` across the hair."""
     line = lambda f, sharp, k: np.maximum(np.sin(x*f+k*seed+1.9*np.sin(x*f*.23+seed+k)), 0)**sharp
@@ -532,7 +558,7 @@ def comb(w,m,j):
 
 
 def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,curl=.25,clump=.55,blunt=0,
-         loose=1,wet=0,shaved=None,rows=0,braid=False,bun=None,ponytail=None,locks=(),sheets=(),streaks=0,
+         loose=1,wet=0,shaved=None,rows=0,braid=False,bun=None,ponytail=None,locks=(),guides=(),sheets=(),streaks=0,
          count=None,width=None,seed=3,over=("skin",),j=0,trim=None,skin=None,**h):
     rng = np.random.default_rng(seed)
     curl = max(curl,0)
@@ -541,7 +567,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     many = count or round((7600,1260,108,23)[j]*(1+2*smooth_(5,0,length)/(1+j)**2))
     ribs = many
     if not clay: many = max(many,480)                            # the body needs its guides however few locks are drawn
-    steps = 26 if count or clay else (5,4,3,3)[j]+round((length*(.59+curl*.51+braid)+8*bool(bun))/(j+1)**2)
+    steps = 48 if guides else 26 if count or clay else (5,4,3,3)[j]+round((length*(.59+curl*.51+braid)+8*bool(bun))/(j+1)**2)
     if steps<2 or steps*many>ROOM:
         from .schema import Problem
         raise Problem("who.hair",f"Give positive lengths and stay within {ROOM} strand points. Reduce length or curl, for example {{length:30,curl:.6}}.")
@@ -560,7 +586,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     r,n,edge,split = r[keep],n[keep],edge[keep],split[keep]
     # A lock keeps its guide as the lens draws closer. Never average across the part.
     clump += (1-clump)*wet
-    guides = min(len(r),round((475-388*smooth_(.68,1,clump))*(1+.7*coil)))
+    lead,guides = guides,0 if guides else min(len(r),round((475-388*smooth_(.68,1,clump))*(1+.7*coil)))
     if guides:
         rng = np.random.default_rng([seed,27])
         a = np.column_stack((r,2*np.sign(split)))
@@ -666,10 +692,13 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         elif gather: path[:,:,2:] += (1 if braid else 5)*rng.normal(size=taper.shape)*smooth_(.53,1,u)
         wide = (.14+.86*taper.ravel())*np.where(fly.ravel(),.36,1)
     else: path,wide = np.empty((0,steps,3)),np.empty(0)
+    tone = np.ones(len(path))
+    if lead:
+        path,wide,tone = guided(lead,r,rng,wave=h.get("wave",.5),loose=loose,points=steps)
+        wide = wide*(.3+.7*smooth_(-.58,.8,edge))
     if locks:
         p,b = locked(locks,rng,count=int(many*.07)+1,points=steps)
-        path,wide = np.concatenate((path,p)),np.r_[wide,b]
-    tone = np.ones(len(path))
+        path,wide,tone = np.concatenate((path,p)),np.r_[wide,b],np.r_[tone,np.ones(len(p))]
     for q in sheets:
         p,b,dye = sheet(q,rng,points=steps)
         tone = np.r_[tone,dye*q.get("tone",1)]

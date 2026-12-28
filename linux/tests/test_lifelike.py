@@ -68,6 +68,18 @@ class Openness(unittest.TestCase):
         many, few = (openness([skin, lock(count=n, low=.004, wide=w)])[0] for n, w in ((8000, .0001), (2000, .0004)))
         np.testing.assert_allclose(few, many, atol=.06)
 
+    def test_threads_do_not_change_it(self):
+        from unittest import mock
+        from contextlib import nullcontext
+        from ashen_core import openness
+        from studio import threads
+        parts, seen = [lock(low=.004), sheet(0)], []
+        for free in (0, 5):
+            with mock.patch.object(threads, "held", lambda _: nullcontext(free)), mock.patch.object(openness, "batches", lambda n: threads.batches(n, 500)):
+                seen.append(openness.openness(parts))
+        for one, many in zip(*seen):
+            np.testing.assert_array_equal(one, many)
+
     def test_a_sculpture_keeps_it_for_its_poses(self):
         from unittest import mock
         from ashen_core import openness

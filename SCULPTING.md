@@ -62,7 +62,7 @@ To start with a [walker](CHARACTERS.md#crowds), try `./run.sh agent sculpt study
 | `measures` | `male` and `muscle` from 0 to 1. A trained stomach shows once `muscle` is up. `jaw`, `cheeks`, `lips`, `nose`, `build`, `waist`, `hips`, `shoulders` and `bust` around 1. `smile` from 0 to 1. The mouth opens and shows its teeth from about 0.25, and `open` says how far, with 0 for closed lips. `full` from 0 to 1 rounds the cheeks. `age`, `freckles`, `pores` and `oil` [change the skin](#skin). |
 | `skin` | `color`, and any stroke you name to sculpt further |
 | `eyes` | `color`, `iris`, `gaze` as `[right, up]` in degrees |
-| `hair` | `color`, `length` in centimetres, `part`, `wave`, `sweep`, `volume`. `bun` as `[x, y, z, radius]`, or a list of them, puts it up, and `loose` above 1 lets more curls escape. `ponytail` as `[x, y, z]` ties it there and lets `length` hang down. `locks` are strands you draw yourself, each a path of `[x, y, z, radius]`. `count` and `width` in centimetres say how many strands there are and how fine. Without a `width` fewer strands are wider. |
+| `hair` | `color`, `length` in centimetres, `part`, `wave`, `sweep`, `volume`. `bun` as `[x, y, z, radius]`, or a list of them, puts it up, and `loose` above 1 lets more curls escape. `ponytail` as `[x, y, z]` ties it there and lets `length` hang down. `locks` are strands you draw yourself, each a path of `[x, y, z, radius]`. `guides` are some twenty to forty lines of `[x, y, z]` from root to tip that all hair follows, from its own hairline and in locks of its own, with `wave` for how far they bend. `count` and `width` in centimetres say how many strands there are and how fine. Without a `width` fewer strands are wider. |
 | `brows`, `lashes` | `color`, with `volume` for brows and `length` for lashes. `count` and `width` in centimetres set the hairs of a brow apart from its size. |
 | `beard` | Add it with `{"grow": "beard", "on": "skin", "color": "#1d1511", "length": 0.14}`. The length in centimetres takes it from stubble to a full beard. |
 | `shirt`, `jeans`, `shoes` | `color`. `from` picks the cut: `shirt` or `tank`, and `jeans` or `shorts`. `slack` above 1 gives a garment more folds. Remove a garment with `null` and a fitted suit takes its place. |
@@ -167,6 +167,27 @@ For a region without a named place, push what is already there. A push takes hol
 ```
 
 `move` is in centimetres, `turn` in degrees and `grow` is one number or three. `null` takes a push away.
+
+### Give it other shapes
+
+`shapes` are forms a finished sculpture can take, such as a smile or a round mouth. A scene blends them over time, on top of its bones. Each has the words from above, measured from the finished sculpture.
+
+```bash
+./run.sh agent sculpt sam --set '{"shapes": {"smile": {"shift": {"left mouth corner": [0.3, 0, 0.3]},
+  "push": {"cheek": {"at": [4, -7, 152], "size": 1.5, "soft": 2, "move": [0, -0.2, 0.3], "mirror": true}},
+  "tint": {"cheek": {"at": [4, -8, 152], "size": 1.5, "soft": 2, "color": "#c0584a", "strength": 0.3, "mirror": true}}}}}'
+```
+
+```json
+"objects": {"sam": {"shape": "sculpture", "sculpture": "sam", "material": "plain", "shapes": {"smile": 0.5}}},
+"tracks": {"objects.sam.shapes.smile": [[0, 0], [0.6, 1]]}
+```
+
+- Shapes add up, each by its amount from -2 to 2. Code takes them as `s.sculpt("sam", shapes={"smile": 0.5})`.
+- `tint` colours an egg of skin. `strength` is how much of `color` it takes.
+- `moves` brings many places at once, for a shape measured somewhere else: `{"smile": {"moves": "/path/smile.npz"}}`. The file holds `at` and `move`, a row `[x, y, z]` in centimetres for each place. It can hold `colour` with three factors for each, `reach` in centimetres, 1 unless given, and `side`: 1 for places that only move what is above the mouth, 2 for below it and 0 for both. The same names work as lists in place of the path.
+- Brows, lashes, beards and clothes go along. Eyes, teeth, the tongue and the hair of the head stay. A shape moves the skin smoothly, so let [`face`](#let-it-speak) open the mouth and close the eyes.
+- Files made with `agent export` hold the sculpture without its shapes.
 
 ## Start with anything else
 

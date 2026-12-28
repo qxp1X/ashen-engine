@@ -187,6 +187,7 @@ def illuminate(s, light, state=None, inside=None):
     for k,v in dict(clouds=0,stars=0,wind=(0,0),area_position=(0,0,0),area_radius=0,air=0,softness=.27,
                     ambient=Scene.ambient,fog=Scene.fog,horizon=Scene.horizon,zenith=Scene.zenith).items():
         setattr(s,k,light.get(k,v))
+    s.panels = [{**p, "color": Material(p.get("color", "#ffffff")).linear_rgb()} for p in light.get("panels", ())]
     if "reflection_z" in light: s.reflection_z = light["reflection_z"]
 
 
@@ -483,9 +484,10 @@ class Shot:
                 try:
                     poses = item.get("pose")
                     for q in poses if isinstance(poses,list) else [{"pose":poses}]:
-                        made.at(0, item.get("do"), q["pose"], item.get("life"), face=self.said(key))
+                        made.at(0, item.get("do"), q["pose"], item.get("life"), face=self.said(key), shapes=item.get("shapes"))
                 except ValueError as e:
                     raise Problem(f"$.objects.{key}", str(e)) from None
+                self.shapely(key, lambda name: made.shapes.named(name))
             elif item["shape"] == "model":
                 from .models import load
                 if "model" not in item:
@@ -496,12 +498,7 @@ class Shot:
                     made.at(0, item.get("clip"), item.get("shapes"), item.get("pose"))
                 except (ValueError, TypeError) as e:
                     raise Problem(f"$.objects.{key}", str(e)) from None
-                for name in data.get("tracks",{}):                    # a face shape that moves has to be there as well
-                    if name.startswith(f"objects.{key}.shapes."):
-                        try:
-                            made.at(0, "none", {name[len(f"objects.{key}.shapes."):]:0})
-                        except ValueError as e:
-                            raise Problem("$.tracks."+data.get("said",{}).get(name,name), str(e)) from None
+                self.shapely(key, lambda name: made.at(0, "none", {name:0}))
             elif item["shape"] == "place":
                 from .places import load
                 made = self.places[key] = load(item["place"])
@@ -770,6 +767,15 @@ class Shot:
             wind = blown(lambda t: sample(keys,t,self.data.get("ease")=="smooth"),time)
         return np.linalg.solve(carry(time)[0],[*wind,0.]) if any(wind) else None, carry if carry.moves or changes else None
 
+    def shapely(self, key, find):
+        """A face shape that moves has to be there as well."""
+        for name in self.data.get("tracks",{}):
+            if name.startswith(f"objects.{key}.shapes."):
+                try:
+                    find(name[len(f"objects.{key}.shapes."):])
+                except ValueError as e:
+                    raise Problem("$.tracks."+self.data.get("said",{}).get(name,name), str(e)) from None
+
     def said(self, key):
         """All that the face of a sculpture is asked for in this shot, in its object and in tracks."""
         face = dict(self.data["objects"][key].get("face",{}))
@@ -847,7 +853,7 @@ class Shot:
                 mesh = mesh.mesh(item.get("pose"),time,item.get("life",1),item.get("lit",False),item.get("do"),self.coarse,self.headings.get(key),*self.air(key,time,wind))
             if item["shape"] == "sculpture":
                 made = self.sculptures[key]
-                parts, places = shaped[key] = made.at(time,item.get("do"),item.get("pose"),item.get("life"),self.headings.get(key),*self.air(key,time,wind),face=item.get("face"))
+                parts, places = shaped[key] = made.at(time,item.get("do"),item.get("pose"),item.get("life"),self.headings.get(key),*self.air(key,time,wind),face=item.get("face"),shapes=item.get("shapes"))
                 mesh = parts[made.main]
             if item["shape"] in dynamics.SHAPES:
                 mesh = dynamics.animate(mesh,item,time,wind)

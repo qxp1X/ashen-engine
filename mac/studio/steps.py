@@ -62,6 +62,12 @@ AMBLE = Gait(.78, .39, [(0, 0), (.5, 0)], .16)
 TROT = Gait(.45, .20, [(0, 0), (.5, 0)], .22)
 
 
+# Where a skate goes through a round, beside the place under the hips and in leg lengths: out to its side, ahead and up. Then how far it
+# turns out and how far its toes point up, in degrees. A round begins as it touches down, carries the body, and ends in a push.
+SKATE = [loop(q) for q in ([(0, 0), (.25, -.05), (.45, .04), (.60, .30), (.70, .34), (.88, .06)], [(0, .12), (.25, .06), (.45, -.06), (.60, -.26), (.72, -.40), (.90, -.02)], [(0, 0), (.62, 0), (.76, .10), (.90, .05), (.98, 0)],
+                           [(0, 3), (.40, 9), (.60, 30), (.74, 22), (.95, 3)], [(0, 0), (.58, 0), (.74, -24), (.95, 0)])]
+
+
 class Leg:
     """One leg at rest: the chain from hip to ankle, and the foot beyond it."""
 
@@ -91,10 +97,10 @@ class Leg:
 class Path:
     """Where a figure goes while it does its moves, and where its feet stand on the way.
 
-    `walks` are (from, to, 1 for a run) and `faces` (from, to, degrees) in seconds. `own` is how far the scene has
+    `walks` are (from, to, 1 for a run), `faces` (from, to, degrees) and `slides` (from, to, metres a second) in seconds. `own` is how far the scene has
     turned the figure at any time. While it walks that steers it, and while it stands it turns feet and all."""
 
-    def __init__(self, mover, walks, faces, own): self.m, self.walks, self.faces, self.own, self.until = mover, walks, faces, own, -1.
+    def __init__(self, mover, walks, faces, own, slides=()): self.m, self.walks, self.faces, self.own, self.slides, self.until = mover, walks, faces, own, slides, -1.
 
     def face(self, x):
         """The way it has turned itself by time x, in degrees."""
@@ -107,12 +113,15 @@ class Path:
     def lay(self, t):
         """Lay the path out well past time t."""
         if t+4 <= self.until: return
-        self.until = 10*np.ceil((t+4)/10)+4; m = self.m; first = -4. if any(a < -1e8 for a, *_ in self.walks) else 0.; self.x = x = np.arange(round(first*RATE), round(self.until*RATE)+1)/RATE; zero = round(-first*RATE); go, quick = np.zeros_like(x), np.zeros_like(x)
+        self.until = 10*np.ceil((t+4)/10)+4; m = self.m; first = -4. if any(a < -1e8 for a, *_ in (*self.walks, *self.slides)) else 0.; self.x = x = np.arange(round(first*RATE), round(self.until*RATE)+1)/RATE; zero = round(-first*RATE); go, quick = np.zeros_like(x), np.zeros_like(x)
         for a, b, fast in self.walks: fade = min(.7, (b-a)/3); w = (ease(a, a+fade, x) if a > -1e8 else 1)*(1-ease(b-fade, b, x)); go = np.maximum(go, w); quick = np.maximum(quick, w*fast)
-        face = np.radians(self.face(x)); own = np.radians([self.own(v) for v in x]) if self.own else np.zeros_like(x); steer = np.r_[0, np.cumsum(np.diff(own)*(go[1:]+go[:-1])/2)]; self.go, self.quick, self.way = go, quick, face+steer; self.true = face+own; pace = go*(m.pace*(1-quick)+m.dash*quick)
+        self.glide, slide = np.zeros_like(x), np.zeros_like(x)
+        for a, b, speed in self.slides: fade = min(1.1, (b-a)/3); w = (ease(a, a+fade, x) if a > -1e8 else 1)*(1-ease(b-fade, b, x)); self.glide = np.maximum(self.glide, w); slide = np.maximum(slide, w*speed)
+        moves = np.maximum(go, self.glide)
+        face = np.radians(self.face(x)); own = np.radians([self.own(v) for v in x]) if self.own else np.zeros_like(x); steer = np.r_[0, np.cumsum(np.diff(own)*(moves[1:]+moves[:-1])/2)]; self.go, self.quick, self.way = go, quick, face+steer; self.true = face+own; pace = go*(m.pace*(1-quick)+m.dash*quick)
 
-        def gone(h): c, s = np.cos(h), np.sin(h); v = np.stack((c*m.ahead[0]-s*m.ahead[1], s*m.ahead[0]+c*m.ahead[1]), 1)*pace[:, None]; at = np.vstack((np.zeros(2), np.cumsum((v[1:]+v[:-1])/2, 0)/RATE)); return at-at[zero]
-        self.at, self.world = gone(self.way), gone(self.true); every = m.round*(1-quick)+m.quick_round*quick; busy = np.maximum(go, np.minimum(np.abs(np.gradient(face, x))/np.radians(130), 1.2)); on = busy > .02
+        def gone(h, pace): c, s = np.cos(h), np.sin(h); v = np.stack((c*m.ahead[0]-s*m.ahead[1], s*m.ahead[0]+c*m.ahead[1]), 1)*pace[:, None]; at = np.vstack((np.zeros(2), np.cumsum((v[1:]+v[:-1])/2, 0)/RATE)); return at-at[zero]
+        self.at, self.world = gone(self.way, pace), gone(self.true, pace+slide); every = m.round*(1-quick)+m.quick_round*quick; self.lean = np.clip(np.degrees(np.arctan(slide*np.gradient(self.true, x)/9.81)), -28, 28) if self.slides else slide; busy = np.maximum(moves, np.minimum(np.abs(np.gradient(face, x))/np.radians(130), 1.2)); on = busy > .02
         rate = np.maximum(np.sqrt(busy), .55)/every/RATE; self.phase = np.empty_like(x); rest = p = m.gait.duty-.004; cuts = [0, *(np.flatnonzero(np.diff(on))+1), len(x)]
         for a, b in zip(cuts, cuts[1:]):
             if on[a]: q = p+np.cumsum(rate[a:b])

@@ -187,18 +187,40 @@ extern "C" void ashen_bend(const float *points, const float *normals, const Bind
     blocks(n, [&](int64_t i) { restretch(bind[i], bones, at(&sums[0][size_t(3*i)]), at(&sums[1][size_t(3*i)]), directions+3*i); });
 }
 
+// Give every point of a sculpture one row, however many corners share it. `from` gets the first corner of each row and
+// `index` the row of each corner, counted on from `base`. A point without a side gets a row for each corner, for it takes
+// its side from the triangle. Says whether anything in `index` is new.
+extern "C" void ashen_share(const float *normals, int64_t points, const uint32_t *corners, int64_t n, int kind, uint32_t base,
+                            uint32_t *from, uint32_t *index, int64_t *rows, int *fresh) {
+    const uint32_t none = ~0u;
+    std::vector<uint32_t> row(size_t(points), none);
+    uint32_t used = 0, other = 0;
+    for (int64_t i = 0; i < n; ++i) {
+        uint32_t &mine = row[corners[i]];
+        if (mine == none || (kind != 11 && !(simd_length_squared(at(normals+3*size_t(corners[i]))) > 1e-12f))) {
+            from[used] = uint32_t(i);
+            mine = used++;
+        }
+        other |= index[i]^(base+mine);
+        index[i] = base+mine;
+    }
+    *rows = used;
+    *fresh = other != 0;
+}
+
 // Lay a sculpture out as flatten.py does, one row for each corner: point, normal, colour and finish, then what its
 // material and its copy give all of it, and last the point at rest where the row has room for it. `place` and `turn`
-// hold the rows that take points and normals into the scene. `still` gets what the look of skin and hair needs on top,
+// hold the rows that take points and normals into the scene. With `from` there is a row only for each corner in it. `still` gets what the look of skin and hair needs on top,
 // as said in deform.py.
-extern "C" void ashen_spread(const float *points, const float *normals, const float *surface, const float *rest, const uint32_t *corners, int64_t n,
+extern "C" void ashen_spread(const float *points, const float *normals, const float *surface, const float *rest, const uint32_t *corners, const uint32_t *from, int64_t n,
                              const float (*place)[4], const float (*turn)[4], const float *row, int64_t wide, float *out, float *still, int kind) {
     blocks(n, [&](int64_t i) {
-        const size_t k = 3*size_t(corners[i]);
+        const int64_t corner = from ? from[i] : i;
+        const size_t k = 3*size_t(corners[corner]);
         const V p = at(points+k);
         V way = at(normals+k);
         if (kind != 11 && !(simd_length_squared(way) > 1e-12f)) {       // fewer points can leave one without a side
-            const uint32_t *t = corners+i/3*3;
+            const uint32_t *t = corners+corner/3*3;
             const V a = at(points+3*size_t(t[0]));
             way = simd_cross(at(points+3*size_t(t[1]))-a, at(points+3*size_t(t[2]))-a)*1e6f;
             if (!(simd_length_squared(way) > 1e-12f)) way = {0, 0, 1};

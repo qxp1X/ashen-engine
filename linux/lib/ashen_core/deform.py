@@ -115,7 +115,7 @@ def bent(mesh):
     if len(bind) != len(points) or bind.dtype.itemsize != 32 or bones.shape[1:] != (18, 4) or bind["bone"].max(initial=0) >= len(bones):
         raise ValueError("Every vertex needs a place on the bones")
     out = copy(rest)
-    out.positions, out.normals, out.still = np.empty_like(points), np.empty_like(points), points
+    out.positions, out.normals, out.still = np.empty_like(points), np.empty_like(points), getattr(rest, "still", points)
     flows = getattr(rest, "alive", 0) == 11             # hair has no faces, only a way it runs
     _native().ashen_bend(_at(points), _at(normals), _at(bind), ct.c_int64(len(points)), _at(bones), ct.c_int64(len(bones)),
                          None if flows else _at(corners), ct.c_int64(len(corners)//3), _at(out.positions), _at(out.normals))
@@ -131,11 +131,60 @@ def sculpted(mesh):
 class Spread:
     """Lays out the corners of sculptures natively, for their millions of triangles change with every pose. `still` keeps
     four more numbers for each corner. Skin has its place on the body at rest there, so its pores stay on it. Hair has the
-    middle of its strand and half its width, to turn it to the eye. Lifelike corners also bring their openness."""
+    middle of its strand and half its width, to turn it to the eye. Lifelike corners also bring their openness.
 
-    def __init__(self, scene, kept, lifelike=False):
+    With share, corners that meet in a point of a sculpture get one row between them. `index` then has the row of every
+    corner of the scene, `each` how many rows a copy of an item takes and `orders` which points those are."""
+
+    def __init__(self, scene, kept, lifelike=False, share=False):
         self.kept, self.still, self.lifelike = kept, None, lifelike
+        self.each, self.orders, self.firsts, self.used, self.index = [], [], {}, 0, None
         self.living = any(9 <= getattr(item.mesh, "alive", 0) <= 12 for item in scene.objects)
+        if share and any(self.lays(item) for item in scene.objects):
+            total = sum(filled(item) for item in scene.objects)
+            if "index" not in kept or len(kept["index"]) != total:
+                kept.pop("index", None)
+                kept["index"], kept["sent"] = np.zeros(total, "u4"), False
+            self.index, self.corner = kept["index"], 0
+
+    @staticmethod
+    def lays(item):
+        return sculpted(item.mesh) and not getattr(item.material, "matter", 0)
+
+    def room(self, item, size):
+        """How many rows the corners of an item need, in all its copies."""
+        count, order, first = getattr(item, "count", 1), getattr(item.mesh, "corners", None), None
+        if self.index is None:
+            return size
+        index, each = self.index[self.corner:self.corner+size], size//max(count, 1)
+        self.corner += size
+        if size and self.lays(item):
+            from studio.clay import _at, _native
+            normals, corners = np.ascontiguousarray(item.mesh.normals, "f4"), np.ascontiguousarray(order, "u4")
+            first, rows, fresh = np.empty(each, "u4"), ct.c_int64(), ct.c_int()
+            _native().ashen_share(_at(normals), ct.c_int64(len(normals)), _at(corners), ct.c_int64(each), int(getattr(item.mesh, "alive", 0)),
+                                  ct.c_uint32(self.used), _at(first), _at(index), ct.byref(rows), ct.byref(fresh))
+            if fresh.value:
+                self.kept["sent"] = False
+            copies, each = index.reshape(count, each), rows.value
+            if self.used+count*each > 3*LIMIT:      # flatten refuses this scene. Do not lay out the copies first
+                self.used += count*each
+                return count*each
+            first = first[:each].copy()
+            order = corners[first]
+            for k in range(1, count):
+                self._count(copies[k], copies[0]+np.uint32(k*each))
+        else:
+            self._count(index, np.arange(self.used, self.used+size, dtype="u4"))
+        self.each.append(each)
+        self.orders.append(order)
+        self.firsts[self.used] = first
+        self.used += count*each
+        return count*each
+
+    def _count(self, index, rows):
+        if not np.array_equal(index, rows):
+            index[:], self.kept["sent"] = rows, False
 
     def rows(self, count, wide):
         """Room for the corners. A sculpture gets what the pose before it had, for fresh memory costs more than filling it."""
@@ -151,8 +200,9 @@ class Spread:
     def __call__(self, vertices, start, end, item, row):
         """Fill the rows from start to end. False leaves them to flatten."""
         mesh, wide = item.mesh, vertices.shape[1]
-        if not sculpted(mesh) or getattr(item.material, "matter", 0):
+        if not self.lays(item):
             return False
+        first = self.firsts.get(start)
         from studio.clay import _at, _native
         count = getattr(item, "count", 1)
         if hasattr(item, "records"):
@@ -165,16 +215,16 @@ class Spread:
         rows, surface, corners = np.ascontiguousarray(row, "f4"), np.ascontiguousarray(mesh.surface, "f4"), np.ascontiguousarray(mesh.corners, "u4")
         points, normals = np.ascontiguousarray(mesh.positions, "f4"), np.ascontiguousarray(mesh.normals, "f4")
         rest = np.ascontiguousarray(getattr(mesh, "still", points), "f4")
-        size = len(corners)
+        size = len(corners) if first is None else len(first)
         for k in range(count):
             a = start+k*size
             still = None if self.still is None else _at(self.still[a:a+size])
-            _native().ashen_spread(_at(points), _at(normals), _at(surface), _at(rest), _at(corners), ct.c_int64(size), _at(place[k]), _at(turn[k]),
+            _native().ashen_spread(_at(points), _at(normals), _at(surface), _at(rest), _at(corners), None if first is None else _at(first), ct.c_int64(size), _at(place[k]), _at(turn[k]),
                                    _at(rows[k % len(rows)]), ct.c_int64(wide), _at(vertices[a:a+size]), still, int(getattr(mesh, "alive", 0)))
             if self.lifelike and still is not None:
                 # Hair has a free slot in its finish. The others have one beside their place at rest.
                 share = getattr(mesh, "open", (None, None))[1]
-                share = 1. if share is None else share[corners]
+                share = 1. if share is None else share[corners if first is None else corners[first]]
                 if getattr(mesh, "alive", 0) == 11:
                     vertices[a:a+size, 9] = share
                 else:

@@ -151,6 +151,7 @@ def validate(value, spec, path="$"):
 UNIT = number(0, 1)
 XYZ = array(number(-10000, 10000))
 COLOR = array(number(0, 8))
+HEX = {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"}
 SEED = number(0, 2147483647, "integer")
 FLY = {**record({
     "to": XYZ, "subject": {"type":"string","description":"Keep a moving name such as hero or hero.head in the middle instead of target."},
@@ -177,11 +178,16 @@ LAYER = record(dict(level=ANGLE,height={**ANGLE,"minimum":.00001},density=POSITI
 SPAN = {**ANGLE,"minimum":.00001}
 CLOUD = record(dict(like={"type":"string"},base=ANGLE,height=SPAN,scale=SPAN,stretch=SPAN,density=POSITIVE,
                     cover=UNIT,detail=UNIT,wind=array(ANGLE,2,2)))
+PANEL = record(dict(toward={**XYZ,"description":"Direction from the scene to the middle of the panel."},
+                    size={**array(number(.1,360),2,2),"description":"Width and height in degrees, up to 360 by 180."},
+                    turn={**ANGLE,"description":"Degrees it is turned about its middle."},
+                    color=HEX,power={**number(0,1000),"description":"How bright it is. 0 for a black flag. Default 1."}),"toward","size")
 LIGHT = {"exposure":{"anyOf":[number(-6,6),choice("keep it dark")],"description":"Stops from -6 to 6 to lock exposure, or keep it dark to adapt one stop lower."},
          "like":{"type":"string","description":"Start with "+", ".join(SKIES)+". Try describe sky storm for the row."},
          "bodies":{"type":"array","items":BODY,"description":"Replace the sun. Give sun [azimuth,elevation], radius and tilt in degrees, linear color, power, glow and outer ring in radii. Each casts a shadow in Film on a ray tracing Mac. [] for dark."},
          "layers":{"type":"array","items":LAYER,"description":"Air thickest at level, thinning over height metres. Give linear color and density per metre."},
          "ground":{**array(POSITIVE),"description":"Linear light rising from the ground."},
+         "panels":{"type":"array","items":PANEL,"maxItems":16,"description":"Soft boxes and black flags seen only in what shines: metal, eyes, skin, leather. They light nothing, so keep the lamps. A later one covers those before it. Linux only."},
          "aurora":{**array(POSITIVE),"description":"Linear color and brightness of drifting curtains."},
          "water":{**POSITIVE,"description":"Water up to this Z in metres. 0 for air."},
          "time": {**number(0,24),"description":"Solar hour. Sunrise 6, noon 12, sunset 18. Sets sun, sky and air. Metal Film follows surfaces across neighbouring frames."},
@@ -199,7 +205,6 @@ LIGHT = {"exposure":{"anyOf":[number(-6,6),choice("keep it dark")],"description"
          "softness": {**number(0,20),"description":"Width of the sun in degrees. Wider gives softer shadows, 0.27 is the real one."}}
 TRANSFORM = {"position": XYZ, "rotation": array(number(-36000, 36000)),
              "scale": array(number(.001, 500))}
-HEX = {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"}
 from .matter import ROWS, WISH
 MATTER = list(ROWS)
 NAMED = {"type":"string","examples":MATTER}              # any word: one with no row of its own takes the nearest
@@ -275,9 +280,10 @@ for field, spec in PERSON["properties"].items():
     if field in PERSON_DEFAULTS or spec["type"] == "number" and field not in ("blink","left_grip","right_grip"):
         PERSON["properties"][field] = dict(spec, default=PERSON_DEFAULTS.get(field, 0))
 SHAPES = ("land", "plant", "sphere", "ring", "box", "cylinder", "terrain", "city", "building", "car", "sparks", "person", "measured", "crowd", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *dynamics.SHAPES)
-MOVES = ("idle", "walk", "run", "turn", "wave", "cheer", "point", "bow", "look", "nod", "hop", "dance", "sway", "flap", "fly")
+MOVES = ("idle", "walk", "run", "turn", "wave", "cheer", "point", "bow", "look", "nod", "hop", "dance", "sway", "skate", "flap", "fly")
 MOVE = {"description":"Choose a move or give its name with from and to.", "anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"description":"For turn: degrees, counterclockwise from above."},
-    "bpm":{**number(20,300),"description":"For dance, sway, nod, hop and cheer: beats a minute of the music it keeps time with."}, "beat":{**number(-3600,3600),"description":"With bpm: a second at which one of the beats falls. Default from."}}, "move")]}
+    "bpm":{**number(20,300),"description":"For dance, sway, nod, hop, cheer and skate: beats a minute of the music it keeps time with."}, "beat":{**number(-3600,3600),"description":"With bpm: a second at which one of the beats falls. Default from."},
+    "speed":{**number(0,12),"description":"For skate: metres a second. 0 stays on the spot."}}, "move")]}
 WAY = array(number(-1,1),3,3)
 PUT = record({"at":{**array(number(-1000,1000),3,3),"description":"Where the hand (the root of its fingers) or the foot (the floor under its ankle) goes, in centimetres."},
               "fingers":{**WAY,"description":"The way the hand points."}, "palm":{**WAY,"description":"The way the palm faces."}, "elbow":{**WAY,"description":"The way the elbow goes."},
@@ -1100,7 +1106,7 @@ OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "mat
           "only": {"anyOf":[{"type":"string"}, array({"type":"string"},1,24)], "description":"What to take out of a place by name, such as person_1, or a list of names. The first one stands on position and the others round it as they were."},
           "without": {**array({"type":"string"},1,24), "description":"Parts of a place to leave out."},
           "blinks": {**array(number(0,3600),0,200), "description":"Seconds at which eyes in a place close. Without it they blink by themselves."},
-          "clip": CLIP, "shapes": {**mapping(number(-2,2),200,r"^.{1,80}$"),"description":"Amounts of a model's face shapes by name. 0 is off and 1 as the model made it. Up to 2 goes further and below 0 the other way."},
+          "clip": CLIP, "shapes": {**mapping(number(-2,2),200,r"^.{1,80}$"),"description":"Amounts of a model's face shapes, or of the shapes of a sculpture, by name. 0 is off and 1 as it was made. Up to 2 goes further and below 0 the other way."},
           "do": {"anyOf":[*MOVE["anyOf"], array(MOVE, 1, 12), *ACTS["anyOf"]], "description":"For crowds mix actions by name. For a figure or sculpture: one move, or a list of moves with from and to in seconds. They add up."},
           "pose": {"anyOf":[POSE, array(record({"at":number(0,3600), "hold":{**number(0,3600),"description":"Seconds it stays before it goes on."}, "pose":POSE, "heading":{**number(-1080,1080),"description":"Degrees it has turned by then, counterclockwise from above. Its feet step round."}}, "at", "pose"), 1, 40)],
                    "description":"How a figure or sculpture holds itself, on top of what it does. A joint takes XYZ degrees: arm for its first joint, arm.1 for the next, arm.* to bend it evenly. An arm, a leg or the body can be put somewhere instead: left_arm {\"at\": [30, -30, 120], \"palm\": [0, 0, 1]} brings that hand there, in centimetres as the figure stands: x to the right in front view, y away, z up. A list goes from pose to pose, each reached `at` its second."},
@@ -1120,7 +1126,7 @@ OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "mat
 SCATTERED = ("crowd","sparks","city","reeds","dust","smoke","spray")
 USED_BY = {"land":("land",),**dict.fromkeys(ATTACH, ("building",)),**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATTERED, "seed": ("land","plant","terrain","person","building",*SCATTERED),
            "physique":("measured",),"goal":("measured",),"person": ("person",), "sculpture": ("sculpture",), "face": ("sculpture",), "figure": ("figure",), "lit": ("figure",),
-           "model": ("model",), "clip": ("model",), "shapes": ("model",), "pose": ("figure","sculpture","model"),
+           "model": ("model",), "clip": ("model",), "shapes": ("model","sculpture"), "pose": ("figure","sculpture","model"),
            "do": ("figure","sculpture","crowd"), "life": ("figure","sculpture","place"), "depth": ("text","picture","building"),
            **dict.fromkeys(("place","only","without","blinks"), ("place",)),
            **dict.fromkeys(LETTERING, ("text",)), **dict.fromkeys(PANEL, ("picture",)), **dict.fromkeys(CITY, ("city",)),
@@ -1166,12 +1172,12 @@ SCENE = record({
                "description":"Keys [second, value] by dotted name, such as camera.eye or objects.orb.position. A point can also go by a way: [8, {\"around\": [0, 0, 1]}] orbits until second 8, [8, {\"follow\": \"hero\"}] goes with hero, [6, {\"along\": [[4, 0, 1], [4, 9, 2]]}] flies a path. It begins at the key before, or at second 0 from the field itself. See describe way. A patch changes single keys by their second: {\"tracks\": {\"camera.eye\": {\"2\": [1, -8, 3], \"4\": null}}}."}
 }, "version", "duration", "camera", "materials", "objects")
 
-ANIMATED = {"world":WORLD,"camera": {k:v for k,v in CAMERA.items() if k != "fly"}, "light": {k:v for k,v in LIGHT.items() if k not in ("real","like","bodies","layers")}, "objects": TRANSFORM,
+ANIMATED = {"world":WORLD,"camera": {k:v for k,v in CAMERA.items() if k != "fly"}, "light": {k:v for k,v in LIGHT.items() if k not in ("real","like","bodies","layers","panels")}, "objects": TRANSFORM,
             "materials": {k: v for k, v in MATERIAL.items() if k not in ("color", "made", "top")},
             "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show")}}
 ANIMATED["light"].update(clouds=UNIT,exposure=number(-6,6))
 # What moves only on an object of one kind, by its words after the object's name. NAME is one of the object's own.
-OWN = {"person":{"person."+k:v for k,v in PERFORMANCE.items()},"model":{"shapes.NAME":number(-2,2)},"sculpture":{"face."+k:PERFORMANCE[k] for k in EXPRESSION["properties"] if k!="speech"},
+OWN = {"person":{"person."+k:v for k,v in PERFORMANCE.items()},"model":{"shapes.NAME":number(-2,2)},"sculpture":{"face."+k:PERFORMANCE[k] for k in EXPRESSION["properties"] if k!="speech"}|{"shapes.NAME":number(-2,2)},
        "plant":{k:OBJECT[k] for k in ("age","glow","season")},"picture":{"glow":PANEL["glow"]},"town":{"town.years":CM}}
 
 
