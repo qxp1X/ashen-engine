@@ -49,13 +49,19 @@ Check `cloth.status` and `sculpting.status` in capabilities. Each solver builds 
 | `ASHEN_GL_BACKEND=x11` | Use the X display in `DISPLAY` instead of EGL |
 | `ASHEN_EGL_DEVICE=1` | Pick another EGL device when a machine exposes several |
 | `ASHEN_WSL_GPU=1` | Draw on the Windows GPU under WSL2 |
+| `ASHEN_RENDERER=gpu` | Stop if only the CPU can draw. `software` draws on the CPU even with a GPU. `auto` is the default |
 | `ASHEN_FFMPEG=/usr/bin/ffmpeg` | Use your own FFmpeg (it needs libx264, and libx265 for HEVC and small copies) |
+| `ASHEN_ENCODER=auto` | Encode movies on an [NVIDIA card](#movies-on-an-nvidia-card) if that works |
+| `ASHEN_SPEECH=piper` | Read lines that name no voice with [Piper](#piper) |
+| `ASHEN_EDIT_LOG=takes/edits.jsonl` | Note [what each edit changed](#what-an-edit-changed) |
+
+`ASHEN_RENDERER=gpu` also tries the Windows GPU under WSL2. With `software` the settings `ASHEN_EGL_DEVICE` and `ASHEN_WSL_GPU` have no effect. If the device is not what you asked for, the command stops before it draws and `./run.sh doctor` gives the reason.
 
 ### The Windows GPU under WSL2
 
 Under WSL2 Ashen draws on the CPU unless you set `ASHEN_WSL_GPU=1`. Then it first tries Mesa's d3d12 driver, the way to the Windows GPU, in a short process of its own. `ASHEN_WSL_GPU=1 ./run.sh doctor` names a device such as `D3D12 (NVIDIA GeForce RTX 5060)` if that works. If it does not, a line on stderr says so and the CPU draws. Then update WSL (`wsl --update` in Windows) and the Windows GPU driver, and check that `libgl1-mesa-dri` or `mesa-dri-drivers` is installed.
 
-This is new and was tried on one computer, with a GeForce RTX 5060 and Mesa 26.0. The Bridge `preview` took 13 to 17 seconds there and 55 to 57 on the CPU, while other programs were running. A short film took about as long on both. The pictures of the two differ by about one level of 255 on average. Sculptures were not compared. After that first try Ashen does not go back to the CPU by itself. Each frame of a shot or film is checked as it is read back, and a Bridge flight before its movie is made. When the driver refused something, the command fails and no movie is kept. Run it again without `ASHEN_WSL_GPU`. A GPU and llvmpipe do not draw exactly the same picture, so draw a film on one of them from start to end.
+This is new and was tried on one computer, with a GeForce RTX 5060 and Mesa 26.0. The Bridge `preview` took 13 to 17 seconds there and 55 to 57 on the CPU, while other programs were running. A short film took about as long on both. The pictures of the two differ by about one level of 255 on average. Sculptures were not compared. After that first try Ashen does not go back to the CPU by itself. Each frame of a shot or film is checked as it is read back, and a Bridge flight before its movie is made. When the driver refused something, the command fails and no movie is kept. Run it again without `ASHEN_WSL_GPU`. A GPU and llvmpipe do not draw exactly the same picture, so draw a film on one of them from start to end. If the pieces of a film come from both, `found` says where the first change is.
 
 When `GALLIUM_DRIVER`, `LIBGL_ALWAYS_SOFTWARE`, `ASHEN_EGL_DEVICE` or `ASHEN_GL_BACKEND` is set, that choice stands and `ASHEN_WSL_GPU` has no effect. `GALLIUM_DRIVER=d3d12` set by hand uses the driver without trying it first.
 
@@ -183,9 +189,58 @@ Metal, eyes, skin and polished leather look flat under an even sky, because ther
 
 With raster lighting, `--samples` requests 1, 2 or 4 spatial samples per pixel. The default is 1 for draft or at least 12 subframes, otherwise 4. The driver can round up, for example from 2 to 4 on Mesa llvmpipe. Check `device.samples` in the receipt for the actual count. High and Reflections use one depth and normal per pixel. Increase `--subframes` to smooth edges in those modes.
 
+## Movies on an NVIDIA card
+
+The CPU encodes MP4 with libx264, and HEVC with libx265, unless you choose something else.
+
+| `ASHEN_ENCODER` | What encodes the MP4 |
+| --- | --- |
+| `libx264` | The CPU. The default |
+| `auto` | An NVIDIA card if a test of four frames works. Otherwise the CPU, and a line says why |
+| `h264_nvenc` | An NVIDIA card. Stops before the first frame if the test fails. A HEVC movie gets `hevc_nvenc` |
+| `hevc_nvenc` | The same, and every MP4 becomes HEVC. Not every player opens it |
+
+```sh
+ASHEN_ENCODER=auto ./run.sh agent render start --size draft --fps 24
+./run.sh full --fps 60 --encoder auto
+```
+
+The Bridge movies and `./run.sh encode` also take `--encoder`, which wins over the variable. The receipt names the encoder and the version of FFmpeg.
+
+The FFmpeg that Ashen installs cannot use the card. Install your distribution's `ffmpeg` too. To find one that can, Ashen starts each `ffmpeg` on your `PATH` in turn, so trust every folder there. `ASHEN_FFMPEG` limits it to one program. If the card fails later in a movie, the command stops and keeps no movie. Run it again with `ASHEN_ENCODER=libx264`.
+
+The setting is part of what a film's piece is made from, so after a change the pieces are drawn again.
+
+This was tried on one GeForce RTX 5060 under WSL2, not on Linux without it.
+
+## Flicker
+
+`./run.sh flicker takes/NAME/film.mp4` measures how much the brightness and the details of a finished movie jump from frame to frame. `--help` explains the numbers and the limits you can set for a test.
+
+## What an edit changed
+
+With `ASHEN_EDIT_LOG=takes/edits.jsonl` each preview of a scene adds a line of JSON to that file: the fields that differ from the preview before at the same time and size, how much of the picture moved and where, the device and the seconds. The reply gets the same as `changed`. A `share` of 0 means that the edit cannot be seen at this moment. Use one file per scene. Movies, plans and previews of several moments are not logged. [The format](linux/lib/studio/edit_log.py)
+
+## Piper
+
+Spoken lines use eSpeak NG. A line can use [Piper](https://github.com/OHF-Voice/piper1-gpl) instead if you name one of these voices, in English or Czech:
+
+```json
+{"dialogue": [
+  {"at": 0.3, "duration": 3, "voice": "en_US-joe-medium", "text": "The morning fog lifts from the harbour."},
+  {"at": 4, "duration": 3, "voice": "cs_CZ-jirka-medium", "text": "Mlha se pomalu zvedá."}
+]}
+```
+
+`ASHEN_SPEECH=piper` gives the English voice to lines that name none. Piper is a separate program under the GPL, version 3 or later. Ashen neither contains nor downloads it or its voices. If one is missing, the command stops and prints how to install it. `ASHEN_SPEECH_HOME` moves the folder for both and `ASHEN_PIPER` names your own `piper-tts`.
+
+Only these two voices can speak, and their files must match a known hash. You cannot clone a voice or add one, so that nobody is imitated without consent. The speech is made by a computer. Say so where people could take it for a person. If you publish the Czech voice, credit the Hi-Fi TTS dataset (NVIDIA, CC BY 4.0).
+
 ## Bridge
 
 Only the full repository has the artwork. Use `./run.sh photo` for the arch or `./run.sh full --fps 60` for the eight-second flight. [Linux Bridge](linux/bridge.py) uses the original OpenGL passes. Full-size modes draw 1920 × 1080 with eight samples at 30 or 60 fps. Draft `still` and `preview` use 6 fps. Add `--require-gpu` to reject software rendering. See [Bridge controls](MAC.md#bridge) for edits, formats, comparison and encoding.
+
+PNGs are saved on four threads while the next frame is drawn. `--png-writers N` takes 1 to 16. The files are the same with any number. `--png-level 1` saves faster and makes larger files, and 9 the reverse. The pixels stay the same.
 
 ## What differs from the Mac
 
@@ -199,4 +254,4 @@ Only the full repository has the artwork. Use `./run.sh photo` for the arch or `
 
 ## Who made it
 
-[nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA ([pull request 3](https://github.com/embwl0x/ashen-engine/pull/3)) and added Film and High quality ([4](https://github.com/embwl0x/ashen-engine/pull/4)), then [much more](https://github.com/embwl0x/ashen-engine/pulls?q=is%3Apr+author%3Anirzaf+is%3Amerged): 3D models, solid letters, cloth, [places from pictures](https://github.com/embwl0x/ashen-engine/pull/50), spoken dialogue, steadier lamps and faster drawing. [qxp1X](https://github.com/qxp1X) made movies keep their color tags with FFmpeg 8 ([5](https://github.com/embwl0x/ashen-engine/pull/5)) and got X11 displays working ([6](https://github.com/embwl0x/ashen-engine/pull/6)). [ptyll](https://github.com/ptyll) brought sculpting to Linux ([52](https://github.com/embwl0x/ashen-engine/pull/52)) and made the color of a stroke stay on that stroke ([53](https://github.com/embwl0x/ashen-engine/pull/53)). To help, read the [contributing guide](CONTRIBUTING.md).
+[nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA ([pull request 3](https://github.com/embwl0x/ashen-engine/pull/3)) and added Film and High quality ([4](https://github.com/embwl0x/ashen-engine/pull/4)), then [much more](https://github.com/embwl0x/ashen-engine/pulls?q=is%3Apr+author%3Anirzaf+is%3Amerged): 3D models, solid letters, cloth, [places from pictures](https://github.com/embwl0x/ashen-engine/pull/50), spoken dialogue, steadier lamps and faster drawing. [qxp1X](https://github.com/qxp1X) made movies keep their color tags with FFmpeg 8 ([5](https://github.com/embwl0x/ashen-engine/pull/5)) and got X11 displays working ([6](https://github.com/embwl0x/ashen-engine/pull/6)). [ptyll](https://github.com/ptyll) brought sculpting to Linux ([52](https://github.com/embwl0x/ashen-engine/pull/52)) and made the color of a stroke stay on that stroke ([53](https://github.com/embwl0x/ashen-engine/pull/53)). [What this fork adds](LINUX-PORT.md). To help, read the [contributing guide](CONTRIBUTING.md).
