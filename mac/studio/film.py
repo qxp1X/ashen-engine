@@ -1,6 +1,10 @@
 """A whole film from one list of shots. Every shot is drawn in short pieces by several
 helpers at once. A finished piece is kept until something it was made from changes, so a
-second look costs only what is new and a stopped film goes on where it was."""
+second look costs only what is new and a stopped film goes on where it was.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: one encoder for a film, what drew each piece, voices in the
+record, and file names with raised digits.
+"""
 import ast
 from contextlib import closing, redirect_stdout, suppress
 from functools import cached_property
@@ -529,7 +533,7 @@ class Stopped(BaseException):
     pass
 
 
-def drawn(film, pieces, progress, came=lambda: None, waits=None):
+def drawn(film, pieces, progress, came=lambda: None, waits=None, encoder=None):
     """Draw what is missing, as one run of frames that every core takes from, and write it down piece by piece."""
     from encode import stream
     draws, tasks = [], []
@@ -558,26 +562,41 @@ def drawn(film, pieces, progress, came=lambda: None, waits=None):
             new.unlink(missing_ok=True)
             try:
                 with live.Live(doing="piece", folder=str(film.folder), piece=p.key, frames=p.frames, fps=film.fps, width=film.wide, height=film.high) as now:
-                    stream(new, now(lambda t: picture), p.frames, film.fps, film.wide, film.high, hdr=film.codec == "hdr", hevc=film.codec == "hevc")
+                    stream(new, now(lambda t: picture), p.frames, film.fps, film.wide, film.high, hdr=film.codec == "hdr", hevc=film.codec == "hevc", **({"encoder": encoder} if encoder else {}))
             except Exception as exc:
                 from .agent import failure
                 wrong = failure(exc)
                 raise Problem(f"shot {p.shot}", wrong["message"]+(f" ({Path(wrong['file']).name} line {wrong['line']})" if "file" in wrong else "")) from exc
             os.replace(new, p.file)
-            write(p.file.with_suffix(".json"), {"frames": p.frames, "seconds": round(time.time()-began, 2), **({"device": min(kinds)} if None not in kinds else {}), "from": marks(sources, film.folder)})
+            write(p.file.with_suffix(".json"), {"frames": p.frames, "seconds": round(time.time()-began, 2), **({"device": min(kinds)} if None not in kinds else {}), **({"encoder": encoder} if encoder else {}), "from": marks(sources, film.folder)})
             progress(p)
             if not n:                                 # they were asked for once the chip had something to do
                 for note in looks: seen(film, note, next(frames))
 
 
-def ready(film):
-    """Stop before the first picture when somebody asked for an encoder that does not work here."""
+def ready(film, pieces=()):
+    """The encoder for the whole film when somebody asked for one, or None. Stops before the first picture if it does not work here.
+    With `auto` a film that was stopped goes on with the encoder it began with, for as long as that works."""
     import encode
-    if hasattr(encode, "asked") and film.codec != "prores":
-        try:
-            if encode.asked(): print(encode.select(film.codec, None, film.wide, film.high, film.fps), flush=True)
-        except (ValueError, RuntimeError) as exc:
-            raise Problem("encoder", str(exc)) from None
+    if not hasattr(encode, "asked") or film.codec == "prores": return
+    try:
+        if not (word := encode.asked()): return
+        if word != "auto":
+            print(encode.select(film.codec, None, film.wide, film.high, film.fps), flush=True)
+            return word
+        for name in dict.fromkeys(encoded(p) for p in pieces if p.good()):
+            with suppress(ValueError, RuntimeError):
+                if name: print(encode.select(film.codec, name, film.wide, film.high, film.fps), flush=True); return name
+        found = encode.select(film.codec, None, film.wide, film.high, film.fps)
+        print(found, flush=True)
+        return "h264_nvenc" if found.name.endswith("_nvenc") else "libx264"          # the names that also stand for HEVC
+    except (ValueError, RuntimeError) as exc:
+        raise Problem("encoder", str(exc)) from None
+
+
+def encoded(piece):
+    """What encoded a piece, where somebody asked for an encoder."""
+    return read(piece.file.with_suffix(".json")).get("encoder")
 
 
 def heard(film):
@@ -752,11 +771,11 @@ def lead(folder, final, local, run):
         state["film"] = plan_key(film)
         write(work/"now.json", state)
         film.check()
-        ready(film)
+        pieces = film.pieces()
+        encoder = ready(film, pieces)
         cues = heard(film)
         plan = planned(film, cues)
-        pieces = film.pieces()
-        todo = list({p.key: p for p in pieces if not p.good()}.values())      # the same picture twice is drawn once
+        todo = list({p.key: p for p in pieces if not p.good() or encoder and encoded(p) not in (None, encoder)}.values())      # the same picture twice is drawn once
         frames = sum(p.frames for p in todo)
         state.update(pieces=len(pieces), new=len(todo), drawn=0, doing="drawing", fps=film.fps, size=[film.wide, film.high],
                      parts=[dict(key=p.key, shot=p.shot, start=p.start, frames=p.frames, done=all(p.key != q.key for q in todo)) for p in pieces])
@@ -785,7 +804,7 @@ def lead(folder, final, local, run):
             write(work/"now.json", state)
 
         if todo:
-            drawn(film, todo, progress, one, waits)
+            drawn(film, todo, progress, one, waits, encoder)
         state.update(doing="joining", left=0)
         write(work/"now.json", state)
         result = finish(film, pieces, state, cues, plan)
@@ -835,8 +854,9 @@ def finish(film, pieces, state, cues, plan):
     write(work/"now.json", state)
     known = facts(film, cues)
     known["known"] += mixed(film, pieces)
+    speech = plan.get("speech") if isinstance(plan, dict) else sound.readers(lines(film)) if plan else None
     told_ = watch.film(movie, work/WORK/film.sheet.name, **known)
-    return {**files, **told_, "look": publish(work/WORK/film.sheet.name, film.sheet, film), "known": known, "published": film.published}
+    return {**files, **told_, **({"speech": speech} if speech else {}), "look": publish(work/WORK/film.sheet.name, film.sheet, film), "known": known, "published": film.published}
 
 
 def mixed(film, pieces):
@@ -1169,7 +1189,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     fine = set(film.doc.get("fine", []))
     found = [f for f in done["found"] if f["id"] not in fine]
     here = {k: str(folder/Path(done[k]).name) for k in ("movie", "share", "phone", "look") if k in done}      # also when the folder was moved since
-    answer.update(here, **{k: done[k] for k in ("sound", *(() if fresh else ("machine",))) if k in done},
+    answer.update(here, **{k: done[k] for k in ("sound", "speech", *(() if fresh else ("machine",))) if k in done},
                   drew="nothing, since nothing changed" if fresh else f"{done['drew']} of {done['pieces']} pieces in {done['took']} s")
     if found:
         answer["found"] = found[:12]

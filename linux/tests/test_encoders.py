@@ -1,6 +1,8 @@
 """Checks for the choice of the movie encoder. Run with ./run.sh test.
 
 Everything here runs against small shell scripts that answer like FFmpeg, so no test needs or touches a graphics card.
+
+Added 2026-12-28 by qxp1X, unofficial Linux work.
 """
 from contextlib import redirect_stderr, redirect_stdout
 import io
@@ -14,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 from time import monotonic, sleep
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -288,7 +291,8 @@ class Movies(Fakes):
         self.assertFalse(result["isError"], result)
         facts = {k: receipt["plan"][k] for k in ("codec", "encoder", "encoder_requested", "ffmpeg_version")}
         self.assertEqual(facts, dict(codec="h264", encoder="h264_nvenc", encoder_requested="auto", ffmpeg_version="8.0"))
-        self.assertEqual(self.said.getvalue().strip(), "Encoder h264_nvenc · FFmpeg 8.0")
+        said = [row for row in self.said.getvalue().splitlines() if "nother film" not in row and "begins now" not in row]      # others may draw on this computer
+        self.assertEqual(said, ["Encoder h264_nvenc · FFmpeg 8.0"])
         self.assertEqual(len(self.encodes(nvenc)), 2, "one test and one movie")
 
     def test_hevc_receipt(self):
@@ -371,6 +375,46 @@ class Films(Fakes):
         self.assertEqual(len(keys), 4)
         self.assertEqual(self.film("h264_nvenc", True, codec="prores").pieces()[0].key, self.film("", True, codec="prores").pieces()[0].key)
         self.assertEqual(self.calls(exe), [])
+
+    def test_auto_stays_with_one_encoder_for_the_whole_film(self):
+        """The card may have no room for one piece, or be free again when a stopped film goes on."""
+        both = self.fake("both", "8.0", "libx264 h264_nvenc libx265 hevc_nvenc")
+        cpu = self.fake("cpu", "7.0", "libx264 libx265")
+
+        def asked(pieces, ffmpeg, word="auto", **more):
+            film = self.film(word, **more)
+            with patch.object(encode, "candidates", lambda: [ffmpeg]), redirect_stdout(io.StringIO()):
+                return self.studio.ready(film, [SimpleNamespace(good=lambda: True, file=file) for file in pieces])
+
+        def piece(encoder):
+            file = self.folder/f"film/pieces/{encoder}.mp4"
+            file.with_suffix(".json").write_text(json.dumps({"encoder": encoder} if encoder else {}))
+            return file
+        self.assertEqual(asked([], both), "h264_nvenc")
+        self.assertEqual(asked([], cpu), "libx264")
+        self.assertEqual(asked([piece("libx264")], both), "libx264")            # goes on as it began, though the card is free now
+        self.assertEqual(asked([piece("h264_nvenc")], both), "h264_nvenc")
+        self.assertEqual(asked([piece("h264_nvenc")], cpu), "libx264")          # the card is gone, so all is drawn again
+        self.assertEqual(asked([piece("libx264")], both, codec="hevc"), "libx264")
+        self.assertEqual(asked([piece("libx264")], both, "h264_nvenc"), "h264_nvenc")
+        self.assertIsNone(asked([], both, ""))
+
+    def test_the_lead_gives_every_piece_the_same_encoder(self):
+        """Pieces of another encoder are drawn again, and those of the default have no note."""
+        film = self.film("auto")
+        first = film.pieces()[0]
+        first.file.write_text("movie")
+        note = first.file.with_suffix(".json")
+        given = []
+        for told, encoder, again in (({"encoder": "libx264"}, "h264_nvenc", 1), ({"encoder": "h264_nvenc"}, "h264_nvenc", 0), ({}, "libx264", 0)):
+            note.write_text(json.dumps(told))
+            given.clear()
+            with patch.object(self.studio, "stands", return_value=True), patch.object(self.studio, "ready", return_value=encoder), \
+                    patch.object(self.studio, "drawn", lambda film, todo, *more: given.append((len(todo), more[-1]))), \
+                    patch.object(self.studio, "finish", side_effect=KeyError("the rest is not asked for")), patch("sys.stdin", io.StringIO(json.dumps(film.doc))), \
+                    patch.object(self.studio.signal, "signal"), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.studio.lead(str(self.folder/"film"), "draft", True, "run")
+            self.assertEqual(given, [(1, encoder)] if again else [])
 
     def test_an_encoder_that_cannot_work_stops_the_film(self):
         from studio.schema import Problem
