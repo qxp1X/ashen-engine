@@ -1,4 +1,6 @@
 """Checks for the log of what an edit changed. Nothing here draws: a stand-in paints one square per picture.
+
+Added 2026-12-28 by qxp1X, unofficial Linux work.
 """
 from contextlib import redirect_stderr
 from io import StringIO
@@ -204,7 +206,9 @@ class Previews(unittest.TestCase):
                 (self.folder/old["take"]/name).write_bytes(b"damaged")
                 second, third = self.request(), self.request()
                 self.assertIsNone(second["changed"])
-                self.assertEqual(second["not_compared"]["take"], old["take"])
+                # Only the kind of error. Its message can name folders, and damaged files.
+                kind = {"preview.png": "UnidentifiedImageError", "receipt.json": "JSONDecodeError"}[name]
+                self.assertEqual(second["not_compared"], {"take": old["take"], "error": kind})
                 self.assertEqual(self.lines()[-2]["not_compared"], second["not_compared"])
                 self.assertEqual(third["changed"]["since"], second["take"])
                 self.assertNotIn("not_compared", third)
