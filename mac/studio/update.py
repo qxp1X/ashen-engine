@@ -12,7 +12,8 @@ and what stepped aside is looked at last, so what somebody saves meanwhile count
 .ashen-next, so it can be cut off anywhere and goes on from there. What cannot be done is undone.
 
 Once a day at most, the answer of a render starts a look at the newest release in the background, and a later answer says
-what it found. It sends nothing about the person or their work. `./run.sh update off` turns that off, here and in the app."""
+what it found. It sends nothing about the person or their work. `./run.sh update off` turns that off, here and in the app.
+In this fork LOOKS is False, so no answer starts that look. The releases are those of embwl0x and lack what the fork adds."""
 from contextlib import contextmanager, nullcontext, redirect_stdout, suppress
 import base64
 import hashlib
@@ -32,6 +33,7 @@ HOME = "https://github.com/embwl0x/ashen-engine"
 FILES = os.environ.get("ASHEN_RELEASE") or HOME+"/releases/latest/download"          # another place to try a release from
 NOTE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home()/".cache")/"ashen"/"update.json"
 OFF = Path.home()/".config"/"ashen"/"updates-off"
+LOOKS = False                                                # whether the answers of the engine look for a newer release
 APP, LIST, NEXT, NEW, MARK = ".ashen-app", ".ashen-files", ".ashen-next", ".ashen-new-", ".ashen-update"
 MADE = (".python", ".venv-metal", ".build/ashen.dylib", ".build/compiler.key")     # what setup makes, and what the Mac app brings ready
 FIRST = ("mac/studio/update.py", "run.sh")                   # they finish an exchange that was cut off
@@ -126,7 +128,7 @@ def keep(note):
 def notice():
     """One line for an agent when a newer Ashen is out, or None. It never waits for the network and never fails."""
     try:
-        if OFF.exists():
+        if not LOOKS or OFF.exists():
             return None
         note = read(NOTE)
         if not 0 <= time.time()-note.get("looked", 0) < DAY:
@@ -651,7 +653,8 @@ def main(words):
     if words in (["off"], ["on"]):
         OFF.parent.mkdir(parents=True, exist_ok=True)
         OFF.touch() if words == ["off"] else OFF.unlink(missing_ok=True)
-        print("Ashen no longer looks for a newer version by itself. ./run.sh update still does." if words == ["off"] else "Ashen looks for a newer version once a day.")
+        print("Ashen no longer looks for a newer version by itself. ./run.sh update still does." if words == ["off"]
+              else "Ashen looks for a newer version once a day." if LOOKS else "The Mac app looks for a newer version once a day. The commands of this fork never do.")
         return 0
     if words:
         print("Usage: ./run.sh update        Get the newest Ashen. Takes and your own files stay\n"
