@@ -254,6 +254,41 @@ encode.stream(folder / "film.mp4", draw, 99, 12, 320, 180)
                 self.assertNotIn(str(folder), left)
 
 
+class RefusedFrames(Fresh):
+    def test_a_frame_that_opengl_refuses_ends_the_movie(self):
+        """The driver says no in the middle, as a lost graphics card does. What lies in memory then is no picture."""
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        stage = Stage(0, 1)
+        stage.camera((0, -6, 1), (0, 0, 1), 24)
+        with Renderer(64, 36, 128, 1) as r:
+            class Output:
+                """Asks for whole numbers of a picture that has none, which is an error in OpenGL and writes nothing."""
+                reads = 0
+
+                def __getattr__(self, name, real=r.output):
+                    return getattr(real, name)
+
+                def read_into(self, pixels, real=r.output, **options):
+                    self.reads += 1
+                    real.read_into(pixels, **options, **{"dtype": "u1"} if self.reads == bad else {})
+
+            for bad in (3, 5, None):
+                r.output = Output()
+                path = self.folder / f"film-{bad}.mp4"
+                make = lambda: encode.stream(path, lambda t: r.still(stage.scene, stage.view, shadows=False), 5, 12, 64, 36)
+                with self.subTest(bad=bad):
+                    if bad is None:                             # an error before does not stay
+                        make()
+                        self.assertEqual(len(media.frame_index(path)[1]), 5)
+                        continue
+                    with self.assertRaisesRegex(RuntimeError, "OpenGL could not draw this frame .GL_INVALID_OPERATION"):
+                        make()
+                    self.assertEqual(r.output.reads, bad)
+                    self.assertFalse(path.exists())
+                    self.assertFalse(list(self.folder.glob(".movie-*")))
+
+
 class FilmFades(unittest.TestCase):
     def test_fades_keep_rounding_and_title_order(self):
         from studio import reel
