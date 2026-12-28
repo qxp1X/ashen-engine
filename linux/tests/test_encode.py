@@ -207,8 +207,11 @@ class DrawingAhead(Fresh):
             return lambda: frames[0]
         stuck = "import time; time.sleep(15)"
         for first in ("import os, sys", stuck):                 # FFmpeg reads, or never does
-            with self.subTest(first), self.ffmpeg(first), self.assertRaisesRegex(BrokenPipeError, "draw interrupted"):
-                encode.stream(self.folder / "film.mp4", broken, 9, FPS, WIDTH, HEIGHT)
+            began = time.monotonic()
+            with self.subTest(first):
+                with self.ffmpeg(first), self.assertRaisesRegex(BrokenPipeError, "draw interrupted"):
+                    encode.stream(self.folder / "film.mp4", broken, 9, FPS, WIDTH, HEIGHT)
+                self.assertLess(time.monotonic()-began, 12)     # it was ended and not waited for
         for count in (1, 2, FRAMES):
             for first, words in (("sys.exit(3)", "stopped accepting frames early"), ("sys.exit('No space left on device')", "No space left on device")):
                 with self.subTest(first, count=count), self.ffmpeg("import os, sys; " + first), self.assertRaisesRegex(RuntimeError, words):
@@ -245,7 +248,7 @@ encode.stream(folder / "film.mp4", draw, 99, 12, 320, 180)
                         self.assertEqual(child.stdout.readline(), "second\n")
                         time.sleep(.3)
                         child.send_signal(signal.SIGINT)
-                        errors = child.communicate(timeout=20)[1]
+                        errors = child.communicate(timeout=12)[1]   # sooner than an FFmpeg that nobody ends goes by itself
                     finally:
                         child.kill()
                 self.assertIn("KeyboardInterrupt", errors.splitlines()[-1])

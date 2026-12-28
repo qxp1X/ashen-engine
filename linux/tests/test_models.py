@@ -4,6 +4,7 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 import zlib
 
@@ -180,6 +181,35 @@ class ImportedModels(unittest.TestCase):
         lean = models.model_.turn(np.array([[30., 20, 0]]), "XYZ")[0]
         few, whole = made.points(most=20, turn=lean), whole @ lean.T
         np.testing.assert_allclose([few.min(0), few.max(0)], [whole.min(0), whole.max(0)], atol=1e-6)
+
+    def test_a_turned_model_is_measured_the_way_it_stands(self):
+        """Of many parts only the farthest points are kept. They have to be the farthest once it is turned."""
+        from studio import models
+        round_ = np.linspace(0, 2*np.pi, 64, endpoint=False)
+        rest = np.stack((np.cos(round_), .5*np.sin(round_+.6), 2+.25*np.cos(2*round_)), 1)       # no two sides are alike
+        made = models.model_.Model.__new__(models.model_.Model)
+        made.parts = [{}]*4
+        made.at = lambda t, clip: ([(0, SimpleNamespace(positions=rest.astype("f4")), np.eye(4))]*4, None)
+        with patch.object(models.model_, "FEW", 1 << 20):                                     # as for a model of thousands of parts
+            for turn in ([0, 0, 45], [30, 20, 0], [0, 0, 0]):
+                with self.subTest(turn=turn):
+                    M = models.model_.turn(np.array([turn], float), "XYZ")[0]
+                    size = np.ptp(rest @ M.T, 0)
+                    place, seen = models.stand(made, {"turn": turn})
+                    np.testing.assert_allclose(seen, size, atol=1e-5)
+                    np.testing.assert_allclose(place[:3, :3], M, atol=1e-6)
+                    np.testing.assert_allclose(models.stand(made, {"turn": turn, "height": 3.})[1], size*3/size[2], atol=1e-4)
+
+            boxes = []
+            with patch.object(models, "stage", lambda name, box, looks, *_: boxes.append((box, looks))), \
+                    patch.object(models, "bounds", lambda *_: (rest.min(0), rest.max(0))), patch("studio.scene.Shot"), \
+                    patch("studio.render.glimpses", side_effect=lambda shots: list(shots) and [Image.new("RGB", (8, 8))]*4):
+                made.clips = []
+                models.drawn("ring", made)
+        self.assertEqual([looks["rotation"][2] for _, looks in boxes], [0, 45, 90, 180])
+        for (low, high), looks in boxes:
+            turned = rest @ models.model_.turn(np.array([looks["rotation"]], float), "XYZ")[0].T
+            np.testing.assert_allclose((low, high), (turned.min(0), turned.max(0)), atol=1e-5)
 
     def test_gltf_validates_each_table_once_per_file(self):
         from studio.gltf import File, Broken

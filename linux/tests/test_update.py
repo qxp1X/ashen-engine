@@ -50,6 +50,7 @@ class NoLook(unittest.TestCase):
         return json.loads(done.stdout)
 
     def test_commands_stay_off_the_network(self):
+        (ROOT/"takes").mkdir(exist_ok=True)                           # run.sh does it, and these commands go past it
         scene = self.folder/"short.json"
         scene.write_text(json.dumps({**json.loads((ROOT/"examples"/"start.json").read_text()), "duration": .125}))
         for words in (("capabilities",), ("render", str(scene), "--size", "64x64", "--fps", "24", "--quality", "standard")):

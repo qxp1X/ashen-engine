@@ -157,6 +157,26 @@ class CoreRenderer(unittest.TestCase):
             seen = frame[np.ix_((39, 57), (x-9, x+9))]
             self.assertLess(np.abs(seen-colors).max(), 60, seen.tolist())
 
+    def test_a_cutout_looks_the_same_whatever_was_packed_before_it(self):
+        """Its edges are dithered by its own triangles, not by how many the others have."""
+        from ashen_core import Renderer, box
+        from studio.direct import Stage
+        y, x = np.mgrid[:64,:64]
+        holes = np.full((64,64,4), 230, "u1")
+        holes[...,3] = 255*((x+y//3)//8 % 2)
+        def frame(before):
+            s = Stage(0,1)
+            s.camera((0,-6,1), (0,0,1), 24)
+            for k in range(before):
+                s.add(box(.1,.1,.1), "#808080", pos=(k,9,-40), name=f"far{k}")         # out of the picture
+            s.picture(holes, (0,0,.2), width=1.6, depth=0, glow=1)
+            return r.render(s.scene, s.view, shadows=False)
+        with Renderer(192,96,128,1) as r:
+            alone = frame(0)
+            self.assertGreater(np.ptp(alone[40:56,60:130].astype(int)), 60)          # it shows, holes and all
+            for before in (1, 3):
+                np.testing.assert_array_equal(frame(before), alone)
+
     def test_planar_mirror_keeps_single_sample_paint(self):
         from ashen_core import Renderer
         from studio.direct import Stage
