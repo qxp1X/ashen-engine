@@ -516,6 +516,35 @@ class Forms(Sculpted):
                     merge(STALK, {"shapes": {"smile": wrong}})
 
 
+class Pictured(unittest.TestCase):
+    """A figure from a picture is bent by the same bones as a sculpture. Its mesh brings its places on them along."""
+
+    def test_a_turned_figure_draws_like_its_mesh_turned(self):
+        from ashen_core import Renderer
+        from studio.bones import BIND, Bent, outer, told
+        from studio.direct import Stage
+        from studio.sculpt import Figure, indices, rotate
+        a, z = (m.ravel() for m in np.meshgrid(np.linspace(-np.pi, np.pi, 16), np.linspace(0, 1, 21)))
+        normals = np.stack((np.cos(a), np.sin(a), 0*a), -1).astype("f4")
+        points = normals*np.float32(.1); points[:, 2] = z
+        rest = Figure(points, normals, np.tile(np.array([.8, .3, .1, 0, 0, -8], "f4"), (len(points), 1)), indices(21, 16).astype("u4").ravel())
+        bind = np.zeros(len(points), BIND)
+        bind["weight"][:, 0], bind["middle"][:, 2] = 65535, z
+        turn, pivot = rotate(50).astype(float), np.array([0, 0, .5])
+        figure = Bent(rest, bind, told(turn[None], (pivot-turn@pivot)[None]), outer(points, bind, 1))
+        pictures = []
+        with Renderer(160, 90, 256, 1) as renderer:
+            for mesh, place in ((figure, {}), (rest, dict(pos=pivot-turn@pivot, rot=(50, 0, 0))), (rest, {})):
+                stage = Stage(0, 1)
+                stage.camera((3, -2, 1), (0, 0, .5), 30)
+                stage.light((1, -.6, .8), 2, fog=0)
+                stage.add(mesh, "#ffffff", **place)
+                pictures.append(renderer.render(stage.scene, stage.view).astype(int))
+        bent, turned, still = pictures
+        self.assertLess(np.abs(bent-turned).mean(), .1)
+        self.assertGreater(np.abs(bent-still).mean(), 1)
+
+
 class Hairs(unittest.TestCase):
     def test_width_and_count_are_apart(self):
         from studio import hair as strands

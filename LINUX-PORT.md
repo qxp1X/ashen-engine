@@ -31,6 +31,7 @@ The picture on Linux is theirs. Without the settings below, this fork differs wh
 | A note when a film was drawn partly on a GPU and partly on the CPU | `mac/studio/film.py` |
 | Model files: limits for damaged and unpacking files, more kinds of pictures, sizes of turned models | `mac/studio/model.py`, `gltf.py`, `fbx.py`, `paint.py` |
 | Faster packing of people, models and letters, with the same vertices | `mac/studio/flatten.py` |
+| Scenes with a finished figure from a picture, such as the fox | `linux/lib/ashen_core/deform.py` |
 | Damaged fonts no longer stop a title | `linux/lib/studio/letters.py` |
 | CUDA: reflections in water, pixel edges and painted figures closer to OpenGL | [Guide](gpu/README.md) |
 | `bash run.sh` works without the permission to execute | `run.sh` |

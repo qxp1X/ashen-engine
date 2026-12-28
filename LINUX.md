@@ -39,7 +39,7 @@ Check `cloth.status` and `sculpting.status` in capabilities. Each solver builds 
 ### Pictures, sculptures and voices
 
 - Check `places`, then try `./run.sh agent bring citadel`. For your own [place](PICTURES.md#a-whole-picture-as-a-place), run `./run.sh agent bring PICTURE --kind place`. Outline foreground objects by hand. Linux lacks Apple's Vision. Filling hidden areas needs a compiler even if `places` is true.
-- Figures from pictures need a Mac. To [sculpt](SCULPTING.md) here try `./run.sh agent sculpt NAME --start traveler`. Open `look`, read `do` and review `next`. To [export](MODELS.md#open-it-somewhere-else) try `./run.sh agent export NAME --format glb`. Read `left_behind`.
+- Making a [figure from pictures](PICTURES.md#use-it-in-a-scene) needs a Mac. Its finished folder, such as `examples/figures/fox`, also works in scenes here. To [sculpt](SCULPTING.md) here try `./run.sh agent sculpt NAME --start traveler`. Open `look`, read `do` and review `next`. To [export](MODELS.md#open-it-somewhere-else) try `./run.sh agent export NAME --format glb`. Read `left_behind`.
 - For a [spoken line](PERFORMANCE.md), check `sound.dialogue` and `espeak-ng --voices`. Run `./run.sh agent render dialogue --mix @examples/dialogue.mix.json`. Set the voice in the mix and match mouth keys in the scene.
 
 ### Environment variables

@@ -147,7 +147,7 @@ class BringOnLinux(unittest.TestCase):
         backend = OpenGLStudio()
         self.assertTrue(backend.capabilities()["places"])
         with tempfile.TemporaryDirectory() as tmp, patch.object(figures, "HOME", Path(tmp)/"figures"), patch.object(places, "HOME", Path(tmp)/"places"):
-            with self.assertRaisesRegex(Problem, "figure from a picture is built and drawn on a Mac"):
+            with self.assertRaisesRegex(Problem, "figure from a picture is built on a Mac"):
                 agent.act("bring", {"picture": "fox"}, local=True, backend=backend)
             with self.assertRaisesRegex(Problem, "Picture reconstruction needs a Mac"):
                 agent.act("bring", {"model": "fox"}, local=True, backend=backend)

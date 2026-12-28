@@ -320,7 +320,7 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
     if not optics and any(getattr(item.mesh, "paint", None) for item in items):
         raise RuntimeError("Pictures need the Metal or the OpenGL renderer")
     if any(hasattr(item.mesh, "rest") for item in items):
-        raise ValueError("Figures from pictures are drawn on a Mac, and sculptures, models and places that move also with OpenGL on Linux. Everything else in this scene can be drawn here, and so can a place with life 0")
+        raise ValueError("Figures from pictures, and sculptures, models and places that move, are drawn on a Mac and with OpenGL on Linux. Everything else in this scene can be drawn here, and so can a place with life 0")
     if not items:
         return np.empty((0, width), "f4"), None
     corners = [getattr(item.mesh, "corners", None) for item in items]

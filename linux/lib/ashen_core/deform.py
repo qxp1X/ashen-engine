@@ -40,7 +40,7 @@ def pose_scene(scene):
                 shared[key] = posed(mesh)
             item = copy(item)
             item.mesh = shared[key]
-        elif isinstance(mesh, Bent) and "bind" not in vars(mesh):   # a figure from a picture brings its own and needs the Mac
+        elif isinstance(mesh, Bent):
             key = id(mesh.rest), mesh.bones.shape, mesh.bones.tobytes()
             if key not in shared:
                 shared[key] = bent(mesh)
@@ -106,7 +106,7 @@ def posed(mesh):
 
 
 def bent(mesh):
-    """Bend a sculpture by its bones, as coreBend does on the Mac. The bones turn the run of a hair and the skin
+    """Bend a sculpture or a figure from a picture by its bones, as coreBend does on the Mac. The bones turn the run of a hair and the skin
     that stretches between them turns the rest. `still` is where each point was before."""
     from studio.clay import _at, _native
     rest = mesh.rest

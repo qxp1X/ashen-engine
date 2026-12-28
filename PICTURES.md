@@ -2,7 +2,7 @@
 
 [Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Characters](CHARACTERS.md)
 
-Use the local path to a drawing or photo. Mac and Linux OpenGL can build a place. Making a moving figure from pictures needs a Mac.
+Use the local path to a drawing or photo. Mac and Linux OpenGL can build a place. Making a moving figure from pictures needs a Mac. Linux OpenGL can draw one that is finished.
 
 | The picture shows | It becomes | Try |
 | --- | --- | --- |

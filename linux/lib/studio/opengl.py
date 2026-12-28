@@ -12,7 +12,7 @@ from .schema import Problem
 class OpenGLStudio(HeadlessStudio):
     name = "ashen-opengl"
     models = Renderer.supports_models
-    places = Renderer.supports_models          # places from a picture; figures from pictures still need a Mac
+    places = Renderer.supports_models          # places from a picture; figures from pictures are built on a Mac and drawn here too
     codecs, options, films, sculptures = CODECS, OPTIONS, True, True
     custom = "Use ./run.sh shot FILE.py for trusted Python geometry and GLSL hooks. See LINUX.md."
     resolve = staticmethod(resolve)
