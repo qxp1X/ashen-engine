@@ -1,4 +1,5 @@
 #!/bin/bash
+# Modified 2026-12-28 by qxp1X, unofficial Linux work: help for the new settings and flicker.
 # Headless Linux renderer for Ashen. ./run.sh forwards here on Linux.
 set -euo pipefail
 cd "$(dirname "$0")/.."

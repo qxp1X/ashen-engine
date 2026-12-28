@@ -2,6 +2,9 @@
 
 The same five functions as mac/media.py, which a Mac runs on its own encoders.
 linux/main.py puts the pinned FFmpeg on PATH.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: clips cut without encoding, movies without room for temporary
+files, and Ctrl-C.
 """
 from itertools import chain, pairwise
 from math import lcm

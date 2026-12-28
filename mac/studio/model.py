@@ -3,6 +3,9 @@
 `read` takes everything the file holds that can be seen: shapes, materials, the
 tree of nodes, skins, face shapes and clips. It keeps them as plain arrays, so a
 model opens in a moment the second time. `Model.at` then gives its pose at a time.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: polygons of many corners, limits for copies, and points of turned
+models.
 """
 from heapq import heappop, heappush
 from pathlib import Path

@@ -14,6 +14,8 @@ Film settings (subframes, shutter, lens, bloom, detail, exposure) work in linear
 light like the Metal renderer. lighting="reflections" and "gi" use screen-space
 passes in place of rays: ambient occlusion, reflections of what is on screen and,
 for "gi", one diffuse bounce. Glass goes over the result just as in film.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: an error when OpenGL refuses a frame, and whether a GPU draws.
 """
 from contextlib import ExitStack
 from copy import copy

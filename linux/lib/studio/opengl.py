@@ -1,4 +1,7 @@
-"""Connect headless OpenGL and FFmpeg to the shared Studio shot loop. quality.py holds the settings."""
+"""Connect headless OpenGL and FFmpeg to the shared Studio shot loop. quality.py holds the settings.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: the movie encoder is settled before the first frame.
+"""
 import sys
 
 from ashen_core.renderer import Renderer

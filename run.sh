@@ -1,4 +1,5 @@
 #!/bin/bash
+# Modified 2026-12-28 by qxp1X, unofficial Linux work: starts without the permission to execute linux/run.sh.
 # Build the Apple Silicon renderer locally. The installed app runs offline.
 set -euo pipefail
 cd "$(dirname "$0")"

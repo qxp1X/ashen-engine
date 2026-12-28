@@ -2,6 +2,8 @@
 
 CoreText finds and places letters on the Mac. Here Pillow does, with the fonts in the usual folders and
 the one it carries. Solid letters use the same font choices and extrude their outlines.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: damaged fonts do not stop a title.
 """
 from difflib import get_close_matches
 import ctypes as ct

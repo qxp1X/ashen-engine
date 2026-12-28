@@ -1,4 +1,7 @@
-"""Headless ray renderer for the shared Ashen scene and camera API."""
+"""Headless ray renderer for the shared Ashen scene and camera API.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: stops at lamps, and pictures nearer to OpenGL's.
+"""
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock

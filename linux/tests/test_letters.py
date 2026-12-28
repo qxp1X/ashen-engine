@@ -1,4 +1,7 @@
-"""Linux titles and solid type through the same JSON and Python entry points as a shot."""
+"""Linux titles and solid type through the same JSON and Python entry points as a shot.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: tests of damaged fonts.
+"""
 from pathlib import Path
 import struct
 import subprocess

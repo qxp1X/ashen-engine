@@ -1,4 +1,7 @@
-"""All of Ashen works through one core, mac/studio/crew.py. Nothing beside it may start helpers or say how many it wants."""
+"""All of Ashen works through one core, mac/studio/crew.py. Nothing beside it may start helpers or say how many it wants.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: every file is searched, and each exception is named.
+"""
 import ast
 from pathlib import Path
 import unittest

@@ -5,6 +5,7 @@ Runs the original, unmodified Reach passes and GLSL shaders through the original
 Ashen Core renderer on an EGL context. Adds the Mac fork's 60 fps frame plan,
 take folders, receipts and MP4 export.
 """
+# Modified 2026-12-28 by qxp1X, unofficial Linux work: PNGs saved beside the drawing, --png-writers, --png-level and --encoder.
 import argparse
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor

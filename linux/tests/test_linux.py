@@ -1,4 +1,8 @@
-"""Checks for the headless Linux backend. Run with ./run.sh test."""
+"""Checks for the headless Linux backend. Run with ./run.sh test.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: tests of the start without execute permission, MCP plans and
+shadows.
+"""
 from pathlib import Path
 import sys
 import tempfile

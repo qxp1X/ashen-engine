@@ -1,4 +1,7 @@
-"""Swarm packing shared by Linux OpenGL and Warp."""
+"""Swarm packing shared by Linux OpenGL and Warp.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: tests of shared corners.
+"""
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch

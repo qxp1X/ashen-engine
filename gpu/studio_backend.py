@@ -1,4 +1,8 @@
-"""Connect Warp to Studio without probing Metal on a headless worker."""
+"""Connect Warp to Studio without probing Metal on a headless worker.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: lamps and shader hooks stop with a message before the first
+frame.
+"""
 from functools import partial
 
 from studio.flatten import plain_finish

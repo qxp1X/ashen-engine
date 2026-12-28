@@ -2,6 +2,8 @@
 
 Binary and text files from FBX 6.0 (2004) to 7.7. The file is data. Nothing in
 it is run, and every length it states is checked against what is really there.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: limits for files that unpack to far more, and damaged ones.
 """
 import base64
 from pathlib import Path, PureWindowsPath

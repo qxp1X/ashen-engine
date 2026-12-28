@@ -1,4 +1,7 @@
-"""Run Ashen's original renderer tests and headless-specific checks on one device."""
+"""Run Ashen's original renderer tests and headless-specific checks on one device.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: tests of the corrections to Warp.
+"""
 import argparse
 from functools import partial
 import json

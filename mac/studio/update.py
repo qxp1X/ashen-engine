@@ -13,7 +13,10 @@ and what stepped aside is looked at last, so what somebody saves meanwhile count
 
 Once a day at most, the answer of a render starts a look at the newest release in the background, and a later answer says
 what it found. It sends nothing about the person or their work. `./run.sh update off` turns that off, here and in the app.
-In this fork LOOKS is False, so no answer starts that look. The releases are those of embwl0x and lack what the fork adds."""
+In this fork LOOKS is False, so no answer starts that look. The releases are those of embwl0x and lack what the fork adds.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: the commands never look for a newer release by themselves.
+"""
 from contextlib import contextmanager, nullcontext, redirect_stdout, suppress
 import base64
 import hashlib

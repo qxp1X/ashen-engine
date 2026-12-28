@@ -1,5 +1,7 @@
 # Ashen Core on NVIDIA GPUs
 
+Modified 2026-12-28 by qxp1X, unofficial Linux work: what differs from the OpenGL picture.
+
 Run Core 0.1.0rc6 scenes, Python shots or the data-only Studio tools on a CUDA worker. The backend uses [NVIDIA Warp](https://pypi.org/project/warp-lang/1.20.1/) and runs without a desktop or window server. The existing Mac launcher, Bridge and both upstream release trees remain separate.
 
 Use Warp for single SDR shots with plain geometry. For a detailed city, imported model, sculpture, solid letters, picture, weather, volumes, waves, multiple suns or moons, layered mist, custom shaders or a [film of several shots](../FILMS.md), choose [Linux OpenGL](../LINUX.md) or Mac Metal. Figures made from pictures require a Mac. Bridge needs the full repository and the platform launcher.

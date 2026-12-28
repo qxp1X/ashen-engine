@@ -41,6 +41,7 @@ second and 120 MB at 3840x2160. Measure long movies in parts.
 ./run.sh agent watch says where a person would notice flicker, following each place as it moves. It has no numbers to
 compare. This tool gives numbers for two versions of a movie and an exit code for a test.
 """
+# Added 2026-12-28 by qxp1X, unofficial Linux work.
 import argparse
 import json
 from pathlib import Path

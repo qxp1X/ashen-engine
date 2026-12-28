@@ -9,6 +9,9 @@ The CPU encodes unless ASHEN_ENCODER or --encoder asks for something else. auto 
 an NVIDIA card (NVENC) if a short test encode works, and the CPU otherwise. A HEVC
 movie gets the HEVC encoder of the same kind: libx265 for libx264 and hevc_nvenc for
 h264_nvenc. hevc_nvenc makes every MP4 a HEVC movie.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: movies on an NVIDIA card, and errors when FFmpeg stops early or a
+disk is full.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor

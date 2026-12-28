@@ -1,5 +1,8 @@
 """Which file answers to a name on Linux. linux/ and linux/lib come first, so a file there hides the one the Mac has under
-the same name, together with everything it can do. mac/studio/export.py saves sculptures; linux/encode.py writes movies."""
+the same name, together with everything it can do. mac/studio/export.py saves sculptures; linux/encode.py writes movies.
+
+Added 2026-12-28 by qxp1X, unofficial Linux work.
+"""
 import json
 from pathlib import Path
 import shutil

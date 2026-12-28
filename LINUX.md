@@ -1,5 +1,7 @@
 # Running Ashen on Linux
 
+Modified 2026-12-28 by qxp1X, unofficial Linux work: guide to what this fork adds.
+
 Ashen draws through OpenGL and EGL without a display. With no usable GPU driver, Mesa llvmpipe can draw on the CPU. Under WSL2 the Windows GPU draws only [when you ask for it](#the-windows-gpu-under-wsl2). Check the device before committing to a long film. [Optional CUDA](gpu/README.md) covers a smaller set of shots.
 
 ## Set up
@@ -48,7 +50,7 @@ Check `cloth.status` and `sculpting.status` in capabilities. Each solver builds 
 | --- | --- |
 | `ASHEN_GL_BACKEND=x11` | Use the X display in `DISPLAY` instead of EGL |
 | `ASHEN_EGL_DEVICE=1` | Pick another EGL device when a machine exposes several |
-| `ASHEN_WSL_GPU=1` | Draw on the Windows GPU under WSL2 |
+| `ASHEN_WSL_GPU=1` | Draw on the Windows GPU under WSL2. With `0` the CPU draws and no line about the card appears |
 | `ASHEN_RENDERER=gpu` | Stop if only the CPU can draw. `software` draws on the CPU even with a GPU. `auto` is the default |
 | `ASHEN_FFMPEG=/usr/bin/ffmpeg` | Use your own FFmpeg (it needs libx264, and libx265 for HEVC and small copies) |
 | `ASHEN_ENCODER=auto` | Encode movies on an [NVIDIA card](#movies-on-an-nvidia-card) if that works |
@@ -59,7 +61,7 @@ Check `cloth.status` and `sculpting.status` in capabilities. Each solver builds 
 
 ### The Windows GPU under WSL2
 
-Under WSL2 Ashen draws on the CPU unless you set `ASHEN_WSL_GPU=1`. Then it first tries Mesa's d3d12 driver, the way to the Windows GPU, in a short process of its own. `ASHEN_WSL_GPU=1 ./run.sh doctor` names a device such as `D3D12 (NVIDIA GeForce RTX 5060)` if that works. If it does not, a line on stderr says so and the CPU draws. Then update WSL (`wsl --update` in Windows) and the Windows GPU driver, and check that `libgl1-mesa-dri` or `mesa-dri-drivers` is installed.
+Under WSL2 Ashen draws on the CPU unless you set `ASHEN_WSL_GPU=1`. Until you choose, each command that draws says so in one line on stderr. `ASHEN_WSL_GPU=0` keeps the CPU without that line. Then it first tries Mesa's d3d12 driver, the way to the Windows GPU, in a short process of its own. `ASHEN_WSL_GPU=1 ./run.sh doctor` names a device such as `D3D12 (NVIDIA GeForce RTX 5060)` if that works. If it does not, a line on stderr says so and the CPU draws. Then update WSL (`wsl --update` in Windows) and the Windows GPU driver, and check that `libgl1-mesa-dri` or `mesa-dri-drivers` is installed.
 
 This is new and was tried on one computer, with a GeForce RTX 5060 and Mesa 26.0. The Bridge `preview` took 13 to 17 seconds there and 55 to 57 on the CPU, while other programs were running. A short film took about as long on both. The pictures of the two differ by about one level of 255 on average. Sculptures were not compared. After that first try Ashen does not go back to the CPU by itself. Each frame of a shot or film is checked as it is read back, and a Bridge flight before its movie is made. When the driver refused something, the command fails and no movie is kept. Run it again without `ASHEN_WSL_GPU`. A GPU and llvmpipe do not draw exactly the same picture, so draw a film on one of them from start to end. If the pieces of a film come from both, `found` says where the first change is.
 
@@ -209,7 +211,7 @@ The Bridge movies and `./run.sh encode` also take `--encoder`, which wins over t
 
 The FFmpeg that Ashen installs cannot use the card. Install your distribution's `ffmpeg` too. To find one that can, Ashen starts each `ffmpeg` on your `PATH` in turn, so trust every folder there. `ASHEN_FFMPEG` limits it to one program. If the card fails later in a movie, the command stops and keeps no movie. Run it again with `ASHEN_ENCODER=libx264`.
 
-The setting is part of what a film's piece is made from, so after a change the pieces are drawn again. With `auto`, a piece for which the card has no room comes from the CPU and joins the others.
+The setting is part of what a film's piece is made from, so after a change the pieces are drawn again. With `auto` a film keeps the encoder it began with, also when it was stopped and goes on later. If the card no longer works then, all of it is encoded again on the CPU.
 
 This was tried on one GeForce RTX 5060 under WSL2, not on Linux without it.
 
@@ -220,6 +222,16 @@ This was tried on one GeForce RTX 5060 under WSL2, not on Linux without it.
 ## What an edit changed
 
 With `ASHEN_EDIT_LOG=takes/edits.jsonl` each preview of a scene adds a line of JSON to that file: the fields that differ from the preview before at the same time and size, how much of the picture moved and where, the device and the seconds. The reply gets the same as `changed`. A `share` of 0 means that the edit cannot be seen at this moment. Use one file per scene. Movies, plans and previews of several moments are not logged. [The format](linux/lib/studio/edit_log.py)
+
+## The language of a line
+
+An English voice reads Czech without an error, and nobody understands it. So on Linux a line can say its `language`, `en` or `cs`:
+
+```json
+{"at": 4, "duration": 3, "language": "cs", "text": "Mlha se pomalu zvedá."}
+```
+
+A Czech line without a voice is read by eSpeak NG. A line that does not look like plain English and has neither a `language` nor a voice of another language stops with a message before anything is drawn. Ashen goes by accents and common Czech words, so a short line without either can still pass as English. Say the language of every line that is not English. The receipt lists each voice with its licence under `sound.speech`, and that of a film under `speech`.
 
 ## Piper
 
@@ -232,7 +244,7 @@ Spoken lines use eSpeak NG. A line can use [Piper](https://github.com/OHF-Voice/
 ]}
 ```
 
-`ASHEN_SPEECH=piper` gives the English voice to lines that name none. Piper is a separate program under the GPL, version 3 or later. Ashen neither contains nor downloads it or its voices. If one is missing, the command stops and prints how to install it. `ASHEN_SPEECH_HOME` moves the folder for both and `ASHEN_PIPER` names your own `piper-tts`.
+`ASHEN_SPEECH=piper` gives the English voice to English lines that name none. Piper is a separate program under the GPL, version 3 or later. Ashen neither contains nor downloads it or its voices. If one is missing, the command stops and prints how to install it. `ASHEN_SPEECH_HOME` moves the folder for both and `ASHEN_PIPER` names your own `piper-tts`.
 
 Only these two voices can speak, and their files must match a known hash. You cannot clone a voice or add one, so that nobody is imitated without consent. The speech is made by a computer. Say so where people could take it for a person. If you publish the Czech voice, credit the Hi-Fi TTS dataset (NVIDIA, CC BY 4.0).
 
@@ -250,7 +262,7 @@ PNGs are saved on four threads while the next frame is drawn. `--png-writers N` 
 - OpenGL expands copies and model poses into triangles. The packed scene limit is eight million. Reduce cover, visible copies or model detail if a landscape exceeds it. Sculptures can lose detail even with `--geometry original`.
 - Light that runs along the streaks of a [place's picture](PICTURES.md#a-whole-picture-as-a-place) on the Mac stands still here.
 - Hair and brow shadows use maps. Backlit ears glow less. In High, skin and eyes reflect sky and ground without nearby objects.
-- The MCP server identifies as `ashen-opengl`. The tool list omits `bring`. Use the local launcher for imports and setting changes.
+- The MCP server identifies as `ashen-opengl`. Over MCP `bring` takes the name of a model that is here. Use the local launcher for imports and setting changes.
 
 ## Who made it
 

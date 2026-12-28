@@ -1,4 +1,5 @@
 #!/bin/bash
+# Modified 2026-12-28 by qxp1X, unofficial Linux work: packs LINUX-PORT.md.
 # Package the committed Linux engine without the Bridge artwork or local renders.
 set -euo pipefail
 cd "$(dirname "$0")/.."

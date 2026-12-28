@@ -1,4 +1,7 @@
-"""Evaluate the poses of imported models and sculptures before expanding the indexed mesh for OpenGL."""
+"""Evaluate the poses of imported models and sculptures before expanding the indexed mesh for OpenGL.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: figures from pictures, and light in the layers of a place.
+"""
 from copy import copy
 import ctypes as ct
 

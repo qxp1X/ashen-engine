@@ -2,7 +2,11 @@
 
 `./run.sh agent bring robot.glb` reads the file once, finds its pictures, stands it
 on the floor and draws a sheet of it from four sides and in each of its clips.
-What it made lives in takes/models/NAME and opens in a moment after that."""
+What it made lives in takes/models/NAME and opens in a moment after that.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: limits for copies, sizes of turned models and import numbers
+above embwl0x's.
+"""
 from contextlib import suppress
 from hashlib import sha256
 import json

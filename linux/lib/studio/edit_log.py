@@ -20,6 +20,8 @@ error. A preview that fails while it is drawn leaves a line with the kind of err
 When two commands write at the same time, an empty line can appear between theirs. Skip it when you read the file.
 
 The file names the objects of your scenes and your graphics card. It holds no folders and no error messages.
+
+Added 2026-12-28 by qxp1X, unofficial Linux work.
 """
 from collections import deque
 from datetime import datetime, timezone

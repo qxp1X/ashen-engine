@@ -1,5 +1,7 @@
 # Bring a picture to life
 
+Modified 2026-12-28 by qxp1X, unofficial Linux work: finished figures can be drawn on Linux.
+
 [Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Characters](CHARACTERS.md)
 
 Use the local path to a drawing or photo. Mac and Linux OpenGL can build a place. Making a moving figure from pictures needs a Mac. Linux OpenGL can draw one that is finished.

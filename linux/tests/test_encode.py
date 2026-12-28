@@ -1,4 +1,7 @@
-"""Checks for movie export. Run with ./run.sh test. Real encodes use the CPU only."""
+"""Checks for movie export. Run with ./run.sh test. Real encodes use the CPU only.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: tests of movies that stop, wait or are refused.
+"""
 import os
 from pathlib import Path
 import shutil

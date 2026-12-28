@@ -1,4 +1,7 @@
-"""This fork never looks for a newer release by itself. A `curl` that leaves a mark stands in for the network."""
+"""This fork never looks for a newer release by itself. A `curl` that leaves a mark stands in for the network.
+
+Added 2026-12-28 by qxp1X, unofficial Linux work.
+"""
 import json
 import os
 from pathlib import Path

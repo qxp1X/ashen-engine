@@ -1,5 +1,8 @@
 """The frames of a film, drawn from its shots by whoever has a hand free. Two shots in one process see nothing of one another,
-and with each frame comes what its shots were made from, so a film draws again only what somebody changed."""
+and with each frame comes what its shots were made from, so a film draws again only what somebody changed.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: each frame says what drew it.
+"""
 from contextlib import closing, redirect_stdout, suppress
 from functools import partial
 from hashlib import sha256

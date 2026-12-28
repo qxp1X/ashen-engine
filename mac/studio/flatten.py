@@ -4,6 +4,8 @@ The Metal renderer uploads each mesh once and places it in the vertex stage.
 OpenGL and Warp take one packed row per corner instead: position, normal,
 albedo, finish, reflection, emission and tag. A swarm becomes one copy after
 another.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: corners that share a vertex are packed once, with the same rows.
 """
 from copy import copy
 

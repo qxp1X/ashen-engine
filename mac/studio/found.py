@@ -2,6 +2,8 @@
 
 fbx.py, gltf.py and plain.py each read their own kind of file and hand over a
 `Found`. model.py cuts it into parts, bends them and plays its clips.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: damaged numbers count as a damaged file.
 """
 from dataclasses import dataclass, field
 from functools import wraps

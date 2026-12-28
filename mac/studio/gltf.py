@@ -2,6 +2,8 @@
 
 The file is data. Every place and size it states is checked against what is really
 there, and the files it names are only read from its own folder.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: one note for all custom attributes of instances.
 """
 import base64
 from functools import cached_property, lru_cache

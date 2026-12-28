@@ -4,6 +4,9 @@ Files name the same thing in many ways, link half of their pictures or none, and
 point at folders of another computer. So a picture is looked for in the file, then
 where the file says, then by its name beside the model, and last by its set: a
 material that has Robot_BaseColor also gets Robot_Normal and Robot_Roughness.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: more kinds of pictures, 32-bit and BC5 ones, and maps one pixel
+wide.
 """
 from hashlib import sha256
 from io import BytesIO

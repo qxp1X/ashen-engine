@@ -6,7 +6,10 @@ Every run goes as far as it can and answers the same way: `look` is a sheet to l
 `do` is the one thing to do and `next` is the line to run. Keep going until `ready`.
 
 The engine drafts the joints, measures how wide each limb is and works out what is in
-front. An agent only says where a joint is when the draft has it wrong."""
+front. An agent only says where a joint is when the draft has it wrong.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: the words about figures on Linux.
+"""
 from functools import lru_cache, partial
 import json
 from pathlib import Path

@@ -1,4 +1,7 @@
-"""How a film is put together from its pieces."""
+"""How a film is put together from its pieces.
+
+Added 2026-12-28 by qxp1X, unofficial Linux work.
+"""
 import json
 from pathlib import Path
 import tempfile

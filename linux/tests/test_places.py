@@ -1,4 +1,7 @@
-"""Places from pictures on Linux: the native painting of hidden parts, and a place built and drawn from its picture."""
+"""Places from pictures on Linux: the native painting of hidden parts, and a place built and drawn from its picture.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: the words about figures from pictures.
+"""
 import json
 from pathlib import Path
 import tempfile
