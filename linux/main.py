@@ -98,8 +98,9 @@ def main(args):
         return listen(rest[1:])
     if command in ("agent", "shot"):
         from studio.agent import main as agent
+        from studio.edit_log import logged
         from studio.opengl import OpenGLStudio
-        return agent(rest, script=command == "shot", backend=OpenGLStudio())
+        return agent(rest, script=command == "shot", backend=logged(OpenGLStudio()))
     if command == "core":
         from ashen_core.cli import main as core
         return core(rest)
