@@ -142,6 +142,21 @@ class CoreRenderer(unittest.TestCase):
             self.assertEqual(query.samples, r.width*r.height*r.device["samples"])
             self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
+    def test_picture_shows_its_colors_in_place(self):
+        """Mesa 26.0 without a graphics card drew it in one color as soon as the shader read gl_PrimitiveID."""
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        colors = np.array([[[220,20,20], [20,220,20]], [[20,20,220], [220,220,220]]], "u1")
+        s = Stage(0,1)
+        s.camera((0,-6,1), (0,0,1), 24)
+        for x in (-.6, .6):
+            s.picture(colors.repeat(16, 0).repeat(16, 1), (x,0,.5), width=1, depth=0, glow=1)
+        with Renderer(192,96,128,1) as r:
+            frame = r.render(s.scene, s.view, shadows=False).astype(int)
+        for x in (73, 118):
+            seen = frame[np.ix_((39, 57), (x-9, x+9))]
+            self.assertLess(np.abs(seen-colors).max(), 60, seen.tolist())
+
     def test_planar_mirror_keeps_single_sample_paint(self):
         from ashen_core import Renderer
         from studio.direct import Stage

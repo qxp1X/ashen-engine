@@ -100,9 +100,12 @@ layout(std140) uniform CoreView {
 
 //// fragment
 #if ASHEN_PAINT
-// Each draw restarts gl_PrimitiveID. Seed from the triangle's position
-// in the shared vertex buffer so separate translucent layers can overlap.
+// Seed from the triangle's position in the shared vertex buffer, so separate
+// translucent layers can overlap. Less firstTriangle it restarts with each draw.
+// Do not read gl_PrimitiveID here: in Mesa 26.0 without a graphics card it makes
+// vWrap and vInk read as nothing, and a picture loses its colors.
 flat in uint vTriangle;
+uniform uint firstTriangle;
 uint coverageBits(uvec2 pixel, uint group) {
     uint x = pixel.x * 0x9e3779b9u + pixel.y * 0x85ebca6bu
            + vTriangle * 0xc2b2ae35u + group * 0x27d4eb2fu;
@@ -2097,7 +2100,7 @@ void main() {
             die = (float(slot ^ (bits & 3u)) + float(bits >> 16u) / 65536.0) * .25;
             first = int(slot ^ ((bits >> 2u) & 7u)) % coverage_;
         } else {
-            die = coreShuffle(fragIn.position.xy + vec2(float(gl_PrimitiveID % 61) * 7.0, 0.0), view.shutter.z);
+            die = coreShuffle(fragIn.position.xy + vec2(float((vTriangle - firstTriangle) % 61u) * 7.0, 0.0), view.shutter.z);
             first = int(fract(die * float(coverage_) * 7.0) * float(coverage_));
         }
         for (int k = 0; k < coverage_; ++k)

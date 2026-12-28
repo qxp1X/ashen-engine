@@ -1408,8 +1408,8 @@ class Renderer:
                         vertices[start:end, 14] = palette[id(paint)][0]
                 start = end
             # MASK compares a cutoff and translucent coverage uses the global
-            # triangle index. Only legacy cutouts seed coverage with gl_PrimitiveID,
-            # which starts over on every draw. Keep custom draws separate too.
+            # triangle index. Only legacy cutouts count triangles from the start
+            # of their own draw. Keep custom draws separate too.
             keys = np.full(len(paints), -1, dtype=int)
             for k, paint in enumerate(paints):
                 if paint is not None:
@@ -1879,6 +1879,8 @@ class Renderer:
                     if base_name == "surface" and self._batch_paint:
                         _set(self.programs["surface paint"+suf], "usePalette", k in geometry.palette_keys)
                     bound = paint
+                if base_name == "surface":
+                    _set(self.programs["surface paint"+suf], "firstTriangle", first//3)
                 self._vaos[base_name+" paint"+(suf if base_name == "surface" else "")].render(vertices=count, first=first)
             plain = keys < 0
             chosen = chosen & plain
