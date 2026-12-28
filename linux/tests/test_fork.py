@@ -32,11 +32,11 @@ def base(root=ROOT):
 
 
 def changes(root=ROOT):
-    """Every file that differs from the base, also one that is not committed yet, with A for a new one. None without the history."""
+    """Every file of the repository that differs from the base, with A for a new one. What git does not know, such as somebody's own
+    scene, does not count before `git add`. None without the history."""
     told = git("-c", "core.quotePath=false", "diff", "--no-renames", "--name-status", base(root), root=root)
     if told.returncode: return None
-    new = git("-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", root=root).stdout.splitlines()
-    return {**{name: kind for kind, name in (row.split("\t") for row in told.stdout.splitlines()) if kind != "D"}, **dict.fromkeys(new, "A")}
+    return {name: kind for kind, name in (row.split("\t") for row in told.stdout.splitlines()) if kind != "D"}
 
 
 def table(root=ROOT):
@@ -79,7 +79,12 @@ class Fork(unittest.TestCase):
             note = "{} 2026-12-28 by qxp1X, unofficial Linux work"
             page = f"{note.format('Added')}\n\nat commit `{start}`\n\n## Files changed\n\n| File | Change |\n| --- | --- |\n| `LINUX-PORT.md` | New. This page |\n"
             (root/"LINUX-PORT.md").write_text(page)
+            self.assertEqual([*faults(root)], ["LINUX-PORT.md: in the table, and not changed"])       # git does not know it yet
+            git("add", "LINUX-PORT.md", root=root)
+            for name in ("my scene.py", "příběh.md"): (root/"linux"/name).write_text("x = 1\n")        # somebody's own
+            (root/"linux/own.bin").write_bytes(b"\xff\x00")
             self.assertEqual([*faults(root)], [])
+            for name in ("my scene.py", "příběh.md", "own.bin"): (root/"linux"/name).unlink()
             (root/"linux/one.py").write_text('"""Text."""\nx = 1\n')
             (root/"linux/new.py").write_text("x = 1\n")
             commit()

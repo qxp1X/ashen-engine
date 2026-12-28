@@ -2,6 +2,7 @@
 
 Added 2026-12-28 by qxp1X, unofficial Linux work.
 """
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import tempfile
@@ -69,6 +70,20 @@ class Devices(unittest.TestCase):
             note.write_text(json.dumps(told))
             self.assertTrue(piece.good())
             self.assertFalse([f for f in self.finish(one) if f["id"] == "two devices"])
+
+    def test_a_film_keeps_its_place_until_the_last_piece_shows(self):
+        """The next film may begin then. A later shot can take far more memory than the first."""
+        said = []
+
+        @contextmanager
+        def line(waits):
+            said.append(waits)
+            yield lambda: said.append("shown")
+        one = self.film(first="#c04020", second="#2040c0")
+        a, b = one.pieces()
+        with patch.object(film, "turn", line):
+            film.drawn(one, [a, b], lambda piece: said.append(piece.key), waits="who waits")
+        self.assertEqual(said, ["who waits", a.key, *["shown"]*b.frames, b.key])
 
     def test_one_encoder_for_all_pieces_and_a_note_of_it(self):
         import encode

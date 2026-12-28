@@ -67,6 +67,8 @@ This is new and was tried on one computer, with a GeForce RTX 5060 and Mesa 26.0
 
 When `GALLIUM_DRIVER`, `LIBGL_ALWAYS_SOFTWARE`, `ASHEN_EGL_DEVICE` or `ASHEN_GL_BACKEND` is set, that choice stands and `ASHEN_WSL_GPU` has no effect. `GALLIUM_DRIVER=d3d12` set by hand uses the driver without trying it first.
 
+Several films at once [wait their turn](STUDIO.md#several-renders-at-once) by the memory of the computer. Nothing watches the memory of the graphics card. On a card with 8 GB two films at 1080p took up to 4.9 GB in one try, and in another a single shot at 1080p with six helpers brought the card to 7.5 GB, together with the other programs on it. Draw 4K and heavy scenes one at a time.
+
 ### NVIDIA GPUs on Google Colab and in containers
 
 Colab and many GPU containers mount NVIDIA's EGL library without registering it with libglvnd, so EGL quietly falls back to llvmpipe on the CPU. `./run.sh doctor` and the Bridge launcher print a hint when they see an NVIDIA GPU next to a software rasteriser. Run `sudo linux/register-nvidia-egl.sh` once to write `/usr/share/glvnd/egl_vendor.d/10_nvidia.json`, then check `./run.sh doctor` names the GPU. Thanks to [halthinks/ashen-engineX](https://github.com/halthinks/ashen-engineX) for finding this.
@@ -211,7 +213,7 @@ The Bridge movies and `./run.sh encode` also take `--encoder`, which wins over t
 
 The FFmpeg that Ashen installs cannot use the card. Install your distribution's `ffmpeg` too. To find one that can, Ashen starts each `ffmpeg` on your `PATH` in turn, so trust every folder there. `ASHEN_FFMPEG` limits it to one program. If the card fails later in a movie, the command stops and keeps no movie. Run it again with `ASHEN_ENCODER=libx264`.
 
-The setting is part of what a film's piece is made from, so after a change the pieces are drawn again. With `auto` a film keeps the encoder it began with, also when it was stopped and goes on later. If the card no longer works then, all of it is encoded again on the CPU.
+The setting is part of what a film's piece is made from, so after a change the pieces are drawn again. With `auto` a film keeps the encoder it began with, also when it was stopped and goes on later. If the card fails its test when a stopped film goes on, the whole film is drawn again, encoded on the CPU, and stays there also when the card works again.
 
 This was tried on one GeForce RTX 5060 under WSL2, not on Linux without it.
 
