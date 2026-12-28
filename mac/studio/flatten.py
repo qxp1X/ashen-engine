@@ -152,6 +152,14 @@ def _normalize(normals):
         rows /= np.sqrt(length)[:, None]
 
 
+def _corners(out, rows, order):
+    """Copy the finished rows of the vertices of each copy to its corners."""
+    order = np.asarray(order).astype(np.intp, copy=False)
+    # Clipping writes straight into out. Otherwise NumPy fills a second array first.
+    inside = order.min() >= 0 and order.max() < rows.shape[1]
+    np.take(rows, order, axis=1, out=out, mode="clip" if inside else "raise")
+
+
 def _single(chunk, item, pick, optics):
     mesh = item.mesh
     chunk[:, :3] = (mesh.positions @ item.transform.T + item.position)[pick]
@@ -258,10 +266,15 @@ def _swarm(chunk, item, pick, optics):
         out[..., 6:15+optics] = material
 
 
+def _hair(surface):
+    """Which vertices belong to flat strands that turn to the eye."""
+    kind = surface[:, 5]
+    return ((np.abs(kind+11.35) < .5) | (kind == -19)) & (surface[:, 4] != 0)
+
+
 def _strands(chunk, item, pick, surface, strands, start, total):
     """Keep the flat edges for shadows. Turn about the transformed centre line for the camera."""
-    kind = surface[:, 5]
-    hair = ((np.abs(kind+11.35) < .5) | (kind == -19)) & (surface[:, 4] != 0)
+    hair = _hair(surface)
     if not hair.any():
         return
     if not strands:
@@ -342,9 +355,14 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
         if fill and stop == i+1 and fill(vertices, start, end, item, _rows(item, width, optics, data)):
             start = end
             continue
+        # A vertex that several corners share becomes a whole row once. Strands lay out every corner.
+        shared = (not swarm and order is not None and len(mesh.positions) < size and
+                  not (strands is not None and hasattr(mesh, "surface") and _hair(np.asarray(mesh.surface, "f4")).any()))
+        if shared:
+            chunk, pick = np.empty(((stop-i)*len(mesh.positions), width), "f4"), slice(None)
         if swarm:
-            # Normalize consecutive single objects together. A swarm already
-            # normalizes its directions while they are contiguous in cache.
+            # Normalize consecutive objects without shared corners together. A
+            # swarm normalizes its directions while they are contiguous in cache.
             _normalize(vertices[pending:start, 3:6])
             _swarm(chunk, item, pick, optics)
             pending = end
@@ -393,6 +411,12 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
                 copies[...,9] -= .34*dust[:,3]
             copies[...,10:12] = dust[:,[5,4]]
             copies[...,-3:] = dust[:,:3]
+        if shared:
+            _normalize(vertices[pending:start, 3:6])
+            with np.errstate(divide="ignore", invalid="ignore"):  # a vertex without a triangle may have no normal
+                _normalize(chunk[:, 3:6])
+            _corners(vertices[start:end].reshape(count, size, width), chunk.reshape(count, -1, width), order)
+            pending = end
         start = end
     _normalize(vertices[pending:, 3:6])
     casters = None
