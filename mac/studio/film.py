@@ -499,7 +499,7 @@ class Piece:
         shots = {s["name"]: s for s in film.shots}
         self.job = dict(size=[film.wide, film.high], name=film.size, fps=film.fps, codec=film.codec, draws=[film.draw(shots[l["shot"]], film.final) for l in layers])
         if sys.platform == "linux" and film.codec != "prores" and (word := os.environ.get("ASHEN_ENCODER", "libx264")) not in ("", "libx264"):
-            self.job["encoder"] = word                    # a film of two encoders may not go together. Without a choice pieces keep their names
+            self.job["encoder"] = word                    # another choice draws the film again. Without one pieces keep their names
         self.task = dict(frames=frames, layers=[{k: l[k] for k in ("at", "fade")} for l in layers], dim=dim)
         if words := film.words(start, frames):
             self.task["words"] = words

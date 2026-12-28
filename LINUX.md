@@ -209,7 +209,7 @@ The Bridge movies and `./run.sh encode` also take `--encoder`, which wins over t
 
 The FFmpeg that Ashen installs cannot use the card. Install your distribution's `ffmpeg` too. To find one that can, Ashen starts each `ffmpeg` on your `PATH` in turn, so trust every folder there. `ASHEN_FFMPEG` limits it to one program. If the card fails later in a movie, the command stops and keeps no movie. Run it again with `ASHEN_ENCODER=libx264`.
 
-The setting is part of what a film's piece is made from, so after a change the pieces are drawn again.
+The setting is part of what a film's piece is made from, so after a change the pieces are drawn again. With `auto`, a piece for which the card has no room comes from the CPU and joins the others.
 
 This was tried on one GeForce RTX 5060 under WSL2, not on Linux without it.
 
