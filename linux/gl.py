@@ -5,17 +5,24 @@ makes EGL the default backend for every standalone context, including the ones
 the original Core and Bridge code create. EGL works on a GPU-less server through
 Mesa llvmpipe and on NVIDIA, AMD or Intel GPUs through their EGL drivers.
 
+ASHEN_RENDERER=software draws with Mesa llvmpipe, also on a machine with a GPU, and
+ASHEN_RENDERER=gpu stops where only a software rasteriser draws. auto, or nothing,
+takes whatever OpenGL offers first.
+
 ASHEN_GL_BACKEND=x11 restores the X11 path. ASHEN_EGL_DEVICE picks an EGL device
-by index when a machine exposes several (0 by default).
+by index when a machine exposes several (0 by default). With ASHEN_RENDERER=software
+Mesa's software device is found without it.
 
 Under WSL2 the Windows GPU is behind Mesa's d3d12 driver. Mesa does not try that one
 by itself here and draws with llvmpipe. ASHEN_WSL_GPU=1 asks for the Windows GPU, and
-use_windows_gpu() then tries the driver once. Without that wish nothing is tried.
+use_windows_gpu() then tries the driver once. ASHEN_RENDERER=gpu asks for it too.
+Without that wish nothing is tried.
 
 On Google Colab and many GPU containers the NVIDIA EGL library is mounted but not
 registered with libglvnd, so EGL quietly falls back to llvmpipe. nvidia_egl_hint()
 spots that case and says how to register it (found by halthinks/ashen-engineX).
 """
+import ctypes
 import functools
 import os
 from pathlib import Path
@@ -26,8 +33,75 @@ import sys
 
 import moderngl
 
-SOFTWARE = ("llvmpipe", "softpipe", "swiftshader", "lavapipe", "microsoft basic render")
+SOFTWARE = ("llvmpipe", "softpipe", "swiftshader", "lavapipe", "swrast", "software rasterizer", "microsoft basic render")
+RENDERERS = ("auto", "gpu", "software")
 _original = moderngl.create_standalone_context
+
+
+class WrongDevice(RuntimeError):
+    """A context that works, but not on the kind of device that was asked for."""
+
+
+def wanted():
+    """What ASHEN_RENDERER asks for."""
+    choice = os.environ.get("ASHEN_RENDERER", "").strip().lower() or "auto"
+    if choice not in RENDERERS:
+        raise SystemExit("Set ASHEN_RENDERER to auto, gpu or software.")
+    return choice
+
+
+@functools.cache
+def software_device():
+    """The number of Mesa's software device among those of EGL, or None. On a machine with a card it is not the first."""
+    try:
+        egl = ctypes.CDLL("libEGL.so.1")
+        egl.eglGetProcAddress.restype = ctypes.c_void_p
+        egl.eglGetProcAddress.argtypes = [ctypes.c_char_p]
+        listed, told = (egl.eglGetProcAddress(name) for name in (b"eglQueryDevicesEXT", b"eglQueryDeviceStringEXT"))
+    except OSError:
+        return None
+    if not listed or not told:
+        return None
+    listed = ctypes.CFUNCTYPE(ctypes.c_uint, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_int))(listed)
+    told = ctypes.CFUNCTYPE(ctypes.c_char_p, ctypes.c_void_p, ctypes.c_int)(told)
+    devices, count = (ctypes.c_void_p * 16)(), ctypes.c_int()
+    if not listed(len(devices), devices, ctypes.byref(count)):
+        return None
+    return next((k for k in range(count.value) if b"EGL_MESA_device_software" in (told(devices[k], 0x3055) or b"")), None)
+
+
+def prepare():
+    """Settle what draws before Mesa is asked for anything. The environment keeps it for the processes started from here.
+
+    A driver that is already loaded stays. create_standalone_context then stops instead of drawing on the wrong device.
+    """
+    choice = wanted()
+    if choice == "software":
+        os.environ.update(LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe", ASHEN_WSL_GPU="0",
+                          __GLX_VENDOR_LIBRARY_NAME="mesa")  # the last one for X11 on a machine with NVIDIA's driver
+        os.environ.pop("ASHEN_EGL_DEVICE", None)
+        if (index := software_device()) is not None:
+            os.environ["ASHEN_EGL_DEVICE"] = str(index)
+    elif choice == "gpu" and os.path.exists("/dev/dxg") and not (os.environ.get("GALLIUM_DRIVER") or os.environ.get("LIBGL_ALWAYS_SOFTWARE")):
+        os.environ.setdefault("ASHEN_WSL_GPU", "1")
+    use_windows_gpu()
+
+
+def checked(context):
+    """The context, or an error if it does not draw on what was asked for."""
+    choice = wanted()
+    if choice == "auto":
+        return context
+    name, software = describe(context.info)
+    if software == (choice == "software"):
+        return context
+    context.release()
+    if choice == "software":
+        raise WrongDevice(f"ASHEN_RENDERER=software, but OpenGL returned {name}. Check that Mesa is installed.")
+    forced = os.environ.get("LIBGL_ALWAYS_SOFTWARE") or describe({"GL_RENDERER": os.environ.get("GALLIUM_DRIVER", "")})[1]
+    raise WrongDevice(f"ASHEN_RENDERER=gpu, but OpenGL offers only {name}, a software rasteriser. " + (
+        "LIBGL_ALWAYS_SOFTWARE or GALLIUM_DRIVER in your environment forces software. Unset it." if forced else
+        nvidia_egl_hint(name) or "Check the GPU driver, access to /dev/dri/renderD*, and ASHEN_EGL_DEVICE if there are several devices."))
 
 
 def settings():
@@ -99,14 +173,14 @@ def use_windows_gpu():
 
 @functools.wraps(_original)
 def create_standalone_context(*args, **kwargs):
-    use_windows_gpu()
+    prepare()
     for key, value in settings().items():
         kwargs.setdefault(key, value)
     egl = kwargs["backend"] == "egl"
     if not egl:
         del kwargs["backend"]  # glcontext only knows the name egl and uses X11 without one.
     try:
-        return _original(*args, **kwargs)
+        context = _original(*args, **kwargs)
     except Exception as exc:
         if egl:
             raise RuntimeError(
@@ -114,6 +188,7 @@ def create_standalone_context(*args, **kwargs):
                 "Install the Mesa EGL drivers, for example: sudo apt install libegl1 libgl1-mesa-dri. "
                 "See LINUX.md.") from exc
         raise
+    return checked(context)
 
 
 def install():
@@ -121,7 +196,7 @@ def install():
 
     Every command begins here, so what draws is settled before it starts helpers or a film.
     """
-    use_windows_gpu()
+    prepare()
     moderngl.create_standalone_context = create_standalone_context
 
 
@@ -148,7 +223,7 @@ def nvidia_egl_library():
 
 def nvidia_egl_hint(renderer):
     """Advice when an NVIDIA GPU is present but rendering landed on a software rasteriser."""
-    if not describe({"GL_RENDERER": renderer})[1]:
+    if wanted() == "software" or not describe({"GL_RENDERER": renderer})[1]:
         return None
     library = nvidia_egl_library()
     if not library:

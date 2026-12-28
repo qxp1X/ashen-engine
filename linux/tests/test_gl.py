@@ -6,7 +6,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import gl
 
@@ -19,6 +19,68 @@ class Choice(unittest.TestCase):
         with patch.dict(os.environ, ASHEN_GL_BACKEND="x11"), patch.object(gl, "_original") as original:
             gl.create_standalone_context(require=410)
         original.assert_called_once_with(require=410)
+
+
+class Asked(unittest.TestCase):
+    """ASHEN_RENDERER names the kind of device. Nothing here needs a card."""
+
+    def make(self, name, wsl=None, index=None, **env):
+        """The arguments of the context, and the environment afterwards. `wsl` is the device the Windows GPU answers on."""
+        self.context = Mock(info={"GL_RENDERER": name})
+        with patch.dict(os.environ, env, clear=True), patch.object(gl, "_original", return_value=self.context) as original, \
+                patch.object(gl.os.path, "exists", side_effect=lambda path: wsl is not None and path == "/dev/dxg"), \
+                patch.object(gl, "windows_gpu", return_value=wsl or None) as self.asked, patch.object(gl, "software_device", return_value=index), \
+                patch.object(gl, "nvidia_egl_library", return_value=None), redirect_stderr(StringIO()):
+            try:
+                self.assertIs(gl.create_standalone_context(require=410), self.context)
+            finally:
+                self.env = dict(os.environ)
+            return original.call_args.kwargs
+
+    def test_only_three_words(self):
+        for word, means in (("", "auto"), (" GPU ", "gpu"), ("software", "software")):
+            with patch.dict(os.environ, ASHEN_RENDERER=word):
+                self.assertEqual(gl.wanted(), means)
+        with self.assertRaisesRegex(SystemExit, "auto, gpu or software"):
+            self.make(CARD, ASHEN_RENDERER="fast")
+
+    def test_auto_takes_what_comes(self):
+        for name in (CARD, SOFT):
+            self.assertEqual(self.make(name, ASHEN_RENDERER="auto"), {"require": 410, "backend": "egl"})
+            self.assertEqual(self.env, {"ASHEN_RENDERER": "auto"})
+
+    def test_software_on_a_machine_with_a_card(self):
+        """A number that was set counts cards, so it does not stand."""
+        for env in ({}, {"ASHEN_EGL_DEVICE": "5", "GALLIUM_DRIVER": "d3d12"}, {"ASHEN_WSL_GPU": "1"}):
+            with self.subTest(**env):
+                self.assertEqual(self.make(SOFT, wsl="1", index=1, ASHEN_RENDERER="software", **env)["device_index"], 1)
+                self.assertEqual((self.env["LIBGL_ALWAYS_SOFTWARE"], self.env["GALLIUM_DRIVER"]), ("1", "llvmpipe"))
+                self.asked.assert_not_called()
+        with self.assertRaisesRegex(gl.WrongDevice, "ASHEN_RENDERER=software, but OpenGL returned D3D12"):
+            self.make(CARD, ASHEN_RENDERER="software")
+        self.context.release.assert_called_once_with()
+
+    def test_gpu_never_goes_on_without_one(self):
+        self.make(CARD, ASHEN_RENDERER="gpu")
+        for env, advice in (({}, "/dev/dri"), ({"LIBGL_ALWAYS_SOFTWARE": "1"}, "Unset it"), ({"ASHEN_GL_BACKEND": "x11"}, "/dev/dri")):
+            with self.subTest(**env), self.assertRaisesRegex(gl.WrongDevice, f"ASHEN_RENDERER=gpu, but OpenGL offers only llvmpipe.*{advice}"):
+                self.make(SOFT, ASHEN_RENDERER="gpu", **env)
+            self.context.release.assert_called_once_with()
+
+    def test_gpu_asks_for_the_windows_gpu(self):
+        self.assertEqual(self.make(CARD, wsl="1", ASHEN_RENDERER="gpu")["device_index"], 1)
+        self.asked.assert_called_once()
+        with self.assertRaises(gl.WrongDevice):
+            self.make(SOFT, wsl="", ASHEN_RENDERER="gpu")
+        self.assertEqual(self.env["ASHEN_WSL_GPU"], "0")            # what is started from here does not ask again
+        self.make(CARD, wsl="1", ASHEN_RENDERER="gpu", GALLIUM_DRIVER="d3d12")
+        self.asked.assert_not_called()
+
+    def test_software_for_real(self):
+        code = f"import sys; sys.path.insert(0, {os.path.dirname(gl.__file__)!r}); import gl; print(gl.create_standalone_context(require=410).info['GL_RENDERER'])"
+        env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER", "ASHEN_EGL_DEVICE")}
+        drawn = subprocess.run([sys.executable, "-I", "-B", "-c", code], env={**env, "ASHEN_RENDERER": "software"}, capture_output=True, text=True, timeout=60)
+        self.assertRegex(drawn.stdout, "^llvmpipe ", drawn.stderr)
 
 
 class Windows(unittest.TestCase):

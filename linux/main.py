@@ -36,7 +36,11 @@ def doctor():
     status = core(["doctor"])
     import gl
     import moderngl
-    ctx = moderngl.create_standalone_context(require=410)
+    try:
+        ctx = moderngl.create_standalone_context(require=410)
+    except RuntimeError as exc:
+        print(exc, flush=True)
+        return 1
     hint = gl.nvidia_egl_hint(ctx.info["GL_RENDERER"])
     ctx.release()
     if hint:
