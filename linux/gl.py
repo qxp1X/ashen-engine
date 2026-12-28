@@ -21,6 +21,8 @@ Without that wish nothing is tried.
 On Google Colab and many GPU containers the NVIDIA EGL library is mounted but not
 registered with libglvnd, so EGL quietly falls back to llvmpipe. nvidia_egl_hint()
 spots that case and says how to register it (found by halthinks/ashen-engineX).
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: ASHEN_RENDERER and the Windows GPU under WSL2.
 """
 import ctypes
 import functools
@@ -169,6 +171,15 @@ def use_windows_gpu():
         return
     os.environ["ASHEN_WSL_GPU"] = "0"
     print(f"ASHEN_WSL_GPU=1 has no effect because {why}.", file=sys.stderr, flush=True)
+
+
+def windows_gpu_hint():
+    """How to draw on the Windows GPU, for whoever is under WSL2 and has not chosen between it and the CPU."""
+    if (wanted() != "auto" or not os.path.exists("/dev/dxg") or
+            any(os.environ.get(name) for name in ("ASHEN_WSL_GPU", "GALLIUM_DRIVER", "LIBGL_ALWAYS_SOFTWARE", "ASHEN_EGL_DEVICE", "ASHEN_GL_BACKEND"))):
+        return None
+    return ("Ashen draws on the CPU. To use the Windows graphics card, put ASHEN_WSL_GPU=1 before the command. "
+            "ASHEN_WSL_GPU=0 keeps the CPU without this line. See LINUX.md.")
 
 
 @functools.wraps(_original)

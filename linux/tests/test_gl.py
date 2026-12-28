@@ -1,4 +1,7 @@
-"""The OpenGL context settings in linux/gl.py."""
+"""The OpenGL context settings in linux/gl.py.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: tests of the choice of the device.
+"""
 from contextlib import redirect_stderr
 from io import StringIO
 import os
@@ -103,6 +106,25 @@ class Windows(unittest.TestCase):
                 self.assertEqual(self.contexts(f"0 460 {CARD}\n".encode(), **env), ({"require": 410, "backend": "egl"}, env))
                 self.asked.assert_not_called()
                 self.assertEqual(self.said, "")
+
+    def test_it_tells_who_has_not_chosen_how_to_use_the_card(self):
+        with patch.object(gl.os.path, "exists", side_effect=lambda path: path == "/dev/dxg"):
+            for env in ({}, {"ASHEN_RENDERER": "auto"}):
+                with patch.dict(os.environ, env, clear=True):
+                    self.assertIn("ASHEN_WSL_GPU=1", gl.windows_gpu_hint())
+            for env in ({"ASHEN_WSL_GPU": "0"}, {"ASHEN_WSL_GPU": "1"}, {"ASHEN_RENDERER": "software"}, {"ASHEN_RENDERER": "gpu"}, {"GALLIUM_DRIVER": "d3d12"},
+                        {"LIBGL_ALWAYS_SOFTWARE": "1"}, {"ASHEN_GL_BACKEND": "x11"}, {"ASHEN_EGL_DEVICE": "1"}):
+                with self.subTest(**env), patch.dict(os.environ, env, clear=True):
+                    self.assertIsNone(gl.windows_gpu_hint())
+        with patch.object(gl.os.path, "exists", return_value=False), patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(gl.windows_gpu_hint())
+
+    def test_only_commands_that_draw_tell_it(self):
+        import main
+        for command in ("photo", "full --fps 60", "agent render start", "agent film x", "agent serve", "shot a.py", "core render meridian", "script a.py", "doctor"):
+            self.assertTrue(main.draws(command.split()[0], command.split()[1:]), command)
+        for command in ("agent", "agent guide", "agent render start --dry-run", "full --help", "test", "compare a b", "encode takes/x", "flicker a.mp4"):
+            self.assertFalse(main.draws(command.split()[0], command.split()[1:]), command)
 
     def test_the_windows_gpu_draws(self):
         answer = f"a driver says this\n0 450 {SOFT}\n1 460 {CARD}\n".encode()

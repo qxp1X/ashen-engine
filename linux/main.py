@@ -1,4 +1,7 @@
-"""Isolated launcher for Linux checkouts. Run via ./run.sh (or linux/run.sh)."""
+"""Isolated launcher for Linux checkouts. Run via ./run.sh (or linux/run.sh).
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: flicker, the edit log and a line about the Windows GPU.
+"""
 import importlib.util
 from pathlib import Path
 import platform
@@ -12,6 +15,17 @@ CORE = ROOT / "Ashen Core"
 PACK = ROOT / "Ashen Bridge" / "Bridge"
 GALLERY = ROOT / "takes" / "gallery"
 TOOLS = ("setup", "doctor", "test", "agent", "shot", "core", "compare", "encode", "flicker", "script", "gallery")
+
+
+# What draws nothing says nothing about the device.
+QUIET = ("test", "compare", "encode", "flicker")
+DRAWS = ("preview", "board", "render", "film", "bring", "sculpt", "serve")
+
+
+def draws(command, rest):
+    """Whether a command may open the device, so that it matters which one it is."""
+    return (command not in QUIET and (command != "agent" or rest[:1] != [] and rest[0] in DRAWS)
+            and not {"--help", "-h", "--dry-run"} & {*rest})
 
 
 def prepare_gallery():
@@ -63,6 +77,8 @@ def main(args):
     sys.path.insert(0, str(LINUX))
     import gl
     gl.install()
+    if draws(command, rest) and (hint := gl.windows_gpu_hint()):
+        print(hint, file=sys.stderr, flush=True)
     # Bridge renders with the original, verified Core package. Everything else
     # uses the Linux port of the Mac renderer layered over the same Core modules.
     if command not in TOOLS:
