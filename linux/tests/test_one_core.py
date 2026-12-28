@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CORE = {f"mac/studio/{name}.py" for name in ("crew", "once", "machine", "threads")}
 # These wait for something while the work goes on: a film being written, a window, the network. None is there for speed.
 WAITING = {"mac/encode.py", "mac/ashen_core/ordered_v1.py", "mac/studio/live.py", "mac/studio/listen.py", "mac/studio/update.py",
-           "linux/lib/media.py", "gpu/video.py"}
+           "linux/lib/media.py", "linux/encode.py", "linux/bridge.py", "gpu/video.py"}
 # These start Python once more for something that goes on by itself: a film, a look for news, a shot asked for its length.
 ASIDE = {"mac/studio/film.py", "mac/studio/listen.py", "mac/studio/update.py"}
 POOLS = {"ThreadPoolExecutor", "ProcessPoolExecutor", "InterpreterPoolExecutor", "ThreadPool", "Pool", "Process", "Thread", "Timer",
