@@ -22,7 +22,7 @@ if [[ -f .ashen-next/.ashen-update ]]; then
 fi
 # Linux uses the headless OpenGL renderer in linux/. See LINUX.md.
 if [[ "$(uname -s)" == "Linux" ]]; then
-    exec ./linux/run.sh "$@"
+    exec bash linux/run.sh "$@"          # a ZIP from Windows lost the permission to execute it
 fi
 case "${1-}" in
     -h|--help|help)

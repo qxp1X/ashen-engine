@@ -38,6 +38,22 @@ def full_path():
     return shader({"GLSL_SURFACE": "// nothing"})
 
 
+class Launcher(unittest.TestCase):
+    def test_starts_without_execute_permission(self):
+        """A ZIP extracted on Windows loses it. bash run.sh still has to reach linux/run.sh."""
+        import shutil
+        import subprocess
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("run.sh", "linux/run.sh"):
+                copy = Path(folder) / name
+                copy.parent.mkdir(exist_ok=True)
+                shutil.copyfile(ROOT / name, copy)
+                copy.chmod(0o644)
+            done = subprocess.run(["bash", "run.sh", "help"], cwd=folder, capture_output=True, text=True, timeout=20)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertIn("Ashen for Linux", done.stdout)
+
+
 class Translation(unittest.TestCase):
     def test_metal_snippets(self):
         from studio.direct import metal_to_glsl
@@ -1038,6 +1054,16 @@ class Studio(unittest.TestCase):
         self.assertEqual(result["plan"]["internal"], [3840, 2160])
         self.assertEqual(result["plan"]["fps"], 60)
         self.assertEqual(result["plan"]["codec"], "h264")
+
+    def test_mcp_plans_come_without_a_picture(self):
+        import json
+        from studio import agent
+        from studio.opengl import OpenGLStudio
+        for name in ("ashen_preview", "ashen_board", "ashen_render"):
+            reply = agent.tool_result(name, {"scene": "start", "dry_run": True}, backend=OpenGLStudio())
+            self.assertFalse(reply["isError"], reply)
+            self.assertEqual([part["type"] for part in reply["content"]], ["text"])
+            self.assertTrue(json.loads(reply["content"][0]["text"])["dry_run"])
 
     def test_soundtrack_plan_and_local_only_clip_paths(self):
         from studio import agent
