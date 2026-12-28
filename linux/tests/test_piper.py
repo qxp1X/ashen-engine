@@ -222,7 +222,9 @@ class Piper(unittest.TestCase):
     def test_a_computer_with_piper_alone_offers_dialogue(self):
         """The programs are looked for when the engine starts."""
         self.install(JOE)
-        code = f"import sys; sys.path[:] = {sys.path!r}; from studio import sound, dialogue; print(sound.capabilities()['dialogue'], dialogue.ESPEAK)"
+        # The engine also tries this file outside PATH, so a computer that has eSpeak NG must look like one without it.
+        hide = "access = os.access; os.access = lambda path, *how, **more: str(path) != '/usr/bin/espeak-ng' and access(path, *how, **more)"
+        code = f"import os, sys; {hide}; sys.path[:] = {sys.path!r}; from studio import sound, dialogue; print(sound.capabilities()['dialogue'], dialogue.ESPEAK)"
         path = self.folder/"bin"
         path.mkdir()
         for home, able in ((self.home, "True"), (self.folder/"none", "False")):
