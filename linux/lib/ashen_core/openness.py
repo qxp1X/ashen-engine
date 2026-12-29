@@ -168,4 +168,6 @@ def _away(eye, skins, reach=.004):
                                  many(ct.c_int64, map(len, points)), many(ct.c_void_p, (c.ctypes.data for c in corners)),
                                  many(ct.c_int64, (len(c)//3 for c in corners)), ct.c_int64(len(skins)), _at(share),
                                  ct.c_int64(len(share)), ct.c_double(reach), _at(away))
+    if found < 0:
+        raise ValueError("An eye or the skin around it has a point that is not finite")
     return away if found else None

@@ -175,9 +175,9 @@ template <class F> void blocks(int64_t n, F f) {
 
 // How far each of some points is from the faces of some meshes, at most `reach`. Faces with a corner inside the box
 // (its low corner, then its high one) count, each as the points that `share` of its three corners give, `shares` of them.
-// Says whether there are any such points and leaves `away` alone when there are none. The nearest one is found in the
-// cells of a grid, the nearest cells first and only as far as one can still be nearer, which gives what a tree over
-// all of them would.
+// Says whether there are any such points and leaves `away` alone when there are none, or gives -1 when one of them or
+// of the eyes is not finite. The nearest one is found in the cells of a grid, the nearest cells first and only as far as
+// one can still be nearer, which gives what a tree over all of them would.
 extern "C" int ashen_near(const float *eye, int64_t eyes, const double *box, const float *const *points, const int64_t *count,
                           const uint32_t *const *corners, const int64_t *triangles, int64_t meshes, const double *share, int64_t shares,
                           double reach, float *away) {
@@ -213,6 +213,9 @@ extern "C" int ashen_near(const float *eye, int64_t eyes, const double *box, con
         });
     }
     if (near.empty()) return 0;
+    // The search for the size of a cell would never end.
+    for (const P &q : near) if (!std::isfinite(q.x+q.y+q.z)) return -1;
+    for (int64_t i = 0; i < 3*eyes; ++i) if (!std::isfinite(eye[i])) return -1;
     // Cells a quarter of the reach wide, over the box and one reach round it. Nothing farther out can be near enough.
     double low[3], wide = reach/4;
     int64_t dims[3];
