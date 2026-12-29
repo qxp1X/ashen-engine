@@ -51,6 +51,21 @@ class Limb:
         return d*np.float32(min(1, self.flat*1.2)), along
 
 
+# The share of a turn that each of n stretches takes. A body breathes and sways by the same turns in every pose that looks
+# back over the same moments, so each is worked out once. The key is the whole of what goes in, so no other turn can get it.
+_shares = {}
+
+
+def shared_out(turn, n):
+    turn = np.asarray(turn, float)
+    key = n, turn.shape, turn.tobytes()
+    if (got := _shares.get(key)) is None:
+        if len(_shares) >= 200_000: _shares.clear()       # about 60 MB
+        got = _shares[key] = Rotation.from_rotvec(Rotation.from_matrix(turn).as_rotvec()/n).as_matrix()
+        got.flags.writeable = False
+    return got
+
+
 class Skeleton:
     """Limbs and how they hang together. `height` is in the units of the limbs."""
 
@@ -88,7 +103,7 @@ class Skeleton:
         R, T = np.zeros((self.start[-1], 3, 3)), np.zeros((self.start[-1], 3)); left = {k: v if np.ndim(v) == 2 else rotate(*v).astype(float) for k, v in (pose or {}).items()}
         for i in self.order:
             l = self.limbs[i]; n = max(1, len(l.joints)-1); spread = left.pop(l.name+".*", None)
-            if spread is not None: spread = Rotation.from_rotvec(Rotation.from_matrix(spread).as_rotvec()/n).as_matrix()
+            if spread is not None: spread = shared_out(spread, n)
             r, t = (R[b], T[b]) if self.up[i] >= 0 and (b := self.start[self.up[i]]+self.grown[i]) >= 0 else (np.eye(3), np.zeros(3))
             for k in range(n):
                 q = left.pop(l.name+(f".{k}" if k else ""), None); q = spread if q is None else q if spread is None else spread @ q
