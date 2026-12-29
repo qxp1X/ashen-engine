@@ -1,5 +1,6 @@
 """Laying out a sculpture faster must give the same to the last bit."""
 from copy import copy
+from threading import Thread
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -76,6 +77,26 @@ class Lids(unittest.TestCase):
         scene, eye, (lid, cheek) = self.scene(4)
         lid.positions, cheek.positions = lid.positions+np.float32(1), cheek.positions+np.float32(1)
         self.assertFalse(hasattr(lidded(scene).objects[0].mesh, "open"))
+
+    def test_an_eye_without_an_end_is_refused_in_time(self):
+        """The search for the size of a cell once went on for ever here. Python cannot stop native code, so a thread waits for it."""
+        from ashen_core.openness import lidded
+        scene, eye, _ = self.scene(5)
+        eye[5, 0] = np.inf
+        said = []
+
+        def look():
+            try:
+                said.append(lidded(scene))
+            except Exception as exc:
+                said.append(exc)
+
+        thread = Thread(target=look, daemon=True)
+        thread.start()
+        thread.join(20)
+        self.assertFalse(thread.is_alive(), "still looking after 20 seconds")
+        self.assertIsInstance(said[0], ValueError)
+        self.assertRegex(str(said[0]), "not finite")
 
 
 class Openness(unittest.TestCase):
