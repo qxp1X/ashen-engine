@@ -166,7 +166,9 @@ class Skeleton:
         """How far whatever hangs loose lags behind each bone, for short, middling and long things, and the air each bone feels.
         A thing swings on its bone like a weight on a spring, and only a change of pace shows. `wind` blows in the figure's own
         frame, in metres a second. `carry` tells where a scene that moves the figure has it at any time, as a turn and a place."""
-        carry = carry if carry and carry.moves else None; key = json.dumps([do, pose, life]), heading, carry; seen = self.__dict__.setdefault("_seen", {}).setdefault(key, {}); n = int(np.floor(t*60)); f = t*60-n
+        carry = carry if carry and carry.moves else None; key = json.dumps([do, pose, life]), heading, carry; every = self.__dict__.setdefault("_seen", {}); seen = every[key] = every.pop(key, {})
+        while len(every) > 64: every.pop(next(iter(every)), None)      # a pose that changes every moment never comes back, and its moments are not kept
+        n = int(np.floor(t*60)); f = t*60-n
         w = np.c_[SWINGS*f, np.zeros(3)]+np.c_[np.zeros(3), SWINGS*(1-f)]; v = np.r_[DRAG*f, 0]+np.r_[0, DRAG*(1-f)]      # the newest sample comes first, and gains as t nears it
 
         def placed(k):
