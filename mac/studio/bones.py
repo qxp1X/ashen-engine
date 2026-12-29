@@ -60,7 +60,7 @@ def shared_out(turn, n):
     turn = np.asarray(turn, float)
     key = n, turn.shape, turn.tobytes()
     if (got := _shares.get(key)) is None:
-        if len(_shares) >= 200_000: _shares.clear()       # about 60 MB
+        if len(_shares) >= 40_000: _shares.clear()        # about 65 MB
         got = _shares[key] = Rotation.from_rotvec(Rotation.from_matrix(turn).as_rotvec()/n).as_matrix()
         got.flags.writeable = False
     return got
@@ -167,7 +167,8 @@ class Skeleton:
         A thing swings on its bone like a weight on a spring, and only a change of pace shows. `wind` blows in the figure's own
         frame, in metres a second. `carry` tells where a scene that moves the figure has it at any time, as a turn and a place."""
         carry = carry if carry and carry.moves else None; key = json.dumps([do, pose, life]), heading, carry; every = self.__dict__.setdefault("_seen", {}); seen = every[key] = every.pop(key, {})
-        while len(every) > 64: every.pop(next(iter(every)), None)      # a pose that changes every moment never comes back, and its moments are not kept
+        asked = self.__dict__.setdefault("_asked", {}); asked[key] = t; times = self.__dict__.get("_times", (t,)); self._times = times = times if times[-1] == t else (times[-1], t)
+        while len(every) > 64 and asked.get(old := next(iter(every))) not in times: every.pop(old, None); asked.pop(old, None)      # a pose that changes every moment never comes back. All that share these bones now or a moment ago stay, however many they are
         n = int(np.floor(t*60)); f = t*60-n
         w = np.c_[SWINGS*f, np.zeros(3)]+np.c_[np.zeros(3), SWINGS*(1-f)]; v = np.r_[DRAG*f, 0]+np.r_[0, DRAG*(1-f)]      # the newest sample comes first, and gains as t nears it
 
