@@ -322,10 +322,11 @@ def bent(own, seen, f, usual, P, R, arm, way):
 
 def in_front(own, seen, parts, H):
     """Put each hand that lies on the body, and each that an arm runs past, where its colour shows it, which the outline cannot. Says which were found and which nobody can tell."""
-    found, lost = [], []
+    found, lost = [], []; lies = [n for n in ARMED if min(cover_at(parts[o]["points"], parts[n]["points"][-1][:2]) for o in ("body", "head", "right_leg", "left_leg")) < 0]
+    if len(lies) == 2: return found, lies                             # either hand may be either arm's
     for n in ARMED:
         c = parts[n]["points"]; elbow = np.array(c[1][:2]); reach = np.hypot(*(elbow-c[0][:2]))
-        if min(cover_at(parts[o]["points"], c[-1][:2]) for o in ("body", "head", "right_leg", "left_leg")) > 0 and strayed(seen, parts)[n] < 1: continue
+        if n not in lies and strayed(seen, parts)[n] < 1: continue
         near = [q for q in palms(own, seen, parts, H, n) if .3*reach < np.hypot(*(q.mean(0)-elbow)) < 1.6*reach and np.hypot(*(q.mean(0)-c[-1][:2])) < .16*H]
         if len(near) != 1: lost.append(n); continue                    # none, or one hand as good as the other
         p = near[0]; way = (p.mean(0)-elbow)/np.hypot(*(p.mean(0)-elbow)); c[2][:2], c[3][:2] = (elbow+way*np.quantile((p-elbow) @ way, (.15, .7))[:, None]).tolist(); found.append(n)

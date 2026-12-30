@@ -54,12 +54,14 @@ def drawn(right=OUT, left=OUT, coat=BLUE, sleeve=None, hand=BROWN, ears=False, t
     for s in (-1, 1):
         line([(100+10*s, 150), (100+13*s, 180), (100+15*s, 202)], coat, 40)
         line([(100+15*s, 202)], BROWN, 40)
-    arm(right, -1)
+    if right is not BELLY:
+        arm(right, -1)
     if left is not BELLY:
         arm(left, 1)
     d.rounded_rectangle([*at([(77, 70)])[0], *at([(123, 160)])[0]], 30, coat)
-    if left is BELLY:
-        arm(left, 1)
+    for side, way in ((-1, right), (1, left)):
+        if way is BELLY:
+            arm(way, side)
     d.ellipse([*at([(77, 22)])[0], *at([(123, 75)])[0]], SKIN)
     for what, points, colour, *wide in more:
         if what == "line":
@@ -194,6 +196,9 @@ class FiguresFromAPicture(unittest.TestCase):
                 found = self.draft(drawn(left=BELLY, sleeve=sleeve, hand=SKIN))
                 self.assertLess(off(found["parts"]["left_arm"]["points"], 102, 125), 2)
                 self.assertNotIn("unsure", found)
+
+    def test_of_two_hands_on_the_body_nobody_says_whose_is_which(self):
+        self.assertEqual(self.draft(drawn(left=BELLY, right=BELLY, sleeve=GREEN, hand=SKIN)).get("unsure"), ["right_arm", "left_arm"])
 
     def test_an_arm_does_not_go_on_into_a_bag(self):
         found = self.draft(drawn(more=HATS_AND_BAGS["bag"]))["parts"]
