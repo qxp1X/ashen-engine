@@ -15,6 +15,12 @@ I = np.eye(3)
 # What can keep time: how many beats one round of a move takes, how many seconds that is by itself and when in it the first beat falls.
 TIMES = {"dance": (2, 1., .25), "sway": (4, 2*np.pi/2.2, np.pi/4.4), "nod": (2, 2*np.pi/5.2, np.pi/5.2), "hop": (2, .95, .72*.95), "cheer": (2, 2*np.pi/7.5, np.pi/7.5), "skate": (4, 1.7, 0.)}
 SPEED = MOVE["anyOf"][1]["properties"]["speed"]
+CLOSE = 1/23              # seconds between poses that are samples of one motion. Poses at 24 or 23.976 a second are, also where their times were rounded.
+
+
+def steady():
+    """Whether somebody asked for poses given close together to be passed through evenly. Only ASHEN_STEADY_BLEND=1 does."""
+    return os.environ.get("ASHEN_STEADY_BLEND") == "1"
 
 
 def part(R, w):
@@ -263,9 +269,9 @@ class Mover:
         """Between two poses. The eyes and head go first, then the trunk, and an arm unrolls from its shoulder to its fingers. Feet
         that go somewhere else step there, one after the other, and the legs follow."""
         s = self.f; late = {"eye": 0, "head": 0, "neck": .03, "body": .06, "shoulder": .08, "arm": .10, "finger": .24}; ends = [(q, g, f, *s.turns(q)) for q, g, f in (one, two)]; turn = {}
-        # Poses less than a frame of film apart are samples of one motion: with ASHEN_STEADY_BLEND=1 go straight from one to the
-        # next. Easing between them would stop every bone at every pose, a hundred times a second.
-        even = gap is not None and gap < 1/24 and bool(os.environ.get("ASHEN_STEADY_BLEND"))
+        # Poses no more than a frame of film apart are samples of one motion: with ASHEN_STEADY_BLEND=1 go straight from one to
+        # the next. Easing between them would stop every bone at every pose, a hundred times a second.
+        calm = steady(); even = calm and gap is not None and gap < CLOSE
         def share(kind, more=0.): d = min(.26, late.get(kind, .1)+more); return float(u) if even else float(ease(d, d+.74, u))
         for k in {**one[0], **two[0]}:
             name, _, n = k.partition("."); A, B = one[0].get(k, I), two[0].get(k, I); A, B = (m if np.ndim(m) == 2 else rotate(*m).astype(float) for m in (A, B)); w = share(self.kinds.get(name, "body"), .07*int(n) if n.isdigit() and name in self.arms else 0); turn[k] = A @ part(A.T @ B, w)
@@ -278,7 +284,7 @@ class Mover:
             far = np.linalg.norm(there[1][1]-there[0][1]); turned = np.degrees(np.arccos(np.clip((np.trace(there[0][3][-1].T @ there[1][3][-1])-1)/2, -1, 1))); v = float(u) if even else float(ease(.04+.30*(n % 2), .66+.30*(n % 2), u)); step = min(.16*self.long, .30*far+.0012*self.long*turned)*np.sin(np.pi*v) if not even and (far > .02*self.long or turned > 8) else 0.
             feet.append((leg, R[b], R[b] @ leg.joints[0]+T[b], there[0][1]+(there[1][1]-there[0][1])*v+UP*step, v, there))
         room = [q[2]+np.sqrt(max(self.reaches[leg.name]**2-np.sum((hip+body-q)[:2]**2), (.3*leg.reach[0])**2))-hip[2] for leg, _, hip, q, *_ in feet]; k = .004*self.long; slack = .5*(1-np.cos(2*np.pi*u)); body = body.copy(); low = body[2]-k*np.logaddexp(0, min(500., (body[2]-min(room))/k))
-        if os.environ.get("ASHEN_STEADY_BLEND"):
+        if calm:
             # Each of the two poses already stands as low as its own legs need. Come down only for what lies between them, so
             # that nothing comes and goes at every pose: poses a few milliseconds apart would shake the body otherwise.
             over = lambda hip, ankle, leg: hip[2]-ankle[2]-np.sqrt(max(self.reaches[leg.name]**2-np.sum((hip-ankle)[:2]**2), (.3*leg.reach[0])**2))

@@ -132,7 +132,7 @@ def source(take, movie, at, *, point=None, receipt=None, local=True, scene=None,
         code = {str(Path(c.file).resolve()): c for c in ours(*(take/Path(s).expanduser() for s in scenes if isinstance(s, str) and s.lower().endswith(".py")))}
         drawing = read(take/"pieces"/"now.json") if movie is None else {}
         final, done = (drawing["final"], drawing) if drawing else recorded(take, Path(movie))
-        with live.looking(): film = Film(take, final=final, local=local, doc=doc)
+        with live.looking(): film = Film(take, final=final, local=local, doc=doc, calm=bool(done.get("steady_blend")))
         k = min(film.frames-1, max(0, round(at*film.fps)))
         if point is not None:
             k = min(film.frames-1, int((at+.0005)*film.fps))

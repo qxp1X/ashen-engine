@@ -31,6 +31,7 @@ from . import listen, live, sound
 from .crew import each, flow
 from .effects import LENGTHS
 from .machine import Machine, film as turn
+from .moves import steady
 from .once import stamp
 from .quality import CODECS, OPTIONS, PRESETS, resolve
 from .reel import Home, Reel, agreed, glance, lettered, mark, marks, script, stands, unchanged
@@ -242,8 +243,9 @@ def by_name(doc, change):
 class Film:
     """film.json, checked and laid out in frames."""
 
-    def __init__(self, folder, final=False, local=True, doc=None):
+    def __init__(self, folder, final=False, local=True, doc=None, calm=None):
         self.folder, self.final, self.local, self.uses = Path(folder), final, local, []
+        self.calm = steady() if calm is None else calm              # who asks about a film that is there says how that was drawn
         doc = self.doc = said(self.folder/"film.json") if doc is None else doc
         validate(doc, FILM, "film")
         self.fps = doc.get("fps", 60) if final else min(30, doc.get("fps", 60)) if doc.get("fps", 60) not in (50, 25) else 25
@@ -435,6 +437,7 @@ class Film:
         if not final: draw["draft"] = True
         if "subframes" not in one["look"]: draw["auto"] = True
         if free and look["quality"] == "film": draw["free"] = True
+        if one["kind"] != "movie" and self.calm: draw["steady_blend"] = True         # it moves people differently, so what was drawn without it is another picture
         return draw
 
     def check(self):
@@ -768,7 +771,7 @@ def lead(folder, final, local, run):
         shutil.rmtree(work/WORK, ignore_errors=True)              # from a film that was stopped
         (work/WORK).mkdir()
         film = Film(folder, final, local, json.load(sys.stdin))
-        state["film"] = plan_key(film)
+        state.update(film=plan_key(film), **({"steady_blend": True} if film.calm else {}))
         write(work/"now.json", state)
         film.check()
         pieces = film.pieces()
@@ -808,6 +811,7 @@ def lead(folder, final, local, run):
         state.update(doing="joining", left=0)
         write(work/"now.json", state)
         result = finish(film, pieces, state, cues, plan)
+        if film.calm: result["steady_blend"] = True
         write(note, dict(result, machine=machine.told(), run=run, film=state["film"], drew=len(todo), pieces=len(pieces), took=round(time.time()-state["began"], 1),
                          made=[p.key for p in pieces]))
         keep = {p.key for p in pieces} | set(read(work/("draft.json" if final else "final.json")).get("made", []))
@@ -1189,7 +1193,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     fine = set(film.doc.get("fine", []))
     found = [f for f in done["found"] if f["id"] not in fine]
     here = {k: str(folder/Path(done[k]).name) for k in ("movie", "share", "phone", "look") if k in done}      # also when the folder was moved since
-    answer.update(here, **{k: done[k] for k in ("sound", "speech", *(() if fresh else ("machine",))) if k in done},
+    answer.update(here, **{k: done[k] for k in ("sound", "speech", "steady_blend", *(() if fresh else ("machine",))) if k in done},
                   drew="nothing, since nothing changed" if fresh else f"{done['drew']} of {done['pieces']} pieces in {done['took']} s")
     if found:
         answer["found"] = found[:12]
