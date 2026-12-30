@@ -68,6 +68,8 @@ Send only the parts that change. Keep `body`. `null` removes another part, and a
 | A plain back | Give the part `"back":"#654321"`. |
 | Backdrop that was taken for the figure | `{"background": [[545, 530]]}` |
 
+On one coloured picture of a person, two pointed ears and a tail get their names by themselves: `left_ear`, `right_ear` and `tail`. Anything else that sticks out stays `extra_1` and so on. When an arm fits in more than one place, as with a hand in front of clothes of its own colour, `unsure` names it in the first answer. Look at those joints first.
+
 Use `--kind person`, `animal` or `thing` when the first guess is wrong. Changing kind starts the joints over. `--height` sets the size in metres, by default 1.7, 0.7 or 0.5 respectively. `right_arm` is the arm on the left side of the picture when the figure faces you.
 
 ## Use it in a scene

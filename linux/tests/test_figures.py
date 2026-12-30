@@ -1,4 +1,5 @@
 """One picture becomes a figure that walks on Linux, with nothing but this computer's processor and its OpenGL."""
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -20,6 +21,68 @@ def doll():
     d.ellipse([77, 22, 123, 75], (230, 180, 150))
     d.pieslice([76, 20, 124, 70], 180, 360, (200, 30, 30))
     return im
+
+
+BLUE, SKIN, BROWN, RED, FUR, GREEN = (40, 70, 160), (230, 180, 150), (60, 40, 30), (200, 30, 30), (180, 120, 60), (50, 130, 70)
+OUT, DOWN, UP, BELLY = ((15, 89), (31, 104), (44, 112)), ((17, 89), (29, 115), (31, 140)), ((15, 89), (40, 86), (42, 56)), ((15, 89), (26, 112), (2, 125))      # from the middle
+
+
+def drawn(right=OUT, left=OUT, coat=BLUE, sleeve=None, hand=BROWN, ears=False, tail=None, more=()):
+    """Somebody like the doll in twice its size, who may have ears and a tail and hold the left arm in front. `more` draws on top: (what, places, colour, how wide)."""
+    im = Image.new("RGB", (460, 500), (225, 222, 210))
+    d = ImageDraw.Draw(im)
+    at = lambda points: [(2*x+30, 2*y+30) for x, y in points]
+
+    def line(points, colour, wide):
+        d.line(at(points), colour, wide, joint="curve")
+        for x, y in at(points):
+            d.ellipse([x-wide/2, y-wide/2, x+wide/2, y+wide/2], colour)
+
+    def arm(points, side):
+        points = [(100+side*x, y) for x, y in points]
+        line(points, sleeve or coat, 30)
+        line(points[-1:], hand, 36)
+
+    for n, (x, y) in enumerate(tail or ()):
+        if n:
+            for u in np.linspace(0, 1, 12):
+                a, b = tail[n-1]
+                line([(a+(x-a)*u, b+(y-b)*u)], coat, round(36*(1-.75*(n-1+u)/(len(tail)-1))))
+    if ears:
+        for s in (-1, 1):
+            d.polygon(at([(100+20*s, 42), (100+4*s, 26), (100+20*s, 4)]), coat)
+    for s in (-1, 1):
+        line([(100+10*s, 150), (100+13*s, 180), (100+15*s, 202)], coat, 40)
+        line([(100+15*s, 202)], BROWN, 40)
+    arm(right, -1)
+    if left is not BELLY:
+        arm(left, 1)
+    d.rounded_rectangle([*at([(77, 70)])[0], *at([(123, 160)])[0]], 30, coat)
+    if left is BELLY:
+        arm(left, 1)
+    d.ellipse([*at([(77, 22)])[0], *at([(123, 75)])[0]], SKIN)
+    for what, points, colour, *wide in more:
+        if what == "line":
+            line(points, colour, *wide)
+        else:
+            getattr(d, what)([v for p in at(points) for v in p], colour)
+    return im
+
+
+CURLED = [(108, 152), (140, 160), (170, 140), (172, 100), (160, 75)]
+HATS_AND_BAGS = {"brim": [("line", [(68, 36), (132, 36)], BROWN, 12), ("rectangle", [(80, 8), (120, 37)], BROWN)],
+                 "cone": [("polygon", [(80, 34), (120, 34), (100, -8)], RED)],
+                 "bag": [("rectangle", [(122, 130), (150, 165)], RED)],
+                 "long bag": [("rectangle", [(120, 125), (138, 180)], RED)],
+                 "sword": [("line", [(125, 140), (160, 190)], (150, 150, 155), 10)],
+                 "bunches": [("line", [(100+s*x, y) for x, y in ((22, 45), (34, 55), (36, 74))], (90, 50, 20), 22) for s in (-1, 1)]}
+
+
+def off(points, x, y):
+    """How far the end of an arm is from a place of the drawing, in % of its height."""
+    (a, b), (c, e) = points[-2:]
+    x, y = 2*x+30, 2*y+30
+    return min(np.hypot(a+(c-a)*u-x, b+(e-b)*u-y) for u in np.linspace(0, 1, 20))/3.8
 
 
 JOINTS = {"body": [[100, 150], [100, 115], [100, 82]], "head": [[100, 72], [100, 47]],
@@ -98,6 +161,64 @@ class FiguresFromAPicture(unittest.TestCase):
         for name, near in (("head", (100, 47)), ("right_arm", (56, 112)), ("left_arm", (144, 112)), ("right_leg", (85, 202)), ("left_leg", (115, 202))):
             with self.subTest(name):
                 self.assertLess(np.hypot(*(parts[name]-near).T).min(), 14)
+
+    def draft(self, im):
+        from studio import figures
+        return figures.draft(np.asarray(im.convert("RGBA"), float)/255, None)
+
+    def test_ears_and_a_tail_get_their_names(self):
+        for s, arms in ((1, dict(left=DOWN, right=UP)), (-1, dict(left=UP, right=DOWN))):
+            found = self.draft(drawn(ears=True, tail=[(100+s*(x-100), y) for x, y in CURLED], coat=FUR, **arms))["parts"]
+            with self.subTest(s):
+                self.assertFalse([n for n in found if n.startswith("extra")])
+                for name, side in (("right_ear", -1), ("left_ear", 1)):
+                    ear = found[name]
+                    self.assertEqual(ear["on"], "head")
+                    self.assertLess(np.hypot(*np.subtract(ear["points"][-1], (2*(100+20*side)+30, 2*4+30))), 16)
+                    self.assertGreater(ear["points"][0][1], ear["points"][-1][1]+20)
+                tail = found["tail"]
+                self.assertEqual((tail["on"], tail["behind"]), ("body", True))
+                self.assertLess(np.hypot(*np.subtract(tail["points"][0], (2*(100+8*s)+30, 2*152+30))), 40)
+                self.assertLess(np.hypot(*np.subtract(tail["points"][-1], (2*(100+60*s)+30, 2*75+30))), 30)
+                # The arm beside the tail is not drawn into it.
+                self.assertLess(off(found["left_arm" if s > 0 else "right_arm"]["points"], 100+31*s, 140), 4)
+
+    def test_hats_bags_and_bunches_are_no_ears_and_no_tail(self):
+        for name, more in HATS_AND_BAGS.items():
+            with self.subTest(name):
+                self.assertFalse({"left_ear", "right_ear", "tail"} & set(self.draft(drawn(more=more))["parts"]))
+
+    def test_a_hand_in_front_of_the_body_is_found_by_its_colour(self):
+        for sleeve in (GREEN, BLUE):
+            with self.subTest(sleeve):
+                found = self.draft(drawn(left=BELLY, sleeve=sleeve, hand=SKIN))
+                self.assertLess(off(found["parts"]["left_arm"]["points"], 102, 125), 2)
+                self.assertNotIn("unsure", found)
+
+    def test_an_arm_does_not_go_on_into_a_bag(self):
+        found = self.draft(drawn(more=HATS_AND_BAGS["bag"]))["parts"]
+        self.assertLess(off(found["left_arm"]["points"], 144, 112), 4)
+
+    def test_what_the_draft_is_not_sure_of_is_said_and_not_kept(self):
+        sure = self.bring(self.picture("plain.png", drawn(left=DOWN, right=DOWN)), kind="person")
+        self.assertNotIn("unsure", sure)
+        self.assertNotIn("not sure", sure["do"])
+        hidden = self.bring(self.picture("hidden.png", drawn(left=BELLY, hand=BLUE)), kind="person")
+        self.assertEqual(hidden["step"], "1 of 3: check the joints")
+        self.assertIn("left_arm", hidden["unsure"])
+        self.assertRegex(hidden["do"], "not sure of .*left_arm")
+        kept = json.loads((self.folder/"figures/hidden/reading.json").read_text())
+        self.assertEqual(set(kept), {"kind", "height", "parts"})
+        self.assertFalse(self.bring("hidden").get("unsure"))
+
+    def test_an_outline_without_colours_is_read_by_its_shape_alone(self):
+        from studio import figures
+        im = np.asarray(drawn(ears=True, tail=CURLED, left=DOWN), int)
+        own = (np.abs(im-(225, 222, 210)).sum(2) > 60).astype(float)
+        with patch.object(figures, "weighed", side_effect=AssertionError("no colours to weigh")):
+            found = figures.draft(np.dstack((np.zeros(im.shape), own)), "person")
+        self.assertFalse({"left_ear", "right_ear", "tail"} & set(found["parts"]))
+        self.assertNotIn("unsure", found)
 
     def test_a_plain_backdrop_shows_all_of_the_figure_and_no_more(self):
         """The head has other colours than the body, and the backdrop shows between the legs. A shadow on the floor is no limb."""
