@@ -672,6 +672,8 @@ def gathered(parts, arrays):
 
 # ---- a model ready to draw ----------------------------------------------------------------
 class Model:
+    frame = None                                            # the limbs Ashen found in a model that came without bones
+
     def __init__(self, meta, arrays, paints, place=None):
         self.meta, self.arrays = meta, arrays
         for a in arrays.values():
@@ -711,7 +713,6 @@ class Model:
                     n.setflags(write=False)
                 self.meshes[key] = Solid(p, n, w, c, paints[q["paint"]], arrays.get(f"{key[0]}.uv"))
         self.triangles = sum(len(self.solids[q["mesh"]][3])//3 for q in self.parts)
-        self.frame = None                                   # the limbs Ashen found in a model that came without bones
         if meta.get("rig", {}).get("limbs"):
             from .limbs import Strung
             self.frame = Strung(meta["rig"])
