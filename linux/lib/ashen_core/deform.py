@@ -7,7 +7,23 @@ import ctypes as ct
 
 import numpy as np
 
-from studio.flatten import LIMIT, filled
+from studio.flatten import LIMIT, filled, once_for
+
+
+def _print(array):
+    """A short print of the bytes of an array."""
+    from studio.clay import _at, _native
+    library = _native()
+    library.ashen_print.restype = ct.c_uint64
+    return library.ashen_print(_at(array), ct.c_int64(array.nbytes))
+
+
+def _sideless(normals):
+    """A print of which points have no side."""
+    from studio.clay import _at, _native
+    library = _native()
+    library.ashen_sideless.restype = ct.c_uint64
+    return library.ashen_sideless(_at(normals), ct.c_int64(len(normals)))
 
 
 def _cofactors(linear):
@@ -194,14 +210,11 @@ class Spread:
         """What tells this way of sharing apart, the first corner of each row of a mesh, the points these are and how many
         rows there are. That stays as long as the corners do and the same points lack a side, so it is worked out again only
         when one of them changes."""
-        from studio.clay import _at, _native
         normals, corners = np.ascontiguousarray(mesh.normals, "f4"), np.ascontiguousarray(mesh.corners, "u4")
         if len(corners) != each:
             raise ValueError("Every copy needs the same corners")
-        library, kind = _native(), int(getattr(mesh, "alive", 0))
-        library.ashen_print.restype = library.ashen_sideless.restype = ct.c_uint64
-        key = (len(normals), each, kind, library.ashen_print(_at(corners), ct.c_int64(corners.nbytes)),
-               None if kind == 11 else library.ashen_sideless(_at(normals), ct.c_int64(len(normals))))
+        kind = int(getattr(mesh, "alive", 0))
+        key = (len(normals), each, kind, once_for(corners, _print), None if kind == 11 else once_for(normals, _sideless))
         met = self.met.get(key) or self.met_before.get(key)
         if met is None:
             first, rows = self._share(mesh, np.empty(each, "u4"))

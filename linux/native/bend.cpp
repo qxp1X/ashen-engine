@@ -182,7 +182,13 @@ extern "C" int ashen_near(const float *eye, int64_t eyes, const double *box, con
                           const uint32_t *const *corners, const int64_t *triangles, int64_t meshes, const double *share, int64_t shares,
                           double reach, float *away) {
     struct P { double x, y, z; };
-    std::vector<P> near;
+    // Kept from call to call, for taking millions of points as new memory costs more than filling them.
+    // The lambdas below run on other threads, so they get to them through these references of the caller's.
+    static thread_local std::vector<P> kept_near, kept_sorted;
+    static thread_local std::vector<int64_t> kept_of;
+    std::vector<P> &near = kept_near, &sorted = kept_sorted;
+    std::vector<int64_t> &of = kept_of;
+    near.clear();
     for (int64_t m = 0; m < meshes; ++m) {
         const float *p = points[m];
         const uint32_t *c = corners[m];
@@ -240,15 +246,16 @@ extern "C" int ashen_near(const float *eye, int64_t eyes, const double *box, con
         }
         return in;
     };
-    std::vector<int64_t> of(near.size(), -1), first(size_t(dims[0]*dims[1]*dims[2])+1, 0);
-    for (size_t i = 0; i < near.size(); ++i) {
+    of.resize(near.size());
+    std::vector<int64_t> first(size_t(dims[0]*dims[1]*dims[2])+1, 0);
+    blocks(int64_t(near.size()), [&](int64_t i) {
         int64_t at[3];
-        if (!cell(near[i], at) || at[0] < 0 || at[1] < 0 || at[2] < 0 || at[0] >= dims[0] || at[1] >= dims[1] || at[2] >= dims[2]) continue;
-        of[i] = (at[0]*dims[1]+at[1])*dims[2]+at[2];
-        ++first[size_t(of[i])+1];
-    }
+        of[size_t(i)] = !cell(near[size_t(i)], at) || at[0] < 0 || at[1] < 0 || at[2] < 0 || at[0] >= dims[0] || at[1] >= dims[1] || at[2] >= dims[2]
+            ? -1 : (at[0]*dims[1]+at[1])*dims[2]+at[2];
+    });
+    for (const int64_t c : of) if (c >= 0) ++first[size_t(c)+1];
     for (size_t k = 1; k < first.size(); ++k) first[k] += first[k-1];
-    std::vector<P> sorted(size_t(first.back()));
+    sorted.resize(size_t(first.back()));
     std::vector<int64_t> next(first.begin(), first.end()-1);
     for (size_t i = 0; i < near.size(); ++i) if (of[i] >= 0) sorted[size_t(next[size_t(of[i])]++)] = near[i];
     // The cells around one, from the nearest, with how near anything in them can be to a point of the middle one.

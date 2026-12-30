@@ -8,6 +8,7 @@ another.
 Modified 2026-12-28 by qxp1X, unofficial Linux work: corners that share a vertex are packed once, with the same rows.
 """
 from copy import copy
+import weakref
 
 import numpy as np
 
@@ -121,6 +122,38 @@ def _plant(surface):
         out[use, :3] *= tint
         out[use, 3:5] = rough, metal
     return out
+
+
+_once = {}          # (what was worked out, id of the array) -> the array, weakly, and the answer
+
+
+def _fixed(array):
+    """Whether nobody can write to an array, neither itself nor through what it is a view of, down to the bytes, such as
+    those of a kept file mapped to be read."""
+    while isinstance(array, np.ndarray):
+        if array.flags.writeable:
+            return False
+        array = array.base
+    if array is None:
+        return True
+    try:
+        return memoryview(array).readonly
+    except TypeError:
+        return False
+
+
+def once_for(array, work):
+    """work(array), worked out once for an array nobody can write to, as those of the parts of a sculpture at rest are from
+    pose to pose. Other arrays are read every time. The engine repaints colours in such a part by opening it for a moment,
+    so work must not read the colours of a surface."""
+    key = work, id(array)
+    found = _once.get(key)
+    if found is not None and found[0]() is array:
+        return found[1]
+    made = work(array)
+    if _fixed(array):
+        _once[key] = weakref.ref(array, lambda _: _once.pop(key, None)), made
+    return made
 
 
 def plain_finish(mat):

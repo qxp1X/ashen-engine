@@ -34,7 +34,7 @@ import numpy as np
 from PIL import Image
 
 from gl import create_standalone_context, describe
-from studio.flatten import BATCH, LIMIT, flatten, mirror, visible_ranges
+from studio.flatten import BATCH, LIMIT, flatten, mirror, once_for, visible_ranges
 from studio.matter import mirrors
 from studio.threads import together
 from .scene import Camera, Scene, unit, vector, view_matrix
@@ -667,6 +667,16 @@ def _framebuffer_samples(ctx, target):
     target.use()
     get(0x80A9, ctypes.byref(count))  # GL_SAMPLES
     return max(1, count.value)
+
+
+def _baked(surface):
+    """Whether a material made the surface. Only column 5 is read, which nothing repaints."""
+    return bool(np.any(surface[:,5] < -32))
+
+
+def _streaked(surface):
+    """Whether hair has streaks of its own."""
+    return bool((surface[:,5] < -11.42).any())
 
 
 class Renderer:
@@ -1391,11 +1401,11 @@ class Renderer:
         items = [(item, getattr(item, "count", 1)) for item in moving]
         streets = bool(fixed) or any(getattr(item.mesh, "alive", 0) == 20 for item in moving)
         made = [bool(getattr(o.material,"matter",0)) or (hasattr(o.mesh,"surface") and not hasattr(o.mesh,"damp")
-                and not hasattr(o,"drawn") and np.any(o.mesh.surface[:,5]<-32)) for o in moving]
+                and not hasattr(o,"drawn") and once_for(o.mesh.surface, _baked)) for o in moving]
         matter = any(made)
         plants = any(hasattr(item,"drawn") for item in moving)
         nat = len(getattr(scene,"atmosphere",())) > 11 and float(scene.atmosphere[10,2]) > 0
-        combed = any(alive(o.mesh) == 3 and (o.mesh.surface[:,5] < -11.42).any() for o in moving)     # hair with streaks of its own
+        combed = any(alive(o.mesh) == 3 and once_for(o.mesh.surface, _streaked) for o in moving)     # hair with streaks of its own
         local, data = self._local or streets or plants or matter or combed, self._data or streets or matter or plants or nat
         # A picture that is half clear draws lots by the number of the triangle, counted in rows.
         share = self._share and not any(getattr(getattr(o.mesh, "paint", None), "veil", 0) for o in moving)

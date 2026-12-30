@@ -72,6 +72,28 @@ class Lids(unittest.TestCase):
             got = lidded(SimpleNamespace(objects=[item(eyes), item(skin)])).objects[0].mesh.open[1]
             self.assertEqual(got.tobytes(), by_tree(eye, (skin,)).tobytes())
 
+    def test_what_is_kept_from_one_search_does_not_reach_the_next(self):
+        """The search keeps its memory for the next one. More or fewer points than before, or another thread, give what a
+        tree gives."""
+        from concurrent.futures import ThreadPoolExecutor
+        from ashen_core.openness import lidded
+
+        def searched(size):
+            rng = np.random.default_rng(size)
+            skin = sheet(0, .02, size, 9, rng, .0005)
+            eye = np.c_[rng.uniform(-.015, .015, (size*20, 2)), rng.uniform(-.006, .006, size*20)].astype("f4")
+            item = lambda mesh: SimpleNamespace(mesh=mesh, transform=np.eye(3), position=np.zeros(3))
+            eyes = SimpleNamespace(positions=eye, corners=np.arange(3, dtype="u4"), alive=10)
+            got = lidded(SimpleNamespace(objects=[item(eyes), item(skin)])).objects[0].mesh.open[1]
+            return got.tobytes(), by_tree(eye, (skin,)).tobytes()
+
+        sizes = (200, 30, 120, 8, 250)
+        for size in sizes:
+            self.assertEqual(*searched(size), size)
+        with ThreadPoolExecutor(3) as threads:
+            for size, (got, expected) in zip(sizes*2, threads.map(searched, sizes*2)):
+                self.assertEqual(got, expected, size)
+
     def test_an_eye_with_no_skin_nearby_is_left_as_it_is(self):
         from ashen_core.openness import lidded
         scene, eye, (lid, cheek) = self.scene(4)
