@@ -51,6 +51,25 @@ class Lagged(unittest.TestCase):
             self.assertEqual(lag(body, k), lag(plain, k))
         self.assertLess(len(asked), 90+48+20)                   # one walk, and the moment of each pose
 
+    def test_bodies_that_go_elsewhere_or_live_more_do_not_share_a_walk(self):
+        """One body in turn with two headings, two amounts of life and an arm that is put somewhere, against one that keeps nothing."""
+        from test_moves import person
+        body, plain = person(), person()
+        standing = plain.standing
+        plain.standing = lambda t, do=(), pose=None, life=0., heading=None, again=False: standing(t, do, pose, life, heading)
+        do, arm = [{"move": "walk"}], body.mover.arms[0]
+        ways = [lambda s: 0., lambda s: 60*s]
+        placed = {arm: {"at": [.3, -.4, 1.2]}}
+        cases = [(way, life, pose) for way in ways for life in (0., 1.) for pose in ({"head": [0, 0, 10]}, placed)]
+
+        def lag(figure, t, way, life, pose):
+            return [np.asarray(part).tobytes() for part in figure.trailing(t, do, pose, life, way)]
+
+        for t in (1., 1.03):
+            got = [lag(body, t, *case) for case in cases]
+            self.assertEqual(got, [lag(plain, t, *case) for case in cases])
+            self.assertEqual(len({b"".join(parts) for parts in got}), len(cases))      # each is another motion
+
     def test_a_dozen_who_set_off_at_different_times_keep_their_walks(self):
         from test_moves import person
         body, asked = person(), []

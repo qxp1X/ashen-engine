@@ -94,6 +94,25 @@ class Devices(unittest.TestCase):
             self.assertEqual([call.kwargs.get("encoder") for call in stream.call_args_list], [encoder]*2)
             self.assertEqual([film.encoded(p) for p in one.pieces()], [encoder]*2)
 
+    def test_a_finished_film_notes_that_its_poses_were_even(self):
+        """Whoever looks closer at a film later asks the note how it was drawn."""
+        import io
+        doc = self.film(first="#c04020").doc
+        for value, told in (("1", True), ("", None)):
+            seen = []
+
+            def finish(one, *_):
+                seen.append(film.read(self.folder/"pieces"/"now.json"))
+                return {"movie": "draft.mp4", "found": []}
+            with (self.subTest(value=value), patch.dict(film.os.environ, {"ASHEN_STEADY_BLEND": value}), patch.object(film, "finish", finish),
+                  patch.object(film, "Machine") as machine, patch.object(film.signal, "signal"), patch.object(film, "drawn"),
+                  patch.object(film, "ready", return_value=None), patch.object(film.live, "sweep"), patch.object(film.sys, "stdin", io.StringIO(json.dumps(doc)))):
+                machine.return_value.__enter__.return_value.told.return_value = {}
+                film.lead(self.folder, "draft", True, "run")
+            note = film.read(self.folder/"pieces"/"draft.json")
+            self.assertNotIn("failed", note)
+            self.assertEqual((note["movie"], note.get("steady_blend"), seen[0].get("steady_blend")), ("draft.mp4", told, told))
+
 
 if __name__ == "__main__":
     unittest.main()
