@@ -10,7 +10,6 @@ from hashlib import sha256
 import json
 
 import numpy as np
-from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import binary_dilation, distance_transform_edt, gaussian_filter, map_coordinates
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
@@ -38,6 +37,7 @@ class Limb:
         s = np.r_[0, np.cumsum(np.maximum(np.linalg.norm(np.diff(points, axis=0), axis=1), 1e-6))] if len(points) > 1 else np.zeros(1)
         if len(points) > 1:
             u = np.concatenate([np.linspace(a, b, SPAN, endpoint=False) for a, b in zip(s[:-1], s[1:])]+[s[-1:]])
+            from scipy.interpolate import PchipInterpolator
             self.line, self.wide = PchipInterpolator(s, points)(u), PchipInterpolator(s, radii)(u)
         else:
             self.line, self.wide = np.repeat(points, 2, 0)+[[0, 0, 0], [0, 0, 1e-5]], np.repeat(radii, 2)

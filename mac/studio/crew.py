@@ -353,6 +353,7 @@ class Foreman(threading.Thread):
         self.longest = 0.                                        # seconds between two words of a helper, at most, so far
         self.since, self.rates, self.pause = None, [], 1         # see weigh
         self.going, self.went, self.calm = None, False, 0.       # see spares
+        self.ear, self.knock = os.pipe()                        # a byte here ends the wait for the helpers, see Job.close
 
     def run(self):
         try:
@@ -536,7 +537,7 @@ class Foreman(threading.Thread):
         return [h for h in self.crew if h.left and h.owes > 1]
 
     def listen(self):
-        ready = select.select([h.link for h in self.crew], [], [], .02)[0]
+        ready = select.select([self.ear, *(h.link for h in self.crew)], [], [], .02)[0]
         for h in [h for h in self.crew if h.link in ready]:
             try:
                 word, *more = hear(h.link)
@@ -816,7 +817,10 @@ class Job:
         with self.door: self.asked = True
         if self.foreman:
             self.foreman.over = True
+            os.write(self.foreman.knock, b".")                   # else it may wait for a word nobody will say
             self.foreman.join()
+            os.close(self.foreman.ear)
+            os.close(self.foreman.knock)
             files.filing = False
             sys.setswitchinterval(.005)
             if parting: parting.cancel()
