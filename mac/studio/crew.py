@@ -378,6 +378,15 @@ class Foreman(threading.Thread):
             if isinstance(wrong, pickle.PicklingError): said = f"{unsent(self.job.work, self.job.items)} is done in one process. It or what it is given cannot be sent to another one"
             print(said[:500], file=sys.stderr)
 
+    def wake(self):
+        if self.knock is not None: os.write(self.knock, b".")
+
+    def hush(self):
+        """Close the pipe, once. Its numbers may soon be those of other files."""
+        ends, self.ear, self.knock = (self.ear, self.knock), None, None
+        for end in ends:
+            if end is not None: os.close(end)
+
     def parcel(self):
         """The work and its items, once for all helpers."""
         try: return pack(self.job.work, self.job.items, folder=files.folder)
@@ -791,6 +800,7 @@ class Job:
                 self.foreman = Foreman(self)
                 self.foreman.start()
             except Exception:                                    # no folder or no thread to be had
+                if self.foreman: self.foreman.hush()
                 self.foreman = None
                 sys.setswitchinterval(.005)
                 busy.release()
@@ -817,10 +827,9 @@ class Job:
         with self.door: self.asked = True
         if self.foreman:
             self.foreman.over = True
-            os.write(self.foreman.knock, b".")                   # else it may wait for a word nobody will say
+            self.foreman.wake()                                  # else it may wait for a word nobody will say
             self.foreman.join()
-            os.close(self.foreman.ear)
-            os.close(self.foreman.knock)
+            self.foreman.hush()
             files.filing = False
             sys.setswitchinterval(.005)
             if parting: parting.cancel()
