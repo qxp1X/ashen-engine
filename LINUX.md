@@ -228,7 +228,7 @@ With `ASHEN_EDIT_LOG=takes/edits.jsonl` each preview of a scene adds a line of J
 
 ## Poses close together
 
-A figure eases from one pose to the next and rests in each for a moment. That is right for poses a second apart. Poses recorded at 24 frames a second or more are samples of one motion, and there it stops every joint at every pose. With `ASHEN_STEADY_BLEND=1` a figure passes evenly through poses that are less than 1/23 of a second apart. Poses further apart ease as before.
+A figure eases from one pose to the next and rests in each for a moment. That is right for poses a second apart. Poses recorded at 24 frames a second or more are samples of one motion, and there it stops every joint at every pose. With `ASHEN_STEADY_BLEND=1` a figure passes evenly through poses that are less than 1/23 of a second apart. The time a pose is held with `hold` does not count. Between poses further apart the joints ease as before, and only the height of the hips can differ slightly.
 
 The receipt of a shot or film then says `steady_blend`. A film drawn without the setting is drawn again with it, and the other way round.
 

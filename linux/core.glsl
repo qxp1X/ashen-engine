@@ -2,7 +2,8 @@
 // OpenGL 4.1 port of the Ashen Core Metal shaders in mac/metal/Core.metal,
 // themselves a port of Ashen Core 0.1.0rc6 surface, sky and depth shaders.
 // Copyright 2026 Nick, Apache-2.0. See Ashen Core/NOTICE and LICENSE.txt.
-// Modified 2026-12-28 by qxp1X, unofficial Linux work: cutouts keep their colors in Mesa 26.0 without a graphics card.
+// Modified 2026-12-30 by qxp1X, unofficial Linux work: cutouts keep their colors in Mesa 26.0 without a graphics card,
+// and ptyll's skin without holes where it faces the eye.
 //
 // Sections start with "//// name". The prelude goes into every stage and the
 // fragment section into every fragment stage. The host keeps the Metal layout:

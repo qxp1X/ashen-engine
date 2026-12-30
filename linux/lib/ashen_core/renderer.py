@@ -15,7 +15,8 @@ light like the Metal renderer. lighting="reflections" and "gi" use screen-space
 passes in place of rays: ambient occlusion, reflections of what is on screen and,
 for "gi", one diffuse bounce. Glass goes over the result just as in film.
 
-Modified 2026-12-28 by qxp1X, unofficial Linux work: an error when OpenGL refuses a frame, and whether a GPU draws.
+Modified 2026-12-30 by qxp1X, unofficial Linux work: an error when OpenGL refuses a frame, whether a GPU draws, and
+ptyll's faster measuring of a scene and answers kept for parts at rest.
 """
 from contextlib import ExitStack
 from copy import copy

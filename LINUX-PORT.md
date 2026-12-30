@@ -48,6 +48,7 @@ These changes were made after `cb912afe` and are taken one by one, with their au
 
 | Commits at embwl0x | What | By |
 | --- | --- | --- |
+| `8969f44c` | Skin that faces the eye has no black dots | ptyll |
 | `5583e184`, `99a8adce` | [Even poses](LINUX.md#poses-close-together), when asked | ptyll, embwl0x |
 | `80b4494b`, `da341591`, `07a0491c`, `98f59d57`, `38767689` | Hair and cloth look back on moments that are kept, also in a crowd. The walks of a crowd take 128 MB in each process at most | ptyll, embwl0x |
 | `d735eaad`, `2262eb97` | Helpers start sooner, and a job ends without waiting for them | ptyll, embwl0x |
@@ -71,7 +72,7 @@ Compared with embwl0x's commit `cb912afe`. Each of these files says so near its 
 | `gpu/studio_backend.py` | Lamps and shader hooks stop with a message before the first frame |
 | `gpu/test_backend.py` | Tests of the corrections to Warp |
 | `linux/bridge.py` | PNGs saved beside the drawing, --png-writers, --png-level and --encoder |
-| `linux/core.glsl` | Cutouts keep their colors in Mesa 26.0 without a graphics card |
+| `linux/core.glsl` | Cutouts keep their colors in Mesa 26.0 without a graphics card, and skin that faces the eye has no holes |
 | `linux/encode.py` | Movies on an NVIDIA card, and errors when FFmpeg stops early or a disk is full |
 | `linux/flicker.py` | New. Measures how much a movie flickers |
 | `linux/gl.py` | ASHEN_RENDERER and the Windows GPU under WSL2 |
@@ -100,6 +101,7 @@ Compared with embwl0x's commit `cb912afe`. Each of these files says so near its 
 | `linux/tests/test_lagged_memory.py` | New. Tests of poses and walks that are kept |
 | `linux/tests/test_laid.py` | New. Tests of laying out sculptures |
 | `linux/tests/test_letters.py` | Tests of damaged fonts |
+| `linux/tests/test_lifelike.py` | Test of skin that faces the eye |
 | `linux/tests/test_linux.py` | Tests of the start without execute permission, MCP plans and shadows |
 | `linux/tests/test_models.py` | Tests of damaged and unusual model files |
 | `linux/tests/test_names.py` | New. Test that no Linux file hides one the shared code needs |

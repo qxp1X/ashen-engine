@@ -1,4 +1,7 @@
-"""Lifelike people: light that wanders through skin, hair that darkens inside and a sky that colors what it lights."""
+"""Lifelike people: light that wanders through skin, hair that darkens inside and a sky that colors what it lights.
+
+Modified 2026-12-30 by qxp1X, unofficial Linux work: ptyll's test of skin that faces the eye.
+"""
 from types import SimpleNamespace
 import unittest
 
