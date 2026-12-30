@@ -1,4 +1,7 @@
-"""What never changes about a part of a sculpture is read once from arrays nobody can write to, and the rows are the same."""
+"""What never changes about a part of a sculpture is read once from arrays nobody can write to, and the rows are the same.
+
+Added 2026-12-30 by qxp1X, unofficial Linux work: ptyll's tests of what is worked out once, without those for lips that open.
+"""
 import ctypes as ct
 import gc
 from pathlib import Path

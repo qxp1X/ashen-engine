@@ -1,4 +1,7 @@
-"""Laying out a sculpture faster must give the same to the last bit."""
+"""Laying out a sculpture faster must give the same to the last bit.
+
+Added 2026-12-30 by qxp1X, unofficial Linux work: embwl0x's and ptyll's tests of laying out sculptures.
+"""
 from copy import copy
 from threading import Thread
 from types import SimpleNamespace

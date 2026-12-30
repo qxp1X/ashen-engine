@@ -1,4 +1,7 @@
-"""What this machine has, asked when it is needed, and what a piece of work made of it. No number about any machine stands here."""
+"""What this machine has, asked when it is needed, and what a piece of work made of it. No number about any machine stands here.
+
+Modified 2026-12-30 by qxp1X, unofficial Linux work: embwl0x's share of memory for what each process keeps.
+"""
 from contextlib import contextmanager, suppress
 import ctypes as ct
 from functools import cache

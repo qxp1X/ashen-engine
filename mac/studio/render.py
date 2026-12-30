@@ -1,4 +1,7 @@
-"""Preview and stream the same camera samples through the selected renderer."""
+"""Preview and stream the same camera samples through the selected renderer.
+
+Modified 2026-12-30 by qxp1X, unofficial Linux work: embwl0x's note of even poses in the plan.
+"""
 from bisect import bisect_right
 from collections import deque
 from contextlib import closing, nullcontext, redirect_stdout, suppress

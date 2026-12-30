@@ -1,6 +1,7 @@
 // Bones bend a sculpture and its corners are laid out before OpenGL draws it. Translated from coreBend, coreHang and
 // coreFacing in mac/metal/Core.metal, which do the same on the GPU. Figures from pictures also join their arms to the
 // trunk there. A sculpture never does.
+// Modified 2026-12-30 by qxp1X, unofficial Linux work: embwl0x's and ptyll's faster laying out.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

@@ -1,6 +1,9 @@
 """A part of a take, drawn again as large as someone wants to see it. The Mac app asks for it when a
 person goes closer than the dots of a film. One question a line comes in, one answer a line goes out,
-and the scene stays ready in between."""
+and the scene stays ready in between.
+
+Modified 2026-12-30 by qxp1X, unofficial Linux work: embwl0x's note of a film drawn with even poses.
+"""
 from dataclasses import dataclass, replace
 from hashlib import sha256
 import json

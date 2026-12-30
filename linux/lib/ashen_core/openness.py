@@ -2,7 +2,10 @@
 
 Hair is thousands of strands with air between them. No single one hides the sky from its neighbours or from the skin
 below, but all of them together do. This counts how much of everything lies in each small cell of space around the
-hair and looks outward from there in many directions. It works on the sculpture at rest, once for every shape."""
+hair and looks outward from there in many directions. It works on the sculpture at rest, once for every shape.
+
+Modified 2026-12-30 by qxp1X, unofficial Linux work: embwl0x's and ptyll's faster search for skin near eyes.
+"""
 from copy import copy
 import ctypes as ct
 

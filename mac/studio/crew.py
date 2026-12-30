@@ -9,7 +9,10 @@ seed, nothing shared written. Do not think about cores, sizes or batches. The fi
 when the rest is worth it do other processes help. Arrays travel through shared memory. The first item that fails raises what
 the plain loop raises. A call from inside another one is no different: whoever has nothing to do comes, at any depth. `flow` gives the
 results one by one and holds few, and `several` takes calls of different functions. Long calls of numpy, SciPy or the chip go
-side by side in threads with together() of threads.py. A library with threads of its own gets as many as hands() says."""
+side by side in threads with together() of threads.py. A library with threads of its own gets as many as hands() says.
+
+Modified 2026-12-30 by qxp1X, unofficial Linux work: embwl0x's and ptyll's quicker end of a job.
+"""
 from collections import deque
 from contextlib import contextmanager, suppress
 from functools import cache, partial

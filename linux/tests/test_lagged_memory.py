@@ -1,4 +1,7 @@
-"""Poses that change at every moment must not pile up, and bones stay the same to the last bit."""
+"""Poses that change at every moment must not pile up, and bones stay the same to the last bit.
+
+Added 2026-12-30 by qxp1X, unofficial Linux work: embwl0x's and ptyll's tests of poses and walks that are kept.
+"""
 import unittest
 
 import numpy as np

@@ -2,8 +2,8 @@
 helpers at once. A finished piece is kept until something it was made from changes, so a
 second look costs only what is new and a stopped film goes on where it was.
 
-Modified 2026-12-28 by qxp1X, unofficial Linux work: one encoder for a film, what drew each piece, voices in the
-record, and file names with raised digits.
+Modified 2026-12-30 by qxp1X, unofficial Linux work: one encoder for a film, what drew each piece, voices in the
+record, file names with raised digits, and embwl0x's note of even poses.
 """
 import ast
 from contextlib import closing, redirect_stdout, suppress

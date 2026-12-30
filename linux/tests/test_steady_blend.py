@@ -1,4 +1,7 @@
-"""Poses given every few milliseconds must not shake the body between them."""
+"""Poses given every few milliseconds must not shake the body between them.
+
+Added 2026-12-30 by qxp1X, unofficial Linux work: embwl0x's and ptyll's tests of even poses.
+"""
 import os
 import unittest
 from unittest import mock

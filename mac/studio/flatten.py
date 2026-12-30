@@ -5,7 +5,8 @@ OpenGL and Warp take one packed row per corner instead: position, normal,
 albedo, finish, reflection, emission and tag. A swarm becomes one copy after
 another.
 
-Modified 2026-12-28 by qxp1X, unofficial Linux work: corners that share a vertex are packed once, with the same rows.
+Modified 2026-12-30 by qxp1X, unofficial Linux work: corners that share a vertex are packed once, with the
+same rows, and ptyll's answers kept for parts at rest.
 """
 from copy import copy
 import weakref

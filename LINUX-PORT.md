@@ -42,6 +42,19 @@ The commands never look for a newer release by themselves here (`LOOKS` in `mac/
 
 `mac/studio/` is shared with the Mac. The changes there were not tested on a Mac.
 
+## Taken early from embwl0x
+
+These changes were made after `cb912afe` and are taken one by one, with their authors. The rest of Studio City 2 and 2.1 is not in this fork.
+
+| Commits at embwl0x | What | By |
+| --- | --- | --- |
+| `5583e184`, `99a8adce` | [Even poses](LINUX.md#poses-close-together), when asked | ptyll, embwl0x |
+| `80b4494b`, `da341591`, `07a0491c`, `98f59d57`, `38767689` | Hair and cloth look back on moments that are kept, also in a crowd. The walks of a crowd take 128 MB in each process at most | ptyll, embwl0x |
+| `d735eaad`, `2262eb97` | Helpers start sooner, and a job ends without waiting for them | ptyll, embwl0x |
+| `46f4818d`, `a86466d8`, `1436742e`, `c03b932c`, `f359edcd` | Posed sculptures are laid out with less repeated work | ptyll, embwl0x |
+
+Parts for modules that this fork does not have, `mac/studio/weight.py` and `doing.py`, and for lips that open are left out.
+
 ## Files changed
 
 Compared with embwl0x's commit `cb912afe`. Each of these files says so near its top.
@@ -62,8 +75,9 @@ Compared with embwl0x's commit `cb912afe`. Each of these files says so near its 
 | `linux/encode.py` | Movies on an NVIDIA card, and errors when FFmpeg stops early or a disk is full |
 | `linux/flicker.py` | New. Measures how much a movie flickers |
 | `linux/gl.py` | ASHEN_RENDERER and the Windows GPU under WSL2 |
-| `linux/lib/ashen_core/deform.py` | Figures from pictures, and light in the layers of a place |
-| `linux/lib/ashen_core/renderer.py` | An error when OpenGL refuses a frame, and whether a GPU draws |
+| `linux/lib/ashen_core/deform.py` | Figures from pictures, light in the layers of a place, and corners read once |
+| `linux/lib/ashen_core/openness.py` | A faster search for skin near eyes |
+| `linux/lib/ashen_core/renderer.py` | An error when OpenGL refuses a frame, whether a GPU draws, and parts at rest read once |
 | `linux/lib/media.py` | Clips cut without encoding, movies without room for temporary files, and Ctrl-C |
 | `linux/lib/studio/dialogue.py` | Piper, the language of a line, and voices in the receipt |
 | `linux/lib/studio/edit_log.py` | New. The log of what an edit changed |
@@ -72,6 +86,7 @@ Compared with embwl0x's commit `cb912afe`. Each of these files says so near its 
 | `linux/lib/studio/piper.py` | New. Two Piper voices, their hashes and licences |
 | `linux/lib/studio/quality.py` | The plan names the encoder |
 | `linux/main.py` | Flicker, the edit log and a line about the Windows GPU |
+| `linux/native/bend.cpp` | Sculptures are laid out with less repeated work |
 | `linux/run.sh` | Help for the new settings and flicker |
 | `linux/tests/test_bridge.py` | New. Tests of the threads that save PNGs |
 | `linux/tests/test_edit_log.py` | New. Tests of the edit log |
@@ -82,26 +97,37 @@ Compared with embwl0x's commit `cb912afe`. Each of these files says so near its 
 | `linux/tests/test_flicker.py` | New. Tests of the flicker measure |
 | `linux/tests/test_fork.py` | New. Tests of these notes, of this table and of the import numbers |
 | `linux/tests/test_gl.py` | Tests of the choice of the device |
+| `linux/tests/test_lagged_memory.py` | New. Tests of poses and walks that are kept |
+| `linux/tests/test_laid.py` | New. Tests of laying out sculptures |
 | `linux/tests/test_letters.py` | Tests of damaged fonts |
 | `linux/tests/test_linux.py` | Tests of the start without execute permission, MCP plans and shadows |
 | `linux/tests/test_models.py` | Tests of damaged and unusual model files |
 | `linux/tests/test_names.py` | New. Test that no Linux file hides one the shared code needs |
+| `linux/tests/test_once_for.py` | New. Tests of what is worked out once |
 | `linux/tests/test_one_core.py` | Every file is searched, and each exception is named |
 | `linux/tests/test_piper.py` | New. Tests of spoken lines |
 | `linux/tests/test_places.py` | The words about figures from pictures |
 | `linux/tests/test_sculpt.py` | Test of a figure from a picture |
+| `linux/tests/test_steady_blend.py` | New. Tests of even poses |
+| `linux/tests/test_turns.py` | New. Tests of turns shared out over a limb |
 | `linux/tests/test_update.py` | New. Test that nothing looks for a release by itself |
+| `mac/studio/bones.py` | What hangs looks back on moments that are worked out once |
+| `mac/studio/closer.py` | A film drawn with even poses can be looked at closely |
+| `mac/studio/crew.py` | A job ends without waiting for its helpers |
 | `mac/studio/dialogue.py` | Places where Linux chooses a voice by the language of a line |
 | `mac/studio/fbx.py` | Limits for files that unpack to far more, and damaged ones |
 | `mac/studio/figures.py` | The words about figures on Linux |
-| `mac/studio/film.py` | One encoder for a film, what drew each piece, voices in the record, and file names with raised digits |
-| `mac/studio/flatten.py` | Corners that share a vertex are packed once, with the same rows |
+| `mac/studio/film.py` | One encoder for a film, what drew each piece, voices in the record, file names with raised digits, and even poses |
+| `mac/studio/flatten.py` | Corners that share a vertex are packed once, with the same rows, and answers kept for parts at rest |
 | `mac/studio/found.py` | Damaged numbers count as a damaged file |
 | `mac/studio/gltf.py` | One note for all custom attributes of instances |
+| `mac/studio/machine.py` | A share of memory for what each process keeps |
 | `mac/studio/model.py` | Polygons of many corners, limits for copies, and points of turned models |
 | `mac/studio/models.py` | Limits for copies, sizes of turned models and import numbers above embwl0x's |
+| `mac/studio/moves.py` | Even poses when asked, and the walks of a crowd are kept |
 | `mac/studio/paint.py` | More kinds of pictures, 32-bit and BC5 ones, and maps one pixel wide |
 | `mac/studio/reel.py` | Each frame says what drew it |
+| `mac/studio/render.py` | The plan says when poses are even |
 | `mac/studio/sound.py` | The language of a line, and voices in the receipt |
 | `mac/studio/update.py` | The commands never look for a newer release by themselves |
 | `run.sh` | Starts without the permission to execute linux/run.sh |

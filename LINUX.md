@@ -56,6 +56,7 @@ Check `cloth.status` and `sculpting.status` in capabilities. Each solver builds 
 | `ASHEN_ENCODER=auto` | Encode movies on an [NVIDIA card](#movies-on-an-nvidia-card) if that works |
 | `ASHEN_SPEECH=piper` | Read lines that name no voice with [Piper](#piper) |
 | `ASHEN_EDIT_LOG=takes/edits.jsonl` | Note [what each edit changed](#what-an-edit-changed) |
+| `ASHEN_STEADY_BLEND=1` | Pass evenly through [poses close together](#poses-close-together) |
 
 `ASHEN_RENDERER=gpu` also tries the Windows GPU under WSL2. With `software` the settings `ASHEN_EGL_DEVICE` and `ASHEN_WSL_GPU` have no effect. If the device is not what you asked for, the command stops before it draws and `./run.sh doctor` gives the reason.
 
@@ -224,6 +225,12 @@ This was tried on one GeForce RTX 5060 under WSL2, not on Linux without it.
 ## What an edit changed
 
 With `ASHEN_EDIT_LOG=takes/edits.jsonl` each preview of a scene adds a line of JSON to that file: the fields that differ from the preview before at the same time and size, how much of the picture moved and where, the device and the seconds. The reply gets the same as `changed`. A `share` of 0 means that the edit cannot be seen at this moment. Use one file per scene. Movies, plans and previews of several moments are not logged. [The format](linux/lib/studio/edit_log.py)
+
+## Poses close together
+
+A figure eases from one pose to the next and rests in each for a moment. That is right for poses a second apart. Poses recorded at 24 frames a second or more are samples of one motion, and there it stops every joint at every pose. With `ASHEN_STEADY_BLEND=1` a figure passes evenly through poses that are less than 1/23 of a second apart. Poses further apart ease as before.
+
+The receipt of a shot or film then says `steady_blend`. A film drawn without the setting is drawn again with it, and the other way round.
 
 ## The language of a line
 

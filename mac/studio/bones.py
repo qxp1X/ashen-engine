@@ -2,7 +2,10 @@
 
 A skeleton is a set of named limbs. A limb is a line of joints that grows on another limb, and the
 one that grows on nothing is the trunk. Every point of a body follows the bones it lies along, so
-skin, clothes, hair, horns and eyes all move by the same rule."""
+skin, clothes, hair, horns and eyes all move by the same rule.
+
+Modified 2026-12-30 by qxp1X, unofficial Linux work: embwl0x's and ptyll's bones that are worked out once.
+"""
 from copy import copy
 import ctypes as ct
 from functools import partial

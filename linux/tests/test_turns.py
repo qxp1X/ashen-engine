@@ -1,4 +1,7 @@
-"""Turns shared out over a limb once must give the same bones to the last bit."""
+"""Turns shared out over a limb once must give the same bones to the last bit.
+
+Added 2026-12-30 by qxp1X, unofficial Linux work: ptyll's tests of turns shared out over a limb.
+"""
 import unittest
 from unittest import mock
 

@@ -1,7 +1,10 @@
 """Moves for any figure with a skeleton. Each turns whatever limbs the figure has.
 
 A move says what the trunk, the arms and the head do and how the weight shifts. steps.py puts the feet
-where they belong and bends the legs to them. Moves add up, so a figure can walk and wave."""
+where they belong and bends the legs to them. Moves add up, so a figure can walk and wave.
+
+Modified 2026-12-30 by qxp1X, unofficial Linux work: embwl0x's and ptyll's even way through close poses, and walks kept for a crowd.
+"""
 import os
 from itertools import count
 import json
