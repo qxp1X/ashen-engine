@@ -23,7 +23,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from ashen_core import Renderer
 
-from . import model as model_, paint
+from . import limbs, model as model_, paint
 from .cloth import LIBRARY
 from .flatten import LIMIT
 from .found import Broken, beside
@@ -40,7 +40,8 @@ HOME = TAKES/"models"
 NAME = r"^[a-z0-9][a-z0-9_-]{0,39}$"
 KINDS = tuple(model_.READERS)                       # how the files end that Ashen reads
 FORMAT = 2                                          # goes up when what is kept changes
-KNOBS = {"turn", "height", "materials", "pictures", "vertex_colors", "keep_origin", "without_pictures"}
+KNOBS = {"turn", "height", "materials", "pictures", "vertex_colors", "keep_origin", "without_pictures", "kind", "joints"}
+INK = ("#ff5a5f", "#ffd166", "#4dd599", "#4cc9f0", "#c77dff", "#ff9f1c", "#a0e426", "#ff70a6", "#72ddf7", "#f4f1de")
 LOOKS = {*paint.ROLES, "color", "roughness", "metallic", "see_through", "glows", "normals"}
 HERE, INSIDE = f"{ROOT}{os.sep}", "ashen:/"            # how a path in this copy of Ashen begins, and how it is kept, so the copy can be moved
 OURS = re.compile(r"(arrays|paint-\d+-(base|finish|normal|glow|ao))(-[0-9a-f]{12})?\.(npz|png)|sheet\.png")          # what Ashen keeps with a model, which is nothing it was made with
@@ -198,6 +199,13 @@ def checked(own):
     angles = own.get("turn", [0, 0, 0])
     if not isinstance(angles, list) or len(angles) != 3 or not all(isinstance(v, (int, float)) and abs(v) <= 360 for v in angles):
         raise Problem("set.turn", "Give three angles in degrees, such as [90, 0, 0]")
+    if own.get("kind", "person") not in limbs.KINDS:
+        raise Problem("set.kind", "Choose person or animal for a model that is to move by itself, or null")
+    if "joints" in own and "kind" not in own:
+        raise Problem("set.joints", "Say with kind what it is as well, person or animal")
+    if not isinstance(own.get("joints", {}), dict):
+        raise Problem("set.joints", "Give points for each limb by its name, such as {\"left_arm\": [[0.18, 0, 1.4], [0.3, 0, 1.15], [0.35, 0, 0.9]]}")
+    limbs.given(own.get("joints", {}))
     if not isinstance(own.get("height", 1), (int, float)) or not .001 <= own.get("height", 1) <= 10000:
         raise Problem("set.height", "Give a height in metres from 0.001 to 10000")
     if "pictures" in own and not (isinstance(own["pictures"], str) and Path(own["pictures"]).expanduser().is_dir()):
@@ -278,6 +286,10 @@ def taken_in(path, change, height, name, automatic):
                 else:
                     raise Problem(f"set.materials.{n}", "Give an object, such as {\"base\": \"skin.png\"}")
             own["materials"] = looks
+        elif k == "joints" and isinstance(v, dict):
+            mine = {n: q for n, q in {**own.get("joints", {}), **v}.items() if q is not None}
+            own.pop(k, None)
+            own.update({k: mine} if mine else {})
         elif v is None:
             own.pop(k, None)
         else:
@@ -305,13 +317,17 @@ def taken_in(path, change, height, name, automatic):
         options = {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own
         meta, arrays, paints = model_.read(data, path, options, map_transforms=LOCAL_IMPORT, most=COPIES)
         plain = model_.Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*len(paints))
+        if own.get("kind") and (plain.bones or plain.clips):
+            raise Problem("kind", f"This model has {'bones' if plain.bones else 'clips'} of its own, so Ashen leaves it as it is. "+("Play its clips" if plain.clips else "Turn its bones")+(" with clip" if plain.clips else " with pose")+(", and turn its bones with pose" if plain.clips and plain.bones else ""))
         if keep:
             place, size = saved["place"], saved["report"]["size_m"]
         else:
-            place, size = stand(plain, own)
+            place, size = limbs.placed(plain, own, stand) if own.get("kind") else stand(plain, own)
             if size.max() == 0:
                 raise Broken("There is no surface to see in this file: it has no size")
             place, size = place.tolist(), [round(float(v), 4) for v in size]
+        if own.get("kind"):
+            meta, arrays = limbs.strung(meta, arrays, np.array(place, float), own)
         token = os.urandom(6).hex()
         fresh = HOME/f"{NEW}{token}"
         fresh.mkdir(parents=True)
@@ -421,9 +437,15 @@ def drawn(name, made):
     for c in made.clips[:8]:
         at = round(.6*rests(c)+.4*c.length, 4)
         tiles.append((f"{c.name}  {c.length:.1f} s", bounds(made, c.name, (at,)), {"clip": [{"clip": c.name, "start": at}]}))
+    if made.frame is not None:                         # it has no clips, but moves by itself
+        tiles[:0] = [(word, *seat, {"rotation": [0, 0, angle], "clip": "none"}) for word, angle, *seat in (("joints", 0, tiles[0][1]), ("joints from the side", 90, tiles[2][1]))]
+        for move in moves(made):
+            tiles.append((move, moving(made, move, (.42,)), {"do": move}))
     pictures = []
-    for (word, _, _), im in zip(tiles, glimpses((Shot(stage(name, box, looks, "square")), dict(size="hd")) for _, box, looks in tiles)):
+    for (word, box, looks), im in zip(tiles, glimpses((Shot(stage(name, box, looks, "square")), dict(size="hd")) for _, box, looks in tiles)):
         im = im.resize((640, 640), Image.LANCZOS)
+        if word.startswith("joints"):
+            im = charted(im, made, box, looks["rotation"][2])
         ImageDraw.Draw(im).text((320, 626), word if len(word) < 44 else word[:42]+"…", font=font(24, word), fill="white", stroke_width=3, stroke_fill="black", anchor="mb")
         pictures.append(im)
     page = Image.new("RGB", (2560, 640*((len(pictures)+3)//4)), "#8f9c98")
@@ -431,6 +453,60 @@ def drawn(name, made):
     for k, im in enumerate(pictures):
         page.paste(im, (k%4*640, k//4*640))
     return page
+
+
+def moves(made):
+    """What to show of what it can do."""
+    return [m for m in ("walk", "wave", "dance", "cheer", "look", "hop", "sway") if m in made.frame.mover.can()][:4]
+
+
+def moving(made, move, times):
+    """The room a model takes in a move."""
+    ends = []
+    for t in times:
+        parts, _ = made.at(t, do=move)
+        p = np.concatenate([m.positions for _, m, _ in parts])
+        ends += p.min(0), p.max(0)
+    return np.min(ends, 0), np.max(ends, 0)
+
+
+def charted(im, made, box, angle):
+    """The joints on a picture of the model from the front or from its left side, with a ruler in metres."""
+    camera, d, a = stage("model", box, {}, "square")["camera"], ImageDraw.Draw(im, "RGBA"), np.radians(angle)
+    eye, look = np.array(camera["eye"]), np.array(camera["target"])
+    ahead = (look-eye)/np.linalg.norm(look-eye)
+    up = np.cross([1., 0, 0], ahead)
+    far = im.height/2/np.tan(np.radians(camera["fov"]/2))
+
+    def dot(p):                                        # where a place of the model that faces the front is on the picture
+        q = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]]) @ np.asarray(p, float)-eye
+        return im.width/2+q[0]*far/(q @ ahead), im.height/2-(q @ up)*far/(q @ ahead)
+    low, high = np.array(box, float)
+    tall, across = high[2]-low[2], (0, "x") if angle == 0 else (1, "y")
+    step = next(s for s in (.001, .002, .005, .01, .02, .05, .1, .2, .5, 1, 2, 5, 10, 20, 50, 100, 1e9) if tall/s <= 11)
+    own = made.points(0, "none", 20000)
+    for k, (axis, word) in enumerate(((2, "z"), across)):
+        for v in np.arange(np.ceil(own[:, axis].min()/step), np.floor(own[:, axis].max()/step)+1)*step:
+            p = np.zeros(3)
+            p[axis] = v
+            x, y = dot(p)
+            said = f"{word} {v:.3g}"
+            if k == 0:
+                d.line([(0, y), (im.width, y)], fill=(255, 255, 255, 50))
+                d.text((3, y), said, font=font(14), fill="white", stroke_width=2, stroke_fill="black", anchor="lb")
+            else:
+                d.line([(x, 0), (x, im.height)], fill=(255, 255, 255, 50))
+                d.text((x, 14), said, font=font(14), fill="white", stroke_width=2, stroke_fill="black", anchor="mb")
+    for i, l in enumerate(made.frame.limbs if made.frame is not None else ()):
+        ink, line = INK[i % len(INK)], [dot(p) for p in l.joints]
+        d.line(line, fill=ink, width=4)
+        for n, (x, y) in enumerate(line, 1):
+            d.ellipse([x-8, y-8, x+8, y+8], fill=ink, outline="black")
+            d.text((x, y), str(n), font=font(12), fill="black", anchor="mm")
+        if angle == 0 or l.name in ("body", "head", "tail"):
+            x, y = line[len(line)//2]
+            d.text((x+11, y), l.name, font=font(15, l.name), fill=ink, stroke_width=3, stroke_fill="black", anchor="lm")
+    return im
 
 
 def sheet(name):
@@ -452,8 +528,41 @@ def sheet(name):
                 return made, saved, str(HOME/name/"sheet.png")
 
 
-def advance(source, change=None, height=None, way="cli"):
-    """Bring in a model file or change one that is here, and say what comes next. The same fields as for a picture."""
+def unstrung(name, made):
+    """A model that has no limbs yet from the front and the side, with a ruler to say where they are."""
+    from .render import glimpses
+    from .scene import Shot
+    out = Image.new("RGB", (1280, 640))
+    boxes = []
+    for angle in (0, 90):
+        a = np.radians(angle)
+        q = made.points(0, "none", 20000, np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]]))
+        boxes.append((q.min(0), q.max(0)))
+    for k, (box, angle, im) in enumerate(zip(boxes, (0, 90), glimpses((Shot(stage(name, box, {"rotation": [0, 0, angle], "clip": "none"}, "square")), dict(size="hd")) for box, angle in zip(boxes, (0, 90))))):
+        out.paste(charted(im.resize((640, 640), Image.LANCZOS), made, box, angle), (640*k, 0))
+    return out
+
+
+def example(kind, low, high):
+    """Points to start from where nobody was found: the usual figure in the room the model takes."""
+    tall, mid = high[2]-low[2], (low+high)/2
+    if kind == "person":
+        lines = {n: q[:, :3]*tall for n, q in limbs.usual("down", "down").items()}
+    else:
+        size = (high-low)/2
+        long = int(size[1] > size[0])
+        at = lambda u, v, z: np.array([v, u] if long else [u, v]).tolist()+[z*tall]
+        near, side = -.6*size[long], .5*size[1-long]
+        lines = {"body": [at(-near, 0, .6), at(0, 0, .6), at(near, 0, .6)], "head": [at(1.2*near, 0, .7), at(1.5*near, 0, .9)],
+                 **{f"{s}_{n}leg": [at(u, w*side, z) for z in (.5, .28, .1, .03)] for n, u in (("fore", near), ("hind", -near)) for s, w in (("left", 1), ("right", -1))}}
+    return {n: (np.asarray(q)+[mid[0], mid[1], low[2]]).round(3).tolist() for n, q in lines.items()}
+
+
+def advance(source, change=None, height=None, way="cli", kind=None):
+    """Bring in a model file or change one that is here, and say what comes next. The same fields as for a picture.
+    `kind` gives limbs to a model that has no bones."""
+    if kind:
+        change = {**(change or {}), "kind": kind}
     fresh, patience = str(source).lower().endswith(KINDS), 30 if way == "mcp" else 600
     if fresh:
         name, saved = take_in(Path(source).expanduser(), change, height, patience=patience)
@@ -470,7 +579,7 @@ def advance(source, change=None, height=None, way="cli"):
             return {"tool": "ashen_bring", "arguments": {"model": name, **q}}
         if way == "call" and not LOCAL_IMPORT:
             return {"action": "bring", "model": name, **q}
-        return f"./run.sh agent bring {shlex.quote(str(name))}"+"".join(f" --{k} {shlex.quote(json.dumps(v))}" for k, v in q.items())
+        return f"./run.sh agent bring {shlex.quote(str(name))}"+"".join(f" --{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v))}" for k, v in q.items())
 
 
     made, saved, look = sheet(name)
@@ -483,7 +592,11 @@ def advance(source, change=None, height=None, way="cli"):
     begins = clips[0].get("start", 0) if clips else 0
     first = {"clip": [{"clip": clip, "start": begins}] if begins else clip} if clips else {}
     seconds = round(min(max(made.clips[0].length-begins, 2), 10), 2) if clips else 6
-    if clips:
+    if made.frame is not None:
+        lead = moves(made)[0]
+        first, seconds = {"do": lead}, 4
+        film = stage(name, moving(made, lead, np.linspace(0, seconds, 9)), first, duration=seconds)
+    elif clips:
         film = stage(name, bounds(made, clip, begins+np.linspace(0, seconds, 9)), first, duration=seconds)
     else:                                              # turning, it sweeps a circle round its origin
         low, high = bounds(made)
@@ -498,13 +611,29 @@ def advance(source, change=None, height=None, way="cli"):
             answer[k] = meta[k][:80]
     if made.meta["notes"]:
         answer["notes"] = made.meta["notes"][:12]
+    rig = meta.get("rig")
+    if made.frame is not None:
+        answer.update(can=made.frame.mover.can(), joints={l.name: l.joints.round(3).tolist() for l in made.frame.limbs}, height_m=round(size[2], 3))
+        if rig["unsure"]:
+            answer["unsure"] = rig["unsure"]
     lost = [] if saved["own"].get("without_pictures") else meta["lost"]
-    use = {"json": {"shape": "model", "model": name, **first, "material": "floor"}, "python": f's.model("{name}"'+(f', clip={first["clip"]!r})' if clips else ")")}
+    use = {"json": {"shape": "model", "model": name, **first, "material": "floor"}, "python": f's.model("{name}"'+(f', clip={first["clip"]!r})' if clips else f', do={first["do"]!r})' if made.frame is not None else ")")}
     if lost:
         many = len(lost) > 1
         missing = [dict(material=m, use=use, picture=p) for m, use, p in lost]
         return dict(step="1 of 2: find its pictures", do=f"The file names {len(lost)} picture{'s' if many else ''} that {'are' if many else 'is'} not beside it: {', '.join(dict.fromkeys(p for _, _, p in lost[:8]))}. Say which folder {'they are' if many else 'it is'} in with `change`. To go on without, run `next`.",
                     change=say(set={"pictures": "FOLDER"}), next=say(set={"without_pictures": True}), ready=False, **answer, missing=missing)
+    if rig and made.frame is None:
+        put(HOME/name/"sheet.png", unstrung(name, made))
+        return dict(step="1 of 2: say where its joints are", do=f"{rig['why']}, so it stands still. Look at the sheet with its ruler in metres. If it lies down, send other angles with `turn`. Otherwise say where each limb runs with `change`: a list of [x, y, z] from the trunk outwards, the body from the hips up. Every limb with leg, arm, head or tail in its name moves as one. The points in `change` are an example. To use it as it is, run `still`.",
+                    change=say(set={"joints": example(rig["kind"], *bounds(made))}), turn=say(set={"turn": [90, 0, 0]}), still=say(set={"kind": None, "joints": None}), next=say(set={"joints": example(rig["kind"], *bounds(made))}), ready=False, **answer)
+    if made.frame is not None:
+        some = "left_arm" if "left_arm" in answer["joints"] else made.frame.limbs[-1].name
+        doubt = f" Ashen is not sure about {' and '.join(rig['unsure'])}, so look there first." if rig["unsure"] else ""
+        return dict(step="2 of 2: alive", do=f"Look at the sheet: the joints Ashen found with a ruler in metres, the model from four sides and in motion.{doubt} If a joint sits wrong, send the points of its limb with `change`. If it faces away, send `turn`. Otherwise it is done, and `next` films it.",
+                    change=say(set={"joints": {some: answer["joints"][some]}}), turn=say(set={"turn": [0, 0, 180]}), size=say(height=1.8), next=follow, ready=True, **answer, scene=scene, use=use)
+    if not clips and not meta["bones"]:
+        answer["alive"] = say(kind="person")
     tall = size[2]
     odd = f" It is {tall:.3g} m tall. If that is wrong, send its height in metres with `size`." if not .02 < tall < 60 else ""
     if meta.get("unit") and "height" not in saved["own"]:

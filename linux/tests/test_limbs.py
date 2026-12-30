@@ -1,0 +1,246 @@
+"""Models that come without bones get limbs on Linux, so they walk, wave and dance, and others stay as they are.
+
+Added 2026-12-30 by qxp1X, unofficial Linux work.
+"""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from test_models import panel
+
+
+def tube(a, b, ra, rb, sides=14, rings=7):
+    """A closed tube with round ends from a to b, as points and triangles."""
+    a, b = np.array(a, float), np.array(b, float)
+    way = (b-a)/np.linalg.norm(b-a)
+    u = np.cross(way, [0, 1, 0] if abs(way[1]) < .8 else [1, 0, 0])
+    u /= np.linalg.norm(u)
+    v = np.cross(way, u)
+    turns = np.linspace(0, 2*np.pi, sides, endpoint=False)
+    lines = [(a-way*ra*np.cos(q), ra*np.sin(q)) for q in np.linspace(.12, np.pi/2, 4)]
+    lines += [(a+(b-a)*s, ra+(rb-ra)*s) for s in np.linspace(0, 1, rings)[1:-1]]
+    lines += [(b+way*rb*np.sin(q), rb*np.cos(q)) for q in np.linspace(0, np.pi/2-.12, 4)]
+    p = [c+r*(np.cos(t)*u+np.sin(t)*v) for c, r in lines for t in turns]
+    f = [[i*sides+j, (i+1)*sides+(j+1) % sides, i*sides+(j+1) % sides] for i in range(len(lines)-1) for j in range(sides)]
+    f += [[i*sides+j, (i+1)*sides+j, (i+1)*sides+(j+1) % sides] for i in range(len(lines)-1) for j in range(sides)]
+    k = len(p)
+    p += [lines[0][0], lines[-1][0]]
+    f += [[k, j, (j+1) % sides] for j in range(sides)]+[[k+1, k-sides+(j+1) % sides, k-sides+j] for j in range(sides)]
+    return np.array(p), np.array(f)
+
+
+def somebody(right="down", left="down", shape=None):
+    """The usual figure 1.7 m tall made of tubes, and its joints."""
+    from studio.limbs import SHAPES, usual
+    limbs = {n: q*1.7 for n, q in usual(right, left, shape or SHAPES[0]).items()}
+    parts = [tube(c[k, :3], c[k+1, :3], c[k, 3], c[k+1, 3]) for c in limbs.values() for k in range(len(c)-1)]
+    return parts, {n: c[:, :3] for n, c in limbs.items()}
+
+
+def beast():
+    """An animal on four legs that looks at the viewer, 0.8 m tall."""
+    lines = [((0, .4, .5), (0, -.3, .5), .12, .13), ((0, -.33, .55), (0, -.5, .72), .06, .06), ((0, -.5, .72), (0, -.66, .7), .08, .05), ((0, .45, .52), (0, .85, .6), .035, .015)]
+    lines += [((x, y, .42), (x, y, .03), .055, .03) for x in (-.11, .11) for y in (-.27, .36)]
+    return [tube(*line) for line in lines]
+
+
+def saved(path, parts, turn=np.eye(3), size=1., without=0.):
+    """A .obj file with every tube as an object of its own. It says neither its unit nor which way is up."""
+    rows, k, rng = [], 1, np.random.default_rng(3)
+    for i, (p, f) in enumerate(parts):
+        rows.append(f"o part{i}")
+        rows += ["v {:.6f} {:.6f} {:.6f}".format(*q) for q in p @ turn.T*size]
+        keep = np.linalg.norm(p[f].mean(1)-p[rng.integers(len(p))], axis=1) > without
+        rows += ["f {} {} {}".format(*(q+k)) for q in f[keep]]
+        k += len(p)
+    path.write_text("\n".join(rows)+"\n")
+    return path
+
+
+UPRIGHT = np.array([[1., 0, 0], [0, 0, 1], [0, -1, 0]])        # from z up to y up, as most files have it
+
+
+class Limbs(unittest.TestCase):
+    def setUp(self):
+        from studio import agent, models, render
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        for module, name, value in ((models, "HOME", self.folder/"models"), (models, "_open", {}), (render, "TAKES", self.folder/"takes"), (agent, "TAKES", self.folder/"takes"), (agent, "STORE", self.folder/"scenes")):
+            stub = patch.object(module, name, value)
+            stub.start()
+            self.addCleanup(stub.stop)
+
+    tall = 0.
+
+    def taken(self, parts, own=None, name="hero", **how):
+        from studio import models
+        self.tall = float(np.ptp(np.concatenate([p for p, _ in parts])[:, 2]))
+        path = saved(self.folder/f"{name}.obj", parts, **{"turn": UPRIGHT, **how})
+        name, kept = models.take_in(path, own or {"kind": "person"})
+        return models.load(name), kept
+
+    def close(self, made, kept, truth, most=.045):
+        """Every main joint within a share of the height, by the model's own middle."""
+        found = {l.name: l.joints for l in made.frame.limbs}
+        pairs = [(n, k) for n in truth for k in range(3) if "arm" in n or "leg" in n]
+        a, b = (np.array([q[n][k] for n, k in pairs]) for q in (found, truth))
+        b = b*kept["report"]["size_m"][2]/self.tall
+        shift = (a-b).mean(0)*[1, 1, 0]
+        far = np.linalg.norm(a-b-shift, axis=1)/made.frame.height
+        self.assertLess(far.max(), most, {f"{n}.{k}": round(float(v), 3) for (n, k), v in zip(pairs, far)})
+
+    def test_joints_are_found_whichever_way_the_arms_are_held(self):
+        for right, left in (("down", "down"), ("out", "out"), ("level", "level"), ("up", "down")):
+            with self.subTest(right=right, left=left):
+                parts, truth = somebody(right, left)
+                made, kept = self.taken(parts, name=f"{right}-{left}")
+                self.close(made, kept, truth)
+                self.assertEqual(kept["meta"]["rig"]["unsure"], [])
+
+    def test_a_file_that_lies_down_in_centimetres_with_its_back_to_us_stands_up(self):
+        parts, truth = somebody("out", "out")
+        back = np.diag([-1., -1, 1])
+        made, kept = self.taken(parts, turn=back, size=100)      # z is up in it, which .obj files do not say
+        self.assertAlmostEqual(kept["report"]["size_m"][2], 1.7, places=2)
+        self.close(made, kept, truth)
+
+    def test_holes_and_loose_pieces_do_no_harm(self):
+        parts, truth = somebody("out", "out")
+        made, kept = self.taken(parts, without=.04)
+        self.close(made, kept, truth)
+
+    def test_somebody_small_with_a_big_head_is_found_too(self):
+        from studio.limbs import SHAPES
+        parts, truth = somebody("level", "level", SHAPES[3])
+        made, kept = self.taken(parts)
+        self.close(made, kept, truth, .07)
+
+    def test_it_stands_as_it_came_and_moves_when_asked(self):
+        parts, _ = somebody("level", "level")
+        made, _ = self.taken(parts)
+        flat, _ = self.taken(parts, {"vertex_colors": False}, name="flat")
+        self.assertIsNone(flat.frame)
+        self.assertEqual(flat.meta["bones"], [])
+        a, b = made.points(0, "none"), flat.points(0)
+        self.assertEqual(len(a), len(b))
+        self.assertLess(np.abs(np.sort(a, 0)-np.sort(b, 0)).max(), .002)
+        self.assertEqual({"walk", "wave", "dance", "cheer"}-set(made.frame.mover.can()), set())
+        spread = lambda t, **q: np.ptp(np.concatenate([m.positions for _, m, _ in made.at(t, **q)[0]]), axis=0)
+        self.assertGreater(spread(0, clip="none")[0], 1.2)
+        self.assertLess(spread(0, life=0)[0], .8)                # left to itself it lets its arms hang
+        self.assertGreater(spread(.4, do="cheer")[2], 1.8)       # hands over the head
+        self.assertGreater(np.ptp([made.at(t, do="walk")[1][1, 1, 3] for t in (0, 2)]), 1.5)
+
+    def test_feet_that_stand_do_not_slide(self):
+        parts, _ = somebody()
+        made, _ = self.taken(parts)
+        foot = made.nodes.index("left_leg.2")
+        at = np.array([made.at(t, do="walk", life=0)[1][foot, :3, 3] for t in np.arange(1, 3, .02)])
+        low = at[:, 2] < at[:, 2].min()+.004
+        steps = np.linalg.norm(np.diff(at[:, :2], axis=0), axis=1)[low[1:] & low[:-1]]
+        self.assertGreater(len(steps), 10)
+        self.assertLess(np.median(steps), .004)
+
+    def test_a_hand_on_the_hip_does_not_take_the_hip_along(self):
+        from studio.model import bent
+        parts, truth = somebody()
+        made, _ = self.taken(parts)
+        rest = np.concatenate([m.rest.positions for _, m, _ in made.at(0, "none")[0]])
+        now = np.concatenate([bent(m.rest.positions, m.skin, m.bones) for _, m, _ in made.at(.4, do="cheer", life=0)[0]])
+        hip = np.abs(rest[:, 0]) < .1
+        hip &= (rest[:, 2] > .8) & (rest[:, 2] < 1)
+        self.assertGreater(hip.sum(), 20)
+        self.assertLess(np.linalg.norm((now-rest)[hip], axis=1).max(), .12)
+
+    def test_a_model_with_bones_of_its_own_is_left_alone(self):
+        from studio import models
+        from studio.schema import Problem
+        path = panel(self.folder)
+        name, before = models.take_in(path)
+        with self.assertRaisesRegex(Problem, "bones of its own"):
+            models.take_in(path, {"kind": "person"})
+        after = models.kept(name)
+        self.assertEqual(json.loads(json.dumps(before["meta"])), after["meta"])
+        self.assertNotIn("rig", after["meta"])
+        self.assertNotIn("kind", after["own"])
+        with self.assertRaisesRegex(ValueError, "bones of its own"):
+            models.load(name).at(0, do="walk")
+
+    def test_four_legs_a_head_and_a_tail(self):
+        made, kept = self.taken(beast(), {"kind": "animal"}, "beast")
+        names = {l.name for l in made.frame.limbs}
+        self.assertEqual(names, {"body", "head", "tail", "left_foreleg", "right_foreleg", "left_hindleg", "right_hindleg"})
+        at = {l.name: l.joints for l in made.frame.limbs}
+        self.assertLess(at["head"][-1][1], at["body"][0][1])
+        self.assertGreater(at["left_foreleg"][-1][0], at["right_foreleg"][-1][0])
+        self.assertLess(at["left_foreleg"][-1][1], at["left_hindleg"][-1][1])
+        self.assertIn("walk", made.frame.mover.can())
+        y = [made.at(t, do="walk")[1][1, 1, 3] for t in (0, 2)]
+        self.assertLess(y[1], y[0]-.4)                         # it goes the way it looks
+
+    def test_a_thing_is_nobody_until_somebody_says_where_its_joints_are(self):
+        from studio import models
+        p, f = tube((0, 0, .2), (0, 0, .8), .2, .2)
+        path = saved(self.folder/"post.obj", [(p, f)], turn=UPRIGHT)
+        told = models.advance(str(path), kind="person")
+        self.assertFalse(told["ready"])
+        self.assertIn("nobody", told["do"])
+        self.assertIn("joints", told["change"])
+        self.assertTrue(Path(told["look"]).is_file())
+        self.assertIsNone(models.load("post").frame)
+        told = models.advance("post", {"joints": {"body": [[0, 0, .1], [0, 0, .5], [0, 0, .9]]}})
+        self.assertTrue(told["ready"])
+        self.assertEqual(told["joints"]["body"][1], [0, 0, .5])
+        self.assertIn("sway", told["can"])
+
+    def test_one_command_and_what_it_says(self):
+        from studio import agent
+        from studio.opengl import OpenGLStudio
+        execute = lambda q, local: agent.run(q.pop("action"), q, backend=OpenGLStudio(), local=local)
+        parts, _ = somebody("out", "out")
+        path = saved(self.folder/"hero.obj", parts, turn=UPRIGHT)
+        plain = execute({"action": "bring", "model": str(path)}, local=True)
+        self.assertIn("--kind person", plain["alive"])
+        told = execute({"action": "bring", "model": str(path), "kind": "person"}, local=True)
+        self.assertTrue(told["ready"])
+        self.assertEqual(told["use"]["json"]["do"], "walk")
+        self.assertEqual(set(told["joints"]), {"body", "head", "left_arm", "right_arm", "left_leg", "right_leg"})
+        told = execute({"action": "bring", "model": "hero", "set": {"joints": {"left_arm": [[.2, 0, 1.35], [.4, 0, 1.15], [.55, 0, 1.0], [.6, 0, .95]]}}}, local=True)
+        self.assertEqual(told["joints"]["left_arm"][1], [.4, 0, 1.15])
+
+    def test_a_scene_moves_it_and_an_export_takes_its_bones_along(self):
+        from studio import models
+        from studio.export import export
+        from studio.scene import Shot
+        from studio.schema import Problem
+        parts, _ = somebody("out", "out")
+        self.taken(parts)
+        self.taken(parts, {"vertex_colors": False}, name="flat")
+        scene = lambda name, **q: {"version": "1", "duration": 2, "materials": {"m": {"color": "#ffffff"}}, "camera": {"eye": [0, -5, 1], "target": [0, 0, 1], "fov": 40}, "light": {"direction": [-0.5, -0.7, 0.8], "power": 1.5, "ambient": 0.5}, "objects": {"one": {"shape": "model", "model": name, "material": "m", **q}}}
+        shot = Shot(scene("hero", do="walk"))
+        self.assertFalse(shot.static)
+        a, b = (shot.frame(t)[0].objects[0].joints["body"] for t in (0, 1.5))
+        self.assertGreater(np.linalg.norm(a-b), 1)
+        told = export("hero")
+        self.assertGreaterEqual(told["bones"], 12)
+        with self.assertRaisesRegex(Problem, "--kind person"):
+            Shot(scene("flat", do="walk"))
+
+    def test_joints_are_looked_over(self):
+        from studio import models
+        from studio.schema import Problem
+        parts, _ = somebody()
+        path = saved(self.folder/"hero.obj", parts, turn=UPRIGHT)
+        for own, word in (({"kind": "robot"}, "person or animal"), ({"joints": {"body": [[0, 0, 0], [0, 0, 1]]}}, "kind"), ({"kind": "person", "joints": {"left_arm": [[0, 0]]}}, "metres"),
+                          ({"kind": "person", "joints": {"hat": {"points": [[0, 0, 1.6], [0, 0, 1.7]], "on": "nothing"}}}, "Choose")):
+            with self.subTest(own=own), self.assertRaisesRegex(Problem, word):
+                models.take_in(path, own)
+
+
+if __name__ == "__main__":
+    unittest.main()

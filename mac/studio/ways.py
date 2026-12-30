@@ -422,7 +422,7 @@ def went(shot, name, item, t, turn, posed):
                               at, turn, scale, facing, origin, unit)
             origin = origin+[0, 0, footing.root_height()]
         return np.asarray(origin)*unit
-    mover = getattr(shot.meshes[name], "mover", None) if item["shape"] == "figure" else getattr(getattr(shot.sculptures.get(name), "bones", None), "mover", None)
+    mover = getattr(shot.meshes[name], "mover", None) if item["shape"] == "figure" else getattr(shot.models[name].frame, "mover", None) if item["shape"] == "model" else getattr(getattr(shot.sculptures.get(name), "bones", None), "mover", None)
     if not mover or not item.get("do"):
         return np.zeros(3)
     from .moves import steered

@@ -83,7 +83,7 @@ ACTIONS = {
               {"picture":{"type":"string","description":"Path of a PNG, JPEG or WebP, on the command line also of a folder of them, or the name of a figure or place already brought in."},
                "model":{"type":"string","description":"Path of a .glb, .gltf, .fbx, .usd, .obj, .stl or .ply file or of any other kind, or the name of a model already brought in. For a kind Ashen does not know yet the answer says how to teach it."},
                "set":{"type":"object","description":"For a picture: parts to correct, such as {\"right_arm\": [[x,y],[x,y],[x,y]]} in pixels, null removes a part. For a folder of pictures: the side each one shows, in degrees, such as {\"back.jpg\": 180}, null leaves one out, and in \"worn\" the things it carries, such as {\"worn\": [{\"name\": \"pouch\", \"deep\": 3, \"faces\": 90, \"seen\": {\"right-90.jpg\": [[x,y],[x,y],[x,y],[x,y]]}}]}, the corners of each face in pixels. For a model: {\"turn\": [90,0,0]}, {\"materials\": {\"Body\": {\"base\": \"skin.png\", \"roughness\": 0.4}}} or {\"keep_origin\": true}."},
-               "kind":{**choice("person","animal","thing","place","model","scene"),"description":"What a picture shows, when Ashen takes it for something else. person makes a figure of a folder whose file names say no sides. scene takes a file with a whole world as a scene of its own, with its things, lights, cameras and motion, and model takes it as one thing."}, "height":{**number(.01,100),"description":"How tall it is, in metres."},
+               "kind":{**choice("person","animal","thing","place","model","scene"),"description":"What a picture shows, when Ashen takes it for something else. For a model without bones person or animal finds its limbs, so it walks, waves and dances. person makes a figure of a folder whose file names say no sides. scene takes a file with a whole world as a scene of its own, with its things, lights, cameras and motion, and model takes it as one thing."}, "height":{**number(.01,100),"description":"How tall it is, in metres."},
                "near":{"anyOf":[{"type":"string"},array(number(-1e5,1e5),3,4)],"description":"A closer look. At a place, with a fine ruler: one of its things by name, or [x, y, width] in pixels of the picture. At a figure from several pictures, laid over them: a part of the body such as face or left hand, a picture by name, or both, such as \"front-0 face\", or everything for each part of the body beside each picture that shows it, the least alike first."}}),
     "sculpt": ("Sculpt anything, from a shoe to a dragon to a person. Pass a name, then follow `do` and `next` until ready is true. Every answer has the same fields.",
                {"sculpture":{"type":"string","description":"A name for it, such as dragon. The same name takes it further."},
@@ -460,7 +460,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             if model and local and (params.get("kind") == "scene" or not params.get("kind") and what not in models.names()) and Path(what).expanduser().is_file() and (came := connected(what, params, way, backend)): return came
             if not model and not (what and getattr(backend, "places", False) and "model" not in params):
                 raise Problem("model", "Give a supported 3D model file or a saved model name"+(". A picture goes in as picture" if getattr(backend, "places", False) else ". Pictures become figures and places with OpenGL on Linux or on a Mac"))
-            if model and not local and (not re.fullmatch(models.NAME, what) or params.get("set") or params.get("height")):
+            if model and not local and (not re.fullmatch(models.NAME, what) or params.get("set") or params.get("height") or params.get("kind")):
                 raise Problem("model", "Import or change files with ./run.sh agent bring, then use the saved model name")
         elif what and Path(what).expanduser().is_dir():
             from . import sides
@@ -480,8 +480,8 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         from . import models
         if not backend and what not in models.names() and (what.lower().endswith(models.KINDS) and Path(what).expanduser().is_file() or connect_first(what)): return connected(what, params, way)
         if "model" in params or what.lower().endswith(models.KINDS) or what in models.names():
-            if params.get("kind") not in (None, "model"): raise Problem("kind", "This is a model. Leave kind out")
-            return models.advance(what, params.get("set"), params.get("height"), way)
+            if params.get("kind") not in (None, "model", "person", "animal"): raise Problem("kind", "A model without bones can be a person or an animal. It needs no other kind")
+            return models.advance(what, params.get("set"), params.get("height"), way, params.get("kind") if params.get("kind") != "model" else None)
         from .figures import advance
         return advance(params["picture"], params.get("set"), params.get("kind"), params.get("height"), way, params.get("near"))
     if action == "sculpt":
@@ -1060,7 +1060,7 @@ def arguments(argv, script=False, backend=None, launcher="./run.sh"):
         parser.add_argument("--start", help="sculpt: person, man, blank or a finished sculpture to copy, such as mei or traveler")
         parser.add_argument("--near", help="film: look closer at a shot or a second. sculpt: at a part, face, or [x, y, z, width] in centimetres, or words for the list of words again. bring: at a thing in a place, or [x, y, width] in pixels, or at a part of a figure laid over its pictures, such as face or 'front-0 left hand'")
         parser.add_argument("--move", help="sculpt: see it move, such as walk, or a JSON list of moves with from and to in seconds. export: the clip a .usdz plays")
-        parser.add_argument("--kind", choices=["person","animal","thing","place","sculpture","figure","model","scene"], help="bring: what the picture shows, or scene for a file with a whole world. export: which one, when two things share a name")
+        parser.add_argument("--kind", choices=["person","animal","thing","place","sculpture","figure","model","scene"], help="bring: what the picture shows, or scene for a file with a whole world. For a model without bones, person or animal gives it limbs so it walks. export: which one, when two things share a name")
         parser.add_argument("--format", help="export: glb for Blender, game engines and the web, usdz for iPhone and Quick Look, stl for 3D printing, obj, ply, or any other kind, which Ashen can be taught")
         parser.add_argument("--sound", help="export: a take, a movie or a sound file whose sound goes along with a scene")
         parser.add_argument("--triangles", type=int, help="export: about how many triangles it may have")

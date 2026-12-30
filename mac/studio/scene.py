@@ -546,7 +546,7 @@ class Shot:
                 made = self.models[key] = load(item["model"])
                 self.meshes[key] = list(made.meshes.values())[0]
                 try:
-                    made.at(0, item.get("clip"), item.get("shapes"), item.get("pose"))
+                    made.at(0, item.get("clip"), item.get("shapes"), item.get("pose"), item.get("do"), item.get("life"))
                 except (ValueError, TypeError) as e:
                     raise Problem(f"$.objects.{key}", str(e)) from None
                 self.shapely(key, lambda name: made.at(0, "none", {name:0}))
@@ -948,7 +948,7 @@ class Shot:
             if k in self.models and k in self.hands:
                 from .model import vertices
                 from ashen_core import Mesh
-                parts,_ = self.models[k].at(t,item.get("clip"),item.get("shapes"),item.get("pose"))
+                parts,_ = self.models[k].at(t,item.get("clip"),item.get("shapes"),item.get("pose"),item.get("do"),item.get("life"),self.headings.get(k))
                 # Find the grip in model coordinates, before the actor moves the root.
                 points = [vertices(m,slice(None,None,1))@a[:3,:3].T+a[:3,3] for _,m,a in parts]
                 mesh = Mesh.__new__(Mesh)
@@ -1093,7 +1093,7 @@ class Shot:
                 mesh = later(past(key),(make,None,time,item.get("seed",0),dye,opts,holds))
             if item["shape"] == "model":
                 made = self.models[key]
-                parts, nodes = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"))
+                parts, nodes = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"),item.get("do"),item.get("life"),self.headings.get(key))
                 mesh = parts[made.main][1]
             if item["shape"] == "measured":
                 dye = materials[item["material"]].color if "material" in item else "#355064"
