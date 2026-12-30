@@ -36,6 +36,7 @@ from PIL import Image
 from gl import create_standalone_context, describe
 from studio.flatten import BATCH, LIMIT, flatten, mirror, visible_ranges
 from studio.matter import mirrors
+from studio.threads import together
 from .scene import Camera, Scene, unit, vector, view_matrix
 
 # How the sun's maps follow the camera is worked out in one place, for the Mac and here.
@@ -440,9 +441,30 @@ def _short_bounds(points, starts, low, high):
     return low, high
 
 
+PIECE = 1 << 18  # vertices that one thread measures at a time
+
+
 def _bounds(vertices, starts):
     """Exact per-part bounds from the packed positions used by the GPU."""
     points = vertices[:, :3]
+    if len(points) <= 2*PIECE:
+        return _measured(points, starts)
+    # Cut long parts into pieces, give each thread some of them and put the parts together again. Taking the lesser of
+    # two lessers gives what one pass over both gives, so the number of threads changes nothing.
+    cuts = np.union1d(starts, np.arange(0, len(points), PIECE))
+    groups = np.unique(np.r_[0, np.searchsorted(cuts, np.arange(PIECE, len(points), PIECE)), len(cuts)])
+    edges = np.r_[cuts, len(points)]
+
+    def some(k):
+        a, b = groups[k], groups[k+1]
+        return _measured(points[edges[a]:edges[b]], cuts[a:b]-edges[a])
+
+    low, high = (np.concatenate(side) for side in zip(*together(some, range(len(groups)-1))))
+    whole = cuts.searchsorted(starts)
+    return np.minimum.reduceat(low, whole), np.maximum.reduceat(high, whole)
+
+
+def _measured(points, starts):
     # Keep the six strided reductions on the same small block of vertex rows.
     block = 9216  # 256 boxes, about 576 KiB at the standard vertex stride
     if len(points) <= block:

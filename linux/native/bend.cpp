@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <dispatch/dispatch.h>
 #include <simd/simd.h>
 #include <vector>
@@ -172,6 +173,124 @@ template <class F> void blocks(int64_t n, F f) {
 }
 }
 
+// How far each of some points is from the faces of some meshes, at most `reach`. Faces with a corner inside the box
+// (its low corner, then its high one) count, each as the points that `share` of its three corners give, `shares` of them.
+// Says whether there are any such points and leaves `away` alone when there are none. The nearest one is found in the
+// cells of a grid, the nearest cells first and only as far as one can still be nearer, which gives what a tree over
+// all of them would.
+extern "C" int ashen_near(const float *eye, int64_t eyes, const double *box, const float *const *points, const int64_t *count,
+                          const uint32_t *const *corners, const int64_t *triangles, int64_t meshes, const double *share, int64_t shares,
+                          double reach, float *away) {
+    struct P { double x, y, z; };
+    std::vector<P> near;
+    for (int64_t m = 0; m < meshes; ++m) {
+        const float *p = points[m];
+        const uint32_t *c = corners[m];
+        std::vector<uint8_t> close(static_cast<size_t>(count[m]));
+        blocks(count[m], [&](int64_t i) {
+            bool in = true;
+            for (int k = 0; k < 3; ++k) in &= p[3*i+k] > box[k] && p[3*i+k] < box[3+k];
+            close[size_t(i)] = in;
+        });
+        const int64_t K = 4096;
+        std::vector<std::vector<uint32_t>> some(size_t((triangles[m]+K-1)/K));
+        each(int64_t(some.size()), [&](int64_t j) {
+            for (int64_t t = j*K; t < std::min(triangles[m], (j+1)*K); ++t)
+                if (close[c[3*t]] | close[c[3*t+1]] | close[c[3*t+2]]) some[size_t(j)].push_back(uint32_t(t));
+        });
+        std::vector<size_t> from(some.size()+1, near.size());
+        for (size_t j = 0; j < some.size(); ++j) from[j+1] = from[j]+some[j].size()*size_t(shares);
+        near.resize(from.back());
+        each(int64_t(some.size()), [&](int64_t j) {
+            size_t to = from[size_t(j)];
+            for (const uint32_t t : some[size_t(j)])
+                for (int64_t s = 0; s < shares; ++s) {
+                    double q[3];
+                    for (int x = 0; x < 3; ++x)
+                        q[x] = share[3*s]*p[3*size_t(c[3*size_t(t)])+x]+share[3*s+1]*p[3*size_t(c[3*size_t(t)+1])+x]+share[3*s+2]*p[3*size_t(c[3*size_t(t)+2])+x];
+                    near[to++] = {q[0], q[1], q[2]};
+                }
+        });
+    }
+    if (near.empty()) return 0;
+    // Cells a quarter of the reach wide, over the box and one reach round it. Nothing farther out can be near enough.
+    double low[3], wide = reach/4;
+    int64_t dims[3];
+    for (;;) {
+        double cells = 1;
+        for (int k = 0; k < 3; ++k) {
+            low[k] = box[k]-reach;
+            const double long_ = std::max(0., box[3+k]+reach-low[k]);
+            cells *= std::floor(long_/wide)+1;
+        }
+        if (cells <= double(1 << 21)) break;
+        wide *= 2;
+    }
+    for (int k = 0; k < 3; ++k) dims[k] = int64_t(std::floor(std::max(0., box[3+k]+reach-low[k])/wide))+1;
+    const auto cell = [&](const P &q, int64_t *at) {
+        const double v[3] = {q.x, q.y, q.z};
+        bool in = true;
+        for (int k = 0; k < 3; ++k) {
+            const double f = std::floor((v[k]-low[k])/wide);
+            in &= f >= -1 && f <= double(dims[k]);
+            at[k] = in ? int64_t(f) : 0;
+        }
+        return in;
+    };
+    std::vector<int64_t> of(near.size(), -1), first(size_t(dims[0]*dims[1]*dims[2])+1, 0);
+    for (size_t i = 0; i < near.size(); ++i) {
+        int64_t at[3];
+        if (!cell(near[i], at) || at[0] < 0 || at[1] < 0 || at[2] < 0 || at[0] >= dims[0] || at[1] >= dims[1] || at[2] >= dims[2]) continue;
+        of[i] = (at[0]*dims[1]+at[1])*dims[2]+at[2];
+        ++first[size_t(of[i])+1];
+    }
+    for (size_t k = 1; k < first.size(); ++k) first[k] += first[k-1];
+    std::vector<P> sorted(size_t(first.back()));
+    std::vector<int64_t> next(first.begin(), first.end()-1);
+    for (size_t i = 0; i < near.size(); ++i) if (of[i] >= 0) sorted[size_t(next[size_t(of[i])]++)] = near[i];
+    // The cells around one, from the nearest, with how near anything in them can be to a point of the middle one.
+    struct Step { int64_t x, y, z; double least; };
+    std::vector<Step> steps;
+    const int64_t R = int64_t(std::ceil(reach/wide));
+    for (int64_t x = -R; x <= R; ++x)
+        for (int64_t y = -R; y <= R; ++y)
+            for (int64_t z = -R; z <= R; ++z) {
+                double least = 0;
+                for (const int64_t d : {x, y, z}) { const double gap = double(std::max<int64_t>(0, std::abs(d)-1))*wide; least += gap*gap; }
+                if (least < reach*reach) steps.push_back({x, y, z, least});
+            }
+    std::stable_sort(steps.begin(), steps.end(), [](const Step &a, const Step &b) { return a.least < b.least; });
+    const double slack = 1e-9;      // a point on the side of a cell may land in either
+    blocks(eyes, [&](int64_t i) {
+        const P e = {eye[3*i], eye[3*i+1], eye[3*i+2]};
+        const double v[3] = {e.x, e.y, e.z};
+        double best = HUGE_VAL;
+        int64_t at[3];
+        if (cell(e, at))
+            for (const Step &step : steps) {
+                const double still = std::min(best, reach*reach);
+                if (step.least*(1-1e-9) >= still) break;
+                const int64_t here[3] = {at[0]+step.x, at[1]+step.y, at[2]+step.z};
+                bool in = true;
+                double least = 0;
+                for (int k = 0; k < 3; ++k) {
+                    in &= here[k] >= 0 && here[k] < dims[k];
+                    const double side = low[k]+double(here[k])*wide, gap = std::max(0., std::max(side-v[k], v[k]-side-wide)-slack);
+                    least += gap*gap;
+                }
+                if (!in || least >= still) continue;
+                const size_t c = size_t((here[0]*dims[1]+here[1])*dims[2]+here[2]);
+                for (int64_t j = first[c]; j < first[c+1]; ++j) {
+                    const P &q = sorted[size_t(j)];
+                    const double dx = e.x-q.x, dy = e.y-q.y, dz = e.z-q.z;
+                    best = std::min(best, dx*dx+dy*dy+dz*dz);
+                }
+            }
+        away[i] = float(std::min(std::sqrt(best), reach));
+    });
+    return 1;
+}
+
 // Without corners, as for hair, only the bones turn the normals.
 extern "C" void ashen_bend(const float *points, const float *normals, const Bind *bind, int64_t n, const Bone *bones, int64_t count,
                            const uint32_t *corners, int64_t triangles, float *bent, float *directions) {
@@ -185,6 +304,43 @@ extern "C" void ashen_bend(const float *points, const float *normals, const Bind
     std::vector<float> sums[2];
     each(2, [&](int64_t k) { sums[k] = facing(k ? bent : points, n, corners, triangles); });
     blocks(n, [&](int64_t i) { restretch(bind[i], bones, at(&sums[0][size_t(3*i)]), at(&sums[1][size_t(3*i)]), directions+3*i); });
+}
+
+inline uint64_t mixed(uint64_t h, uint64_t w) {
+    h = (h^w)*0x9E3779B97F4A7C15ull;
+    return h^(h>>29);
+}
+
+// A print of some bytes, the same on any number of threads. It tells whether they are still what they were.
+extern "C" uint64_t ashen_print(const uint8_t *data, int64_t bytes) {
+    const int64_t K = 1 << 18;
+    std::vector<uint64_t> some(size_t((bytes+K-1)/K));
+    each(int64_t(some.size()), [&](int64_t j) {
+        uint64_t h = mixed(0x243F6A8885A308D3ull, uint64_t(j));
+        int64_t i = j*K;
+        const int64_t end = std::min(bytes, i+K);
+        for (uint64_t w; i+8 <= end; i += 8) { std::memcpy(&w, data+i, 8); h = mixed(h, w); }
+        for (; i < end; ++i) h = mixed(h, data[i]);
+        some[size_t(j)] = h;
+    });
+    uint64_t h = uint64_t(bytes);
+    for (const uint64_t one : some) h = mixed(h, one);
+    return h;
+}
+
+// A print of which points have no side, for these get a row for each corner below.
+extern "C" uint64_t ashen_sideless(const float *normals, int64_t points) {
+    const int64_t K = 1 << 14;
+    std::vector<uint64_t> some(size_t((points+K-1)/K));
+    each(int64_t(some.size()), [&](int64_t j) {
+        uint64_t h = 0;
+        for (int64_t i = j*K; i < std::min(points, (j+1)*K); ++i)
+            if (!(simd_length_squared(at(normals+3*i)) > 1e-12f)) h = mixed(h, uint64_t(i)+1);
+        some[size_t(j)] = h;
+    });
+    uint64_t h = uint64_t(points);
+    for (const uint64_t one : some) h = mixed(h, one);
+    return h;
 }
 
 // Give every point of a sculpture one row, however many corners share it. `from` gets the first corner of each row and
@@ -211,9 +367,10 @@ extern "C" void ashen_share(const float *normals, int64_t points, const uint32_t
 // Lay a sculpture out as flatten.py does, one row for each corner: point, normal, colour and finish, then what its
 // material and its copy give all of it, and last the point at rest where the row has room for it. `place` and `turn`
 // hold the rows that take points and normals into the scene. With `from` there is a row only for each corner in it. `still` gets what the look of skin and hair needs on top,
-// as said in deform.py.
+// as said in deform.py, and `share` then says how open each point is.
 extern "C" void ashen_spread(const float *points, const float *normals, const float *surface, const float *rest, const uint32_t *corners, const uint32_t *from, int64_t n,
-                             const float (*place)[4], const float (*turn)[4], const float *row, int64_t wide, float *out, float *still, int kind) {
+                             const float (*place)[4], const float (*turn)[4], const float *row, int64_t wide, float *out, float *still, int kind,
+                             const float *share) {
     blocks(n, [&](int64_t i) {
         const int64_t corner = from ? from[i] : i;
         const size_t k = 3*size_t(corners[corner]);
@@ -235,6 +392,8 @@ extern "C" void ashen_spread(const float *points, const float *normals, const fl
         if (!still) return;
         float *s = still+4*i;
         s[0] = s[1] = s[2] = s[3] = 0.f;
+        // How open the point is. Hair has a free slot in its finish. The others have one beside their place at rest.
+        if (share) (kind == 11 ? o[9] : s[3]) = share[corners[corner]];
         if (kind == 9) put(s, at(rest+k));
         if (kind != 11) return;
         // The normals of hair run along it and finish.y is half its width, as in strandPoint in Core.metal.

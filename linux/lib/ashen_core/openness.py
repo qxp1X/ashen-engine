@@ -4,6 +4,7 @@ Hair is thousands of strands with air between them. No single one hides the sky 
 below, but all of them together do. This counts how much of everything lies in each small cell of space around the
 hair and looks outward from there in many directions. It works on the sculpture at rest, once for every shape."""
 from copy import copy
+import ctypes as ct
 
 import numpy as np
 
@@ -132,7 +133,6 @@ def opened(scene):
 
 def lidded(scene):
     """How far each point of an eye is from the skin around it, in metres, as the lids stand in this pose."""
-    from scipy.spatial import cKDTree
     scene = copy(scene)
     scene.objects = [copy(item) for item in scene.objects]
     groups = {}
@@ -144,16 +144,28 @@ def lidded(scene):
         for item in items:
             if item.mesh.alive != 10 or not skins:
                 continue
-            eye = item.mesh.positions
-            low, high = eye.min(0)-.004, eye.max(0)+.004
-            near = []
-            for skin in skins:
-                close = ((skin.positions > low) & (skin.positions < high)).all(1)
-                sides = skin.corners.reshape(-1, 3)
-                near.append(FINE @ skin.positions[sides[close[sides].any(1)]])      # the points of a face lie too far apart
-            near = np.concatenate(near).reshape(-1, 3)
-            if len(near):
-                away = cKDTree(near).query(eye, distance_upper_bound=.004)[0]
+            away = _away(item.mesh.positions, skins)
+            if away is not None:
                 item.mesh = copy(item.mesh)
-                item.mesh.open = None, np.minimum(away, .004).astype("f4")
+                item.mesh.open = None, away
     return scene
+
+
+def _away(eye, skins, reach=.004):
+    """How far each point of an eye is from the faces of some skins, at most `reach`, or None without any skin nearby.
+    The points of a face lie too far apart, so some between them count as well."""
+    from studio.clay import _at, _native
+    eye = np.ascontiguousarray(eye, "f4")
+    box = np.ascontiguousarray(np.r_[eye.min(0)-reach, eye.max(0)+reach], "f8")
+    points = [np.ascontiguousarray(skin.positions, "f4") for skin in skins]
+    corners = [np.ascontiguousarray(skin.corners, "u4") for skin in skins]
+    for p, c in zip(points, corners):
+        if len(c) and c.max() >= len(p):
+            raise ValueError("A corner of a skin points past its last vertex")
+    share, away = np.ascontiguousarray(FINE), np.empty(len(eye), "f4")
+    many = lambda kind, values: (kind*len(skins))(*values)
+    found = _native().ashen_near(_at(eye), ct.c_int64(len(eye)), _at(box), many(ct.c_void_p, (p.ctypes.data for p in points)),
+                                 many(ct.c_int64, map(len, points)), many(ct.c_void_p, (c.ctypes.data for c in corners)),
+                                 many(ct.c_int64, (len(c)//3 for c in corners)), ct.c_int64(len(skins)), _at(share),
+                                 ct.c_int64(len(share)), ct.c_double(reach), _at(away))
+    return away if found else None

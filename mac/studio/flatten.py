@@ -11,6 +11,8 @@ from copy import copy
 
 import numpy as np
 
+from .threads import together
+
 BATCH = 16384  # corners per batch of temporary transforms and normal lengths
 LIMIT = 8_000_000  # triangles, about 1.5 GB of rows. Where corners share them, more triangles fit
 
@@ -147,11 +149,18 @@ def material_row(mat, plain=False):
 
 def _normalize(normals):
     # Three components in float32, in the same order as the row-wise norm.
-    for first in range(0, len(normals), BATCH):
+    def measured(first):
         rows = normals[first:first+BATCH]
         x, y, z = rows.T
         length = x*x + y*y + z*z
         rows /= np.sqrt(length)[:, None]
+
+    starts = range(0, len(normals), BATCH)
+    if len(normals) <= 16*BATCH:
+        for first in starts:
+            measured(first)
+    else:      # each row by itself, so any thread may take any batch
+        together(measured, starts)
 
 
 def _corners(out, rows, order):

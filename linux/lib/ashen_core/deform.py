@@ -147,8 +147,13 @@ class Spread:
             total = sum(filled(item) for item in scene.objects)
             if "index" not in kept or len(kept["index"]) != total:
                 kept.pop("index", None)
+                kept.pop("laid", None)
                 kept["index"], kept["sent"] = np.zeros(total, "u4"), False
             self.index, self.corner = kept["index"], 0
+            # What the layout before this one left in the index, and how the corners of each mesh were shared out.
+            self.lay_before, self.lay_now = kept.pop("laid", {}), {}
+            self.met_before, self.met = kept.pop("met", {}), {}
+            kept["laid"], kept["met"] = self.lay_now, self.met
 
     @staticmethod
     def lays(item):
@@ -162,28 +167,59 @@ class Spread:
         index, each = self.index[self.corner:self.corner+size], size//max(count, 1)
         self.corner += size
         if size and self.lays(item):
-            from studio.clay import _at, _native
-            normals, corners = np.ascontiguousarray(item.mesh.normals, "f4"), np.ascontiguousarray(order, "u4")
-            first, rows, fresh = np.empty(each, "u4"), ct.c_int64(), ct.c_int()
-            _native().ashen_share(_at(normals), ct.c_int64(len(normals)), _at(corners), ct.c_int64(each), int(getattr(item.mesh, "alive", 0)),
-                                  ct.c_uint32(self.used), _at(first), _at(index), ct.byref(rows), ct.byref(fresh))
-            if fresh.value:
-                self.kept["sent"] = False
-            copies, each = index.reshape(count, each), rows.value
-            if self.used+count*each > 3*LIMIT:      # flatten refuses this scene. Do not lay out the copies first
-                self.used += count*each
-                return count*each
-            first = first[:each].copy()
-            order = corners[first]
-            for k in range(1, count):
-                self._count(copies[k], copies[0]+np.uint32(k*each))
+            key, first, order, rows = self._meet(item.mesh, each)
+            if self.used+count*rows > 3*LIMIT:      # flatten refuses this scene. Do not lay out the copies first
+                self.used += count*rows
+                return count*rows
+            tag = key, self.used, count, size
+            if self.lay_before.get(self.corner-size) != tag:
+                self._share(item.mesh, index[:each])
+                copies = index.reshape(count, each)
+                for k in range(1, count):
+                    self._count(copies[k], copies[0]+np.uint32(k*rows))
+            self.lay_now[self.corner-size] = tag
+            each = rows
         else:
-            self._count(index, np.arange(self.used, self.used+size, dtype="u4"))
+            tag = None, self.used, count, size
+            if self.lay_before.get(self.corner-size) != tag:
+                self._count(index, np.arange(self.used, self.used+size, dtype="u4"))
+            self.lay_now[self.corner-size] = tag
         self.each.append(each)
         self.orders.append(order)
         self.firsts[self.used] = first
         self.used += count*each
         return count*each
+
+    def _meet(self, mesh, each):
+        """What tells this way of sharing apart, the first corner of each row of a mesh, the points these are and how many
+        rows there are. That stays as long as the corners do and the same points lack a side, so it is worked out again only
+        when one of them changes."""
+        from studio.clay import _at, _native
+        normals, corners = np.ascontiguousarray(mesh.normals, "f4"), np.ascontiguousarray(mesh.corners, "u4")
+        if len(corners) != each:
+            raise ValueError("Every copy needs the same corners")
+        library, kind = _native(), int(getattr(mesh, "alive", 0))
+        library.ashen_print.restype = library.ashen_sideless.restype = ct.c_uint64
+        key = (len(normals), each, kind, library.ashen_print(_at(corners), ct.c_int64(corners.nbytes)),
+               None if kind == 11 else library.ashen_sideless(_at(normals), ct.c_int64(len(normals))))
+        met = self.met.get(key) or self.met_before.get(key)
+        if met is None:
+            first, rows = self._share(mesh, np.empty(each, "u4"))
+            first = first[:rows].copy()
+            met = first, corners[first], rows
+        self.met[key] = met
+        return key, *met
+
+    def _share(self, mesh, index):
+        """Write the row of every corner of a mesh into its part of the index, counted on from the rows used so far."""
+        from studio.clay import _at, _native
+        normals, corners = np.ascontiguousarray(mesh.normals, "f4"), np.ascontiguousarray(mesh.corners, "u4")
+        first, rows, fresh = np.empty(len(corners), "u4"), ct.c_int64(), ct.c_int()
+        _native().ashen_share(_at(normals), ct.c_int64(len(normals)), _at(corners), ct.c_int64(len(corners)), int(getattr(mesh, "alive", 0)),
+                              ct.c_uint32(self.used), _at(first), _at(index), ct.byref(rows), ct.byref(fresh))
+        if fresh.value:
+            self.kept["sent"] = False
+        return first, rows.value
 
     def _count(self, index, rows):
         if not np.array_equal(index, rows):
@@ -219,17 +255,16 @@ class Spread:
         points, normals = np.ascontiguousarray(mesh.positions, "f4"), np.ascontiguousarray(mesh.normals, "f4")
         rest = np.ascontiguousarray(getattr(mesh, "still", points), "f4")
         size = len(corners) if first is None else len(first)
+        share = None
+        if self.lifelike and self.still is not None:
+            share = getattr(mesh, "open", (None, None))[1]
+            share = np.ones(len(points), "f4") if share is None else np.ascontiguousarray(share, "f4")
+            if len(share) != len(points):
+                raise ValueError("Every point needs its openness")
         for k in range(count):
             a = start+k*size
             still = None if self.still is None else _at(self.still[a:a+size])
             _native().ashen_spread(_at(points), _at(normals), _at(surface), _at(rest), _at(corners), None if first is None else _at(first), ct.c_int64(size), _at(place[k]), _at(turn[k]),
-                                   _at(rows[k % len(rows)]), ct.c_int64(wide), _at(vertices[a:a+size]), still, int(getattr(mesh, "alive", 0)))
-            if self.lifelike and still is not None:
-                # Hair has a free slot in its finish. The others have one beside their place at rest.
-                share = getattr(mesh, "open", (None, None))[1]
-                share = 1. if share is None else share[corners if first is None else corners[first]]
-                if getattr(mesh, "alive", 0) == 11:
-                    vertices[a:a+size, 9] = share
-                else:
-                    self.still[a:a+size, 3] = share
+                                   _at(rows[k % len(rows)]), ct.c_int64(wide), _at(vertices[a:a+size]), still, int(getattr(mesh, "alive", 0)),
+                                   None if share is None else _at(share))
         return True
