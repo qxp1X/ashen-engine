@@ -183,11 +183,13 @@ def material_row(mat, plain=False):
 
 def _normalize(normals):
     # Three components in float32, in the same order as the row-wise norm.
+    quiet = np.geterr()      # a thread does not know what whoever asks lets pass
     def measured(first):
         rows = normals[first:first+BATCH]
         x, y, z = rows.T
         length = x*x + y*y + z*z
-        rows /= np.sqrt(length)[:, None]
+        with np.errstate(**quiet):
+            rows /= np.sqrt(length)[:, None]
 
     starts = range(0, len(normals), BATCH)
     if len(normals) <= 16*BATCH:
