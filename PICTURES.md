@@ -1,6 +1,6 @@
 # Bring a picture to life
 
-Modified 2026-12-28 by qxp1X, unofficial Linux work: finished figures can be drawn on Linux.
+Modified 2026-12-31 by qxp1X, unofficial Linux work: ears and a tail are named, and `unsure` says which arm to check.
 
 [Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Characters](CHARACTERS.md)
 

@@ -1,4 +1,7 @@
-"""Poses that change at every moment must not pile up, and bones stay the same to the last bit."""
+"""Poses that change at every moment must not pile up, and bones stay the same to the last bit.
+
+Modified 2026-12-31 by qxp1X, unofficial Linux work: walks stay apart by heading, life and placed arms.
+"""
 import unittest
 
 import numpy as np

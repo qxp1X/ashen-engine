@@ -5,7 +5,10 @@ them, and what each one shows lies on that solid. Seen from where a picture was 
 and in between two it goes from the one to the other.
 
 A folder of pictures is all it takes. Whole pictures show the figure from top to toe, close ones the top of it.
-Ashen works out where each was taken from, lays them on each other and says which side it has not seen."""
+Ashen works out where each was taken from, lays them on each other and says which side it has not seen.
+
+Modified 2026-12-31 by qxp1X, unofficial Linux work: an arm may have one stretch.
+"""
 from copy import copy
 import ctypes as ct
 from functools import partial

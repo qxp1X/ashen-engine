@@ -2,7 +2,7 @@
 
 Added 2026-12-28 by qxp1X, unofficial Linux work.
 
-This is an unofficial community fork for Linux and WSL2, published at <https://github.com/qxp1X/ashen-engine>. It builds on [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine) at commit `cb912afe`, which is Studio City 1.13. That is an independent fork of [Nick's Ashen Engine](https://github.com/nkieswetter/ashen-engine). Neither of them is affiliated with this fork or endorses it. Report problems with what is listed here in [the issues of this fork](https://github.com/qxp1X/ashen-engine/issues), not to them.
+This is an unofficial community fork for Linux and WSL2, published at <https://github.com/qxp1X/ashen-engine>. It builds on [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine) at commit `2d79581c`, which is Studio City 2.1 and what followed until 30 December 2026. That is an independent fork of [Nick's Ashen Engine](https://github.com/nkieswetter/ashen-engine). Neither of them is affiliated with this fork or endorses it. Report problems with what is listed here in [the issues of this fork](https://github.com/qxp1X/ashen-engine/issues), not to them.
 
 ## Who made what
 
@@ -29,11 +29,12 @@ The picture on Linux is theirs. Without the settings below, this fork differs wh
 | A log of what each edit changed | [Guide](LINUX.md#what-an-edit-changed) |
 | Two Piper voices, English and Czech, and an error instead of Czech read by an English voice | [Guide](LINUX.md#piper) |
 | `--png-writers` and `--png-level` for Bridge | [Guide](LINUX.md#bridge) |
-| An error when OpenGL refuses a frame, FFmpeg stops early or a disk is full | `linux/lib/ashen_core/renderer.py`, `linux/encode.py`, `linux/lib/media.py` |
+| An error when FFmpeg stops early or a disk is full | `linux/encode.py`, `linux/lib/media.py` |
 | A note when a film was drawn partly on a GPU and partly on the CPU | `mac/studio/film.py` |
-| Model files: limits for damaged and unpacking files, more kinds of pictures, sizes of turned models | `mac/studio/model.py`, `gltf.py`, `fbx.py`, `paint.py` |
+| Model files: limits for damaged and unpacking files, more kinds of pictures | `mac/studio/model.py`, `gltf.py`, `fbx.py`, `paint.py` |
 | Faster packing of people, models and letters, with the same vertices | `mac/studio/flatten.py` |
-| Scenes with a finished figure from a picture, such as the fox | `linux/lib/ashen_core/deform.py` |
+| A model without bones gets limbs, so it walks, waves and dances | [Guide](MODELS.md#a-model-without-bones), `mac/studio/limbs.py` |
+| Ears and a tail on one picture get their names, and `unsure` says which arm to check | [Guide](PICTURES.md), `mac/studio/figures.py` |
 | Damaged fonts no longer stop a title | `linux/lib/studio/letters.py` |
 | CUDA: reflections in water, pixel edges and painted figures closer to OpenGL | [Guide](gpu/README.md) |
 | `bash run.sh` works without the permission to execute | `run.sh` |
@@ -42,29 +43,16 @@ The commands never look for a newer release by themselves here (`LOOKS` in `mac/
 
 `mac/studio/` is shared with the Mac. The changes there were not tested on a Mac.
 
-## Taken early from embwl0x
-
-These changes were made after `cb912afe` and are taken one by one, with their authors. The rest of Studio City 2 and 2.1 is not in this fork.
-
-| Commits at embwl0x | What | By |
-| --- | --- | --- |
-| `8969f44c` | Skin that faces the eye has no black dots | ptyll |
-| `5583e184`, `99a8adce` | [Even poses](LINUX.md#poses-close-together), when asked | ptyll, embwl0x |
-| `80b4494b`, `da341591`, `07a0491c`, `98f59d57`, `38767689` | Hair and cloth look back on moments that are kept, also in a crowd. The walks of a crowd take 128 MB in each process at most | ptyll, embwl0x |
-| `d735eaad`, `2262eb97` | Helpers start sooner, and a job ends without waiting for them | ptyll, embwl0x |
-| `46f4818d`, `a86466d8`, `1436742e`, `c03b932c`, `f359edcd` | Posed sculptures are laid out with less repeated work | ptyll, embwl0x |
-
-Parts for modules that this fork does not have, `mac/studio/weight.py` and `doing.py`, and for lips that open are left out.
-
 ## Files changed
 
-Compared with embwl0x's commit `cb912afe`. Each of these files says so near its top.
+Compared with embwl0x's commit `2d79581c`. Each of these files says so near its top.
 
 | File | Change |
 | --- | --- |
 | `LINUX-PORT.md` | New. This page |
 | `LINUX.md` | Guide to what this fork adds |
-| `PICTURES.md` | Finished figures can be drawn on Linux |
+| `MODELS.md` | Models without bones |
+| `PICTURES.md` | Ears, a tail and `unsure` on one picture |
 | `README.md` | The note about this fork |
 | `gpu/README.md` | What differs from the OpenGL picture |
 | `gpu/backend.py` | Stops at lamps, and pictures nearer to OpenGL's |
@@ -72,13 +60,12 @@ Compared with embwl0x's commit `cb912afe`. Each of these files says so near its 
 | `gpu/studio_backend.py` | Lamps and shader hooks stop with a message before the first frame |
 | `gpu/test_backend.py` | Tests of the corrections to Warp |
 | `linux/bridge.py` | PNGs saved beside the drawing, --png-writers, --png-level and --encoder |
-| `linux/core.glsl` | Cutouts keep their colors in Mesa 26.0 without a graphics card, and skin that faces the eye has no holes |
+| `linux/core.glsl` | Cutouts keep their colors in Mesa 26.0 without a graphics card |
 | `linux/encode.py` | Movies on an NVIDIA card, and errors when FFmpeg stops early or a disk is full |
 | `linux/flicker.py` | New. Measures how much a movie flickers |
 | `linux/gl.py` | ASHEN_RENDERER and the Windows GPU under WSL2 |
-| `linux/lib/ashen_core/deform.py` | Figures from pictures, light in the layers of a place, and corners read once |
-| `linux/lib/ashen_core/openness.py` | A faster search for skin near eyes |
-| `linux/lib/ashen_core/renderer.py` | An error when OpenGL refuses a frame, whether a GPU draws, and parts at rest read once |
+| `linux/lib/ashen_core/deform.py` | Light in the layers of a place |
+| `linux/lib/ashen_core/renderer.py` | Whether a GPU draws, and cutouts in Mesa 26.0 |
 | `linux/lib/media.py` | Clips cut without encoding, movies without room for temporary files, and Ctrl-C |
 | `linux/lib/studio/dialogue.py` | Piper, the language of a line, and voices in the receipt |
 | `linux/lib/studio/edit_log.py` | New. The log of what an edit changed |
@@ -87,51 +74,52 @@ Compared with embwl0x's commit `cb912afe`. Each of these files says so near its 
 | `linux/lib/studio/piper.py` | New. Two Piper voices, their hashes and licences |
 | `linux/lib/studio/quality.py` | The plan names the encoder |
 | `linux/main.py` | Flicker, the edit log and a line about the Windows GPU |
-| `linux/native/bend.cpp` | Sculptures are laid out with less repeated work |
 | `linux/run.sh` | Help for the new settings and flicker |
 | `linux/tests/test_bridge.py` | New. Tests of the threads that save PNGs |
 | `linux/tests/test_edit_log.py` | New. Tests of the edit log |
 | `linux/tests/test_encode.py` | Tests of movies that stop, wait or are refused |
 | `linux/tests/test_encoders.py` | New. Tests of the choice of the encoder |
+| `linux/tests/test_figures.py` | Tests of ears, a tail and hands in front of the body |
 | `linux/tests/test_film.py` | New. Tests of films drawn on two devices |
 | `linux/tests/test_flatten.py` | Tests of shared corners |
 | `linux/tests/test_flicker.py` | New. Tests of the flicker measure |
 | `linux/tests/test_fork.py` | New. Tests of these notes, of this table and of the import numbers |
 | `linux/tests/test_gl.py` | Tests of the choice of the device |
-| `linux/tests/test_lagged_memory.py` | New. Tests of poses and walks that are kept |
-| `linux/tests/test_laid.py` | New. Tests of laying out sculptures |
+| `linux/tests/test_lagged_memory.py` | Test that walks stay apart by heading, life and placed arms |
+| `linux/tests/test_laid.py` | Test of what threads let pass |
 | `linux/tests/test_letters.py` | Tests of damaged fonts |
-| `linux/tests/test_lifelike.py` | Test of skin that faces the eye |
+| `linux/tests/test_limbs.py` | New. Tests of models that get limbs |
 | `linux/tests/test_linux.py` | Tests of the start without execute permission, MCP plans and shadows |
 | `linux/tests/test_models.py` | Tests of damaged and unusual model files |
 | `linux/tests/test_names.py` | New. Test that no Linux file hides one the shared code needs |
-| `linux/tests/test_once_for.py` | New. Tests of what is worked out once |
 | `linux/tests/test_one_core.py` | Every file is searched, and each exception is named |
 | `linux/tests/test_piper.py` | New. Tests of spoken lines |
 | `linux/tests/test_places.py` | The words about figures from pictures |
 | `linux/tests/test_sculpt.py` | Test of a figure from a picture |
-| `linux/tests/test_steady_blend.py` | New. Tests of even poses |
-| `linux/tests/test_turns.py` | New. Tests of turns shared out over a limb |
 | `linux/tests/test_update.py` | New. Test that nothing looks for a release by itself |
-| `mac/studio/bones.py` | What hangs looks back on moments that are worked out once |
-| `mac/studio/closer.py` | A film drawn with even poses can be looked at closely |
-| `mac/studio/crew.py` | A job ends without waiting for its helpers |
+| `mac/studio/agent.py` | The kind of a model without bones |
+| `mac/studio/around.py` | An arm may have one stretch |
 | `mac/studio/dialogue.py` | Places where Linux chooses a voice by the language of a line |
+| `mac/studio/direct.py` | Moves of a model that got limbs |
+| `mac/studio/export.py` | The moves of a model that got limbs |
 | `mac/studio/fbx.py` | Limits for files that unpack to far more, and damaged ones |
-| `mac/studio/figures.py` | The words about figures on Linux |
+| `mac/studio/feet.py` | Steps of a model that got limbs |
+| `mac/studio/figures.py` | Ears, a tail and hands in front of the body on one picture |
 | `mac/studio/film.py` | One encoder for a film, what drew each piece, voices in the record, file names with raised digits, and even poses |
-| `mac/studio/flatten.py` | Corners that share a vertex are packed once, with the same rows, and answers kept for parts at rest |
+| `mac/studio/flatten.py` | Corners that share a vertex are packed once, with the same rows |
 | `mac/studio/found.py` | Damaged numbers count as a damaged file |
 | `mac/studio/gltf.py` | One note for all custom attributes of instances |
-| `mac/studio/machine.py` | A share of memory for what each process keeps |
-| `mac/studio/model.py` | Polygons of many corners, limits for copies, and points of turned models |
-| `mac/studio/models.py` | Limits for copies, sizes of turned models and import numbers above embwl0x's |
-| `mac/studio/moves.py` | Even poses when asked, and the walks of a crowd are kept |
-| `mac/studio/paint.py` | More kinds of pictures, 32-bit and BC5 ones, and maps one pixel wide |
+| `mac/studio/limbs.py` | New. Finds the limbs of a model without bones |
+| `mac/studio/locomotion.py` | Steps of a model that got limbs |
+| `mac/studio/model.py` | Models that got limbs, polygons of many corners and limits for copies |
+| `mac/studio/models.py` | Limbs for models without bones, limits for copies, damaged points and import numbers above embwl0x's |
+| `mac/studio/paint.py` | More kinds of pictures, 32-bit and BC5 ones |
 | `mac/studio/reel.py` | Each frame says what drew it |
-| `mac/studio/render.py` | The plan says when poses are even |
+| `mac/studio/scene.py` | Moves of a model that got limbs |
+| `mac/studio/schema.py` | Moves of a model that got limbs |
 | `mac/studio/sound.py` | The language of a line, and voices in the receipt |
 | `mac/studio/update.py` | The commands never look for a newer release by themselves |
+| `mac/studio/ways.py` | A camera follows a model that got limbs |
 | `run.sh` | Starts without the permission to execute linux/run.sh |
 | `tools/package-linux.sh` | Packs LINUX-PORT.md |
 

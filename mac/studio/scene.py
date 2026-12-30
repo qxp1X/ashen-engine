@@ -1,4 +1,7 @@
-"""Data-only shots. No evaluation of user code or paths."""
+"""Data-only shots. No evaluation of user code or paths.
+
+Modified 2026-12-31 by qxp1X, unofficial Linux work: moves of a model that got limbs.
+"""
 from bisect import bisect_left, bisect_right
 from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace

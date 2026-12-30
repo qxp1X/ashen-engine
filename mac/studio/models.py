@@ -4,7 +4,7 @@
 on the floor and draws a sheet of it from four sides and in each of its clips.
 What it made lives in takes/models/NAME and opens in a moment after that.
 
-Modified 2026-12-31 by qxp1X, unofficial Linux work: limits for copies, damaged clips and import numbers
+Modified 2026-12-31 by qxp1X, unofficial Linux work: limbs for models without bones, limits for copies, damaged points and import numbers
 above embwl0x's.
 """
 from contextlib import suppress
@@ -323,6 +323,8 @@ def taken_in(path, change, height, name, automatic):
             place, size = saved["place"], saved["report"]["size_m"]
         else:
             place, size = limbs.placed(plain, own, stand) if own.get("kind") else stand(plain, own)
+            if not np.isfinite(size).all():
+                raise Broken("The file is damaged: a point is nowhere")
             if size.max() == 0:
                 raise Broken("There is no surface to see in this file: it has no size")
             place, size = place.tolist(), [round(float(v), 4) for v in size]

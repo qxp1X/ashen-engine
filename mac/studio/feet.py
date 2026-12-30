@@ -1,5 +1,8 @@
 """Each time somebody's foot comes down: the second, the side (1 is left), how hard, and the middle of the sole in metres from
-where he stands at the start. A walking step is .8 hard. Plants, water and the sound of steps all read it here."""
+where he stands at the start. A walking step is .8 hard. Plants, water and the sound of steps all read it here.
+
+Modified 2026-12-31 by qxp1X, unofficial Linux work: steps of a model that got limbs.
+"""
 import json
 
 import numpy as np

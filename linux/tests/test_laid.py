@@ -1,4 +1,7 @@
-"""Laying out a sculpture faster must give the same to the last bit."""
+"""Laying out a sculpture faster must give the same to the last bit.
+
+Modified 2026-12-31 by qxp1X, unofficial Linux work: threads let pass what whoever asks lets pass.
+"""
 from copy import copy
 from threading import Thread
 from types import SimpleNamespace

@@ -1,5 +1,7 @@
 # Bring in your own 3D models
 
+Modified 2026-12-31 by qxp1X, unofficial Linux work: a model without bones.
+
 [Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Pictures to figures](PICTURES.md) · [Sculpting](SCULPTING.md) · [Export](#open-it-somewhere-else) · [Connect](CONNECT.md)
 
 Use a local `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl`, `.ply` or USD file. For whole scenes and other kinds see [Connect](CONNECT.md). Prefer a `.glb` with embedded textures. Keep external files beside the model.

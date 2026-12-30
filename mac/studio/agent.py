@@ -1,4 +1,7 @@
-"""Local CLI and MCP tools share one operation table and error format."""
+"""Local CLI and MCP tools share one operation table and error format.
+
+Modified 2026-12-31 by qxp1X, unofficial Linux work: the kind of a model without bones.
+"""
 import argparse
 import base64
 from difflib import get_close_matches

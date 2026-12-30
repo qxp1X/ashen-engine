@@ -1,4 +1,7 @@
-"""One picture becomes a figure that walks on Linux, with nothing but this computer's processor and its OpenGL."""
+"""One picture becomes a figure that walks on Linux, with nothing but this computer's processor and its OpenGL.
+
+Modified 2026-12-31 by qxp1X, unofficial Linux work: ears, a tail, a hand in front of the body and what the draft is not sure of.
+"""
 import json
 from pathlib import Path
 from types import SimpleNamespace
