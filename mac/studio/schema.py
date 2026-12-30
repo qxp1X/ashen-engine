@@ -1,4 +1,7 @@
-"""The same small JSON Schema vocabulary drives tool discovery and validation."""
+"""The same small JSON Schema vocabulary drives tool discovery and validation.
+
+Modified 2026-12-30 by qxp1X, unofficial Linux work: moves of a model that got limbs.
+"""
 import difflib
 import math
 import re

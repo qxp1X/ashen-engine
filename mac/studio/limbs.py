@@ -16,30 +16,36 @@ from scipy.sparse.csgraph import connected_components
 
 from .bones import Binding, Limb, Skeleton, lumps
 from .crew import each
+from .flatten import LIMIT
 from .found import upright
 from .schema import Problem
 
 CELLS = 170                                      # along the height of a figure
 KINDS = {"person": 1.7, "animal": .7}            # and how tall one is that comes in no size anybody has
 SIZES = {"person": (.3, 4.), "animal": (.05, 6.)}
+DOTS = 2e8                                       # what a surface may come to in dots before they are thinned out
 POOR = 75.                                       # what costs more than this to fill is nobody
 
 
 # ---- the solid -----------------------------------------------------------------------------
 def spots(p, f, step):
-    """Dots all over some triangles, no further apart than `step`."""
-    a, b, c = (p[f[:, k]] for k in range(3)); n = np.ceil(np.sqrt(np.maximum(((b-a)**2).sum(1), np.maximum(((c-b)**2).sum(1), ((a-c)**2).sum(1))))/step).astype(int).clip(1); out = [p[np.unique(f)]]
+    """Dots all over some triangles, no further apart than `step`. Many triangles in one place leave few dots there, so what a file repeats takes no memory."""
+    a, b, c = (p[f[:, k]] for k in range(3)); n = np.ceil(np.sqrt(np.maximum(((b-a)**2).sum(1), np.maximum(((c-b)**2).sum(1), ((a-c)**2).sum(1))))/step).astype(int).clip(1)
+    if ((n+1.)*(n+2)/2).sum() > DOTS: raise Problem("kind", "This model has too much surface to look for limbs in it. Use one with fewer or smaller triangles, without the things around it")
+    low = p[f].min((0, 1)); few = lambda q: q[np.unique(np.floor((q-low)/step).astype(np.int64) @ [1 << 40, 1 << 20, 1], return_index=True)[1]]; out = [few(p[np.unique(f)])]; held = len(out[0])
     for k in np.unique(n[n > 1]):
         m = np.flatnonzero(n == k); i, j = np.triu_indices(k+1); u, v = i/k, (j-i)/k
-        for s in np.array_split(m, max(1, len(m)*len(u)//2_000_000)): out.append((a[s, None]*(1-u-v)[:, None]+b[s, None]*u[:, None]+c[s, None]*v[:, None]).reshape(-1, 3))
-    return np.concatenate(out)
+        for s in np.array_split(m, max(1, len(m)*len(u)//2_000_000)):
+            out.append(few((a[s, None]*(1-u-v)[:, None]+b[s, None]*u[:, None]+c[s, None]*v[:, None]).reshape(-1, 3))); held += len(out[-1])
+            if held > 6_000_000: out = [few(np.concatenate(out))]; held = len(out[0])
+    return few(np.concatenate(out))
 
 
 class Solid:
     """What a surface holds, in cells. `spots` are dots on it, a cell apart at most."""
 
-    def __init__(self, spots, h):
-        self.h = h; pad = 9; self.lo = spots.min(0)-pad*h; n = np.ceil((spots.max(0)-self.lo)/h).astype(int)+pad; at = ((spots-self.lo)/h).astype(int); shell = np.zeros(n, bool); shell[tuple(at.T)] = True
+    def __init__(self, spots, h, low=None):
+        self.h = h; pad = 9; self.lo = (spots.min(0) if low is None else low)-pad*h; n = np.ceil((spots.max(0)-self.lo)/h).astype(int)+pad; at = ((spots-self.lo)/h).astype(int); shell = np.zeros(n, bool); shell[tuple(at.T)] = True
         self.full = full = ~outside(shell); self.torn = 0.; two = np.array(n)+np.array(n) % 2; half = lambda q: np.pad(q, [(0, b-a) for a, b in zip(n, two)]).reshape(two[0]//2, 2, two[1]//2, 2, two[2]//2, 2)
         wall, whole = half(shell).any((1, 3, 5)), half(full).all((1, 3, 5)); away = distance_transform_edt(~wall)
         for r in (1, 2, 4):                                            # what only a gap of so many double cells lets out is inside too, but no space between two limbs
@@ -170,7 +176,7 @@ def reaching(solid, cloud, into, out, P, R, bones, at, name, trunk, flat, shape,
 
 def stands(solid, limbs, H):
     """Whether these limbs are really there: each runs through something, and little is left that belongs to none of them."""
-    def runs(c): line = np.concatenate([a+(b-a)*np.linspace(0, 1, 9)[:, None] for a, b in zip(c[:-1], c[1:])]); return float((solid(line) < .012*H).mean())
+    def runs(c): line = np.concatenate([a+(b-a)*np.linspace(0, 1, 9)[:, None] for a, b in zip(c[:-1], c[1:])]); return float((solid(line) < .03*H).mean())
     lines = {n: runs(c[:-1] if len(c) > 2 and "leg" in n else c) for n, (c, _) in limbs.items() if n != "body"}; q, m = solid.coarse(max(1, round(H/solid.h/30))); near = np.stack([Limb(n, {}, np.asarray(c), np.asarray(r)).near(q)[0] for n, (c, r) in limbs.items()]); loose = near.min(0) > .05*H; who = near.argmin(0)
     apart = [max(solid([(limbs["left_leg"][0][k]+limbs["right_leg"][0][k])/2])[0] for k in (1, 2)) > 0]+[max(solid(limbs["body"][0][0]+(limbs[n][0][k]-limbs["body"][0][0])*np.linspace(.2, .95, 12)[:, None]).max() for k in (1, 2)) > 0 for n in ("left_arm", "right_arm")]      # air between the legs, or beside an arm
     return lines, float(1-m[loose].sum()/m.sum()) if any(apart) else 0., {n: float(m[loose & (who == i)].sum()/m.sum()) for i, n in enumerate(limbs)}
@@ -354,7 +360,7 @@ def filled(limbs, solid, H, own):
 
 def found(p, f, own, tell=lambda *a: None):
     """The limbs in a model as it stands, what is not sure about them, and why there are none where there are none."""
-    low, high = p.min(0), p.max(0); H = float(high[2]-low[2]); kind, mine = own["kind"], given(own.get("joints", {})); h = max(H/CELLS, float(np.max(high-low))/250); solid = Solid(spots(p, f, .8*h), h); unsure, flat, limbs, why = [], .7, None, ""
+    low, high = p.min(0), p.max(0); H = float(high[2]-low[2]); kind, mine = own["kind"], given(own.get("joints", {})); h = max(H/CELLS, float(np.max(high-low))/250); solid = Solid(spots(p, f, .5*h), h, p[f].min((0, 1))); unsure, flat, limbs, why = [], .7, None, ""
     if "body" not in mine or kind == "person" and not {*PARTS} <= {*mine}:
         if kind == "person":
             limbs, flat, cost, tries = person(solid, low, high, tell); near = lambda a, b: np.linalg.norm(a[1:3]-b[1:3], axis=1).max() < .09
@@ -402,6 +408,8 @@ def strung(meta, arrays, place, own, tell=lambda *a: None):
     Where no limbs are found it stays as it was, and `rig` in what is kept says why."""
     from .around import Around
     from .model import Model, QUATERNION, quaternion
+    much = sum(len(arrays[f"{q['mesh']}.c"])//3 for q in meta["parts"])
+    if much > LIMIT: raise Problem("kind", f"This model comes to {much:,} triangles with all its copies, and limbs are found in {LIMIT:,} at most. Use a lighter one")
     M = Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*(1+max(q["paint"] for q in meta["parts"]))); shown = [(q, m, A) for q, (_, m, A) in zip(M.parts, M.at(0, "none")[0]) if abs(np.linalg.det(A[:3, :3])) > 1e-17]; inner = np.linalg.inv(place)
     many = np.cumsum([0]+[len(m.positions if not hasattr(m, "rest") else m.rest.positions) for _, m, _ in shown]); rest = lambda m: getattr(m, "rest", m); P = np.concatenate([rest(m).positions @ A[:3, :3].T+A[:3, 3] for _, m, A in shown]).astype(float); F = np.concatenate([rest(m).corners.reshape(-1, 3)+n for (_, m, _), n in zip(shown, many)]).astype(int); p = P @ place[:3, :3].T+place[:3, 3]
     H = float(np.ptp(p[:, 2])); _, first, one = np.unique(np.round((p-p.min(0))/(2e-5*H)).astype(np.int64), axis=0, return_index=True, return_inverse=True); one = one.ravel(); q, f = p[first], one[F]; f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]

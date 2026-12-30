@@ -1,4 +1,7 @@
-"""Small, trusted Python shot interface. Only the local CLI loads scripts."""
+"""Small, trusted Python shot interface. Only the local CLI loads scripts.
+
+Modified 2026-12-30 by qxp1X, unofficial Linux work: moves of a model that got limbs.
+"""
 import ast
 from contextlib import contextmanager, redirect_stdout, suppress
 from copy import copy, deepcopy

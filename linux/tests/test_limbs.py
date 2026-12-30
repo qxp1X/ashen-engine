@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from test_models import panel
+from test_models import panel, repeated
 
 
 def tube(a, b, ra, rb, sides=14, rings=7):
@@ -228,8 +228,26 @@ class Limbs(unittest.TestCase):
         self.assertGreater(np.linalg.norm(a-b), 1)
         told = export("hero")
         self.assertGreaterEqual(told["bones"], 12)
+        self.assertLessEqual({"walk", "wave", "dance"}, {c["name"] for c in told["clips"]})
+        name, _ = models.take_in(told["file"], name="again")     # what came out plays like what went in
+        again, hero = models.load(name), models.load("hero")
+        pace = next(c["metres_per_second"] for c in told["clips"] if c["name"] == "walk")
+        self.assertGreater(pace, .5)
+        a, b = again.points(1.0, "wave"), np.concatenate([m.positions for _, m, _ in hero.at(1., do=[{"move": "wave", "from": .1, "to": 3.}], life=0)[0]])
+        self.assertLess(np.abs(a.max(0)-b.max(0)).max(), .05)
         with self.assertRaisesRegex(Problem, "--kind person"):
             Shot(scene("flat", do="walk"))
+
+    def test_a_small_file_with_many_copies_is_refused_before_it_takes_the_memory(self):
+        from studio import limbs, models
+        from studio.schema import Problem
+        path = repeated(self.folder/"copies.gltf", 500, 200)
+        with patch.object(limbs, "LIMIT", 99_999), self.assertRaisesRegex(Problem, "100,000 triangles"):
+            models.take_in(path, {"kind": "person"})
+        p, f = np.array([[0., 0, 0], [1, 0, 0], [0, 0, 1]]), np.tile([[0, 1, 2]], (3000, 1))
+        self.assertLess(len(limbs.spots(p, f, .01)), 12_000)     # the same triangle again and again adds nothing
+        with patch.object(limbs, "DOTS", 1e6), self.assertRaisesRegex(Problem, "too much surface"):
+            limbs.spots(p, f, .01)
 
     def test_joints_are_looked_over(self):
         from studio import models

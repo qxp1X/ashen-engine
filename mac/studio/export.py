@@ -2,7 +2,10 @@
 
 A sculpture or a figure from pictures gets a size other programs like, with its colours and its fine shape in
 pictures, its bones, and every move it can do as a clip. A model leaves the way it came. A scene takes everything in it
-along, moving as it does. What another program cannot show is said in a sentence."""
+along, moving as it does. What another program cannot show is said in a sentence.
+
+Modified 2026-12-30 by qxp1X, unofficial Linux work: the moves of a model that got limbs.
+"""
 from copy import copy
 from dataclasses import replace
 from functools import partial
@@ -11,6 +14,7 @@ from itertools import count
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import re
 import shlex
 import sys
@@ -468,6 +472,12 @@ class Out:
             for c in M.clips:
                 out = Clip(c.name, float(c.length), loop=False); stage.clips.append(out)
                 play(out, instants(c), lambda t: M.settings(t, [dict(clip=c.name, loop=False)]))
+            if M.frame is not None:
+                of = SimpleNamespace(s=M.frame); able = Rig.can(of); self.has(able)
+                for move in able:
+                    long, times, (do, at, life) = Rig.plan(of, move); when = dict(zip(times.tolist(), at)); out = Clip(move, long, loop=move in AROUND or move == "idle", speed=round(float({"walk": M.frame.mover.pace, "run": M.frame.mover.dash}[move]), 3) if move in ("walk", "run") else 0.)
+                    stage.clips.append(out); play(out, times, lambda t: M.set_by(when[float(t)], do, None, life(when[float(t)]) if callable(life) else life, stay=True))
+                self.say("The move turn only changes the way it faces, so it is not a clip.")
         if (seen & hidden).any(): self.say("Parts that appear and vanish during a clip stay in sight.")
         looks, meshes, skins = {}, {}, {}
         for q in M.parts:
@@ -690,11 +700,12 @@ class Out:
 
     def turned(self, M, item, there, times):
         """How a model in a scene is set at any time: its clip, the shapes of its face and the joints somebody turned."""
-        if item.get("pose"): self.say("Joints of a model that were turned by hand in the scene are back where its clip has them.")
+        if item.get("pose") and M.frame is None: self.say("Joints of a model that were turned by hand in the scene are back where its clip has them.")
         near = {s.lower(): i for i, s in enumerate(M.shapes)}; at = {float(t): q.get("shapes") or {} for t, q in zip(times, there)}
 
+        still = {float(t): q.get("pose") for t, q in zip(times, there)}
         def settings(t):
-            T, L, S, rest = M.settings(float(t), item.get("clip")); rest = rest.copy()
+            T, L, S, rest = M.settings(float(t), item.get("clip")) if M.frame is None or item.get("clip") == "none" else M.set_by(float(t), item.get("do"), still[float(t)], item.get("life", 1)); rest = rest.copy()
             for word, v in at[float(t)].items(): rest[near[word.lower()]] = 100*float(v)
             return T, L, S, rest
         return settings

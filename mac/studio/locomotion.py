@@ -1,4 +1,7 @@
-"""Plan finite actions in rig space. Any shutter sample can seek directly to a pose."""
+"""Plan finite actions in rig space. Any shutter sample can seek directly to a pose.
+
+Modified 2026-12-30 by qxp1X, unofficial Linux work: the steps of a model that got limbs are heard.
+"""
 from bisect import bisect_right
 from dataclasses import dataclass
 from functools import cached_property,lru_cache

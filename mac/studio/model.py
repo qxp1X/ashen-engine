@@ -818,6 +818,16 @@ class Model:
                             under += np.flatnonzero(self.tree.above == k).tolist()
         return self.place @ self.axes @ W, rest
 
+    def set_by(self, t, do=None, pose=None, life=0., heading=None, stay=False):
+        """What `settings` says of a clip, for a model that moves by itself. With `stay` it walks on the spot."""
+        W, rest = self.stand(t, None, pose, do, life, heading)
+        if stay:
+            W[1:, :3, 3] -= np.array([*getattr(self.frame.mover, "went", np.zeros(3))[:2], 0.])
+        W = np.linalg.inv(self.place @ self.axes) @ W
+        own = np.where((self.tree.above < 0)[:, None, None], W, np.linalg.inv(W[self.tree.above]) @ W)
+        size = np.cbrt(np.linalg.det(own[:, :3, :3]))
+        return [own[:, :3, 3], own[:, :3, :3]/size[:, None, None], np.repeat(size[:, None], 3, 1), rest]
+
     def at(self, t=0., clip=None, shapes=None, pose=None, do=None, life=None, heading=None, *, measuring=False):
         """The parts at a time, as (name, mesh, matrix), and where every node is."""
         W, rest = self.stand(t, clip, pose, do, life, heading)
