@@ -45,15 +45,17 @@ A person or an animal that came without bones and clips can get limbs here. One 
 ./run.sh agent bring horse.obj --kind animal
 ```
 
-`bring` without `--kind` leaves a model as it is and offers this line as `alive`. A model with bones or clips of its own is never changed.
+`bring` without `--kind` leaves a model as it is. It offers this line as `alive` for anything that is not as deep as it is tall, because it cannot tell a person from a lamp before it looks for limbs. A model with bones or clips of its own is never changed.
 
-Ashen fills the surface to a solid, slides the usual figure into it from several stances and shares out how much each bone moves. The model may be made of many meshes, have holes and hold its arms down, out or level. One that lies down is stood up, one with its back to you is turned when its feet say so, and one of a size no person has gets a height of 1.7 m, an animal 0.7 m. `turn` and `--height` overrule that. Expect about 15 to 60 seconds.
+Ashen fills the surface to a solid, slides the usual figure into it from several stances and shares out how much each bone moves. The model may be made of many meshes, have holes and hold its arms down, out or level. One that lies down is stood up, one with its back to you is turned when its feet say so, and one of a size no person has gets a height of 1.7 m up to the top of its head, an animal 0.7 m. `turn` and `--height` overrule that. Finding the joints took 10 to 60 seconds here. With the sheet drawn on a busy processor the whole command took one to three minutes.
 
 Look at the sheet. The first two pictures show the joints with a ruler in metres. `unsure` names limbs that could be read in more than one way. To put a limb right, send its points from the trunk outwards, as `[x, y, z]` in metres. The other limbs stay as they were found:
 
 ```bash
 ./run.sh agent bring hero --set '{"joints": {"left_arm": [[0.2, 0, 1.35], [0.4, 0, 1.15], [0.55, 0, 1.0], [0.6, 0, 0.95]]}}'
 ```
+
+Two points are enough for a limb that does not bend. Points far outside the model are refused.
 
 An arm is shoulder, elbow, wrist and fingers. A leg is hip, knee, ankle and toes. The body runs from the hips to the chest and the head from the neck up. `left_` is its own left, at +x when it faces you. `null` for a limb goes back to what Ashen finds, and `{"kind": null, "joints": null}` makes it a plain model again.
 
@@ -66,6 +68,16 @@ In a scene use `do`, `life` and `pose` as for a figure. `"clip": "none"` shows i
 ```
 
 In Python use `s.model("hero", do="walk")`. An [export](#open-it-somewhere-else) takes the new bones and every move along as clips.
+
+How close the joints come, measured against the bones a model once had, in shares of its height:
+
+| Model | Half of the joints within | Worst joint |
+| --- | --- | --- |
+| People made with Ashen, their bones taken out | 1 % | 2 to 4 %, a wrist or the neck |
+| Robots, a knight and a skeleton with large heads or hands | 2 to 7 % | 8 to 17 %, a wrist, the neck or the hips |
+| Two figures in costume that were not looked at while this was made | 1 to 5 % | 5 to 11 %, a knee or the hips |
+
+So a grown person mostly needs no correction, and a stylised figure often does. A third such figure, with a large round helmet, went wrong altogether: it was taken from behind and its joints were up to half its height away. Its arms were in `unsure`. Legs of animals were off by up to a fifth and the tip of a tail by a third. Check left and right on the sheet, and send `turn` when it faces away.
 
 What it cannot do:
 

@@ -632,11 +632,13 @@ def advance(source, change=None, height=None, way="cli", kind=None):
         doubt = f" Ashen is not sure about {' and '.join(rig['unsure'])}, so look there first." if rig["unsure"] else ""
         return dict(step="2 of 2: alive", do=f"Look at the sheet: the joints Ashen found with a ruler in metres, the model from four sides and in motion.{doubt} If a joint sits wrong, send the points of its limb with `change`. If it faces away, send `turn`. Otherwise it is done, and `next` films it.",
                     change=say(set={"joints": {some: answer["joints"][some]}}), turn=say(set={"turn": [0, 0, 180]}), size=say(height=1.8), next=follow, ready=True, **answer, scene=scene, use=use)
-    if not clips and not meta["bones"]:
+    limbs_ = ""
+    if not clips and not meta["bones"] and min(size) < .7*max(size):     # nobody is as deep as tall
         answer["alive"] = say(kind="person")
+        limbs_ = f" Is it a person? Then `alive` gives it limbs to walk with, and for an animal {'--kind' if way == 'cli' else 'kind'} animal does."
     tall = size[2]
     odd = f" It is {tall:.3g} m tall. If that is wrong, send its height in metres with `size`." if not .02 < tall < 60 else ""
     if meta.get("unit") and "height" not in saved["own"]:
         odd = f" This kind of file does not say its unit. Taken as {meta['unit']} it is {round(tall, 4):,g} m tall. If that is wrong, send its height in metres with `size`."
-    return dict(step="2 of 2: ready", do="Look at the sheet: the model from four sides"+(" and in its clips" if clips else "")+". If it lies down or faces away, send `change` with other angles. Otherwise it is done, and `next` films it."+odd,
+    return dict(step="2 of 2: ready", do="Look at the sheet: the model from four sides"+(" and in its clips" if clips else "")+". If it lies down or faces away, send `change` with other angles. Otherwise it is done, and `next` films it."+odd+limbs_,
                 change=say(set={"turn": [0, 0, 180]}), size=say(height=1.8), next=follow, ready=True, **answer, scene=scene, use=use)

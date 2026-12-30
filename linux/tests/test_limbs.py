@@ -1,6 +1,6 @@
 """Models that come without bones get limbs on Linux, so they walk, wave and dance, and others stay as they are.
 
-Added 2026-12-30 by qxp1X, unofficial Linux work.
+Added 2026-12-30 by qxp1X, unofficial Linux work. Modified 2026-12-31: surfaces in layers, limbs of one stretch, joints that make no sense, one hand up with the back to us.
 """
 import json
 from pathlib import Path
@@ -108,6 +108,19 @@ class Limbs(unittest.TestCase):
         made, kept = self.taken(parts, turn=back, size=100)      # z is up in it, which .obj files do not say
         self.assertAlmostEqual(kept["report"]["size_m"][2], 1.7, places=2)
         self.close(made, kept, truth)
+
+    def test_with_one_hand_up_and_the_back_to_us_left_stays_left_and_the_head_says_how_tall(self):
+        parts, truth = somebody("up", "down")
+        back = np.diag([-1., -1, 1])
+        for name, turn, size in (("lying", back, 100), ("standing", UPRIGHT @ back, .01)):
+            with self.subTest(name):
+                made, kept = self.taken(parts, turn=turn, size=size, name=name)
+                self.assertGreater(self.tall, 1.8)
+                self.assertAlmostEqual(kept["report"]["size_m"][2], self.tall, delta=.06)      # 1.7 m to the top of the head, not to the hand
+                self.close(made, kept, truth)
+                hand = {l.name: l.joints[-1] for l in made.frame.limbs}
+                self.assertGreater(hand["right_arm"][2], hand["left_arm"][2]+.8)
+                self.assertGreater(hand["left_arm"][0], hand["right_arm"][0])
 
     def test_holes_and_loose_pieces_do_no_harm(self):
         parts, truth = somebody("out", "out")
@@ -251,15 +264,50 @@ class Limbs(unittest.TestCase):
         with patch.object(limbs, "DOTS", 1e6), self.assertRaisesRegex(Problem, "too much surface"):
             limbs.spots(p, f, .01)
 
+    def test_a_small_file_with_surface_in_layers_is_refused_before_it_takes_the_memory(self):
+        """Every layer lies in cells of its own, so thinning them out leaves nearly all."""
+        from studio import limbs, models
+        from studio.schema import Problem
+        square, f = np.array([[-1.2, -1.2, 0], [1.2, -1.2, 0], [1.2, 1.2, 0], [-1.2, 1.2, 0]]), np.array([[0, 1, 2], [0, 2, 3]])
+        layers = [(square+[0, 0, z], f) for z in np.linspace(0, 1.7, 40)]
+        p, f = np.concatenate([p for p, _ in layers]), np.concatenate([f+4*k for k in range(40)])
+        self.assertGreater(len(limbs.spots(p, f, .04)), 100_000)
+        seen, unique = [], np.unique
+        def watched(q, **how):
+            seen.append(len(q))
+            return unique(q, **how)
+        with patch.object(limbs, "KEPT", 20_000), patch.object(limbs.np, "unique", watched), self.assertRaisesRegex(Problem, "too much surface"):
+            limbs.spots(p, f, .04)
+        self.assertLess(max(seen), 70_000)
+        path = saved(self.folder/"layers.obj", layers, turn=UPRIGHT)
+        with patch.object(limbs, "KEPT", 20_000), self.assertRaisesRegex(Problem, "too much surface"):
+            models.take_in(path, {"kind": "person"})
+
+    def test_limbs_of_one_stretch_move_too(self):
+        """Two points are enough for a limb, as the answer says."""
+        parts, _ = somebody("out", "out")
+        line = {"left_arm": [[.2, 0, 1.4], [.5, 0, 1.0]], "right_arm": [[-.2, 0, 1.4], [-.35, 0, 1.2], [-.5, 0, 1.0]], "left_leg": [[.09, 0, .85], [.1, 0, .05]], "head": [[0, 0, 1.4], [0, 0, 1.6]]}
+        made, kept = self.taken(parts, {"kind": "person", "joints": line})
+        self.assertEqual({l.name: len(l.joints) for l in made.frame.limbs if l.name in line}, {n: len(q) for n, q in line.items()})
+        for move in sorted(made.frame.mover.can()):
+            for t in (.4, 1.3):
+                for _, m, _ in made.at(t, do=[{"move": move, "from": 0, "to": 2}])[0]:
+                    self.assertTrue(np.isfinite(m.positions).all(), move)
+
     def test_joints_are_looked_over(self):
         from studio import models
         from studio.schema import Problem
         parts, _ = somebody()
         path = saved(self.folder/"hero.obj", parts, turn=UPRIGHT)
         for own, word in (({"kind": "robot"}, "person or animal"), ({"joints": {"body": [[0, 0, 0], [0, 0, 1]]}}, "kind"), ({"kind": "person", "joints": {"left_arm": [[0, 0]]}}, "metres"),
-                          ({"kind": "person", "joints": {"hat": {"points": [[0, 0, 1.6], [0, 0, 1.7]], "on": "nothing"}}}, "Choose")):
+                          ({"kind": "person", "joints": {"hat": {"points": [[0, 0, 1.6], [0, 0, 1.7]], "on": "nothing"}}}, "Choose"),
+                          *(({"kind": "person", "joints": {"left_arm": q}}, word) for q, word in (
+                              ([[.2, 0, 1.4], [1e30, 0, 1]], "metres"), ([[.2, 0, 1.4], [40, 0, 1]], "does not fit the model, which reaches from"), ([[.2, 0, 1.4, 9], [.5, 0, 1, .03]], "does not fit"),
+                              ([[.2, 0, 1.4, -1], [.5, 0, 1, .03]], "metres"), ([[.2, 0, True], [.5, 0, 1]], "metres"), ([[.2, 0, 1.4], [.2, 0, 1.4]], "same"),
+                              ({"points": [[.2, 0, 1.4], [.5, 0, 1]], "on": []}, "grows on")))):
             with self.subTest(own=own), self.assertRaisesRegex(Problem, word):
                 models.take_in(path, own)
+        self.assertFalse((self.folder/"models/hero/model.json").is_file())       # nothing of it is kept
 
 
 if __name__ == "__main__":

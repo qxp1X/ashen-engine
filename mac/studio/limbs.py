@@ -24,6 +24,7 @@ CELLS = 170                                      # along the height of a figure
 KINDS = {"person": 1.7, "animal": .7}            # and how tall one is that comes in no size anybody has
 SIZES = {"person": (.3, 4.), "animal": (.05, 6.)}
 DOTS = 2e8                                       # what a surface may come to in dots before they are thinned out
+KEPT = 6_000_000                                 # and how many may be left then. Somebody has less than one million
 HEAVY = 2e9                                      # bytes that a model may take when none of its copies share anything any more
 POOR = 75.                                       # what costs more than this to fill is nobody
 
@@ -32,14 +33,19 @@ POOR = 75.                                       # what costs more than this to 
 def spots(p, f, step):
     """Dots all over some triangles, no further apart than `step`. Many triangles in one place leave few dots there, so what a file repeats takes no memory."""
     a, b, c = (p[f[:, k]] for k in range(3)); n = np.ceil(np.sqrt(np.maximum(((b-a)**2).sum(1), np.maximum(((c-b)**2).sum(1), ((a-c)**2).sum(1))))/step).astype(int).clip(1)
-    if ((n+1.)*(n+2)/2).sum() > DOTS: raise Problem("kind", "This model has too much surface to look for limbs in it. Use one with fewer or smaller triangles, without the things around it")
+    much = Problem("kind", "This model has too much surface to look for limbs in it. Use one with fewer or smaller triangles, without the things around it")
+    if ((n+1.)*(n+2)/2).sum() > DOTS: raise much
     low = p[f].min((0, 1)); few = lambda q: q[np.unique(np.floor((q-low)/step).astype(np.int64) @ [1 << 40, 1 << 20, 1], return_index=True)[1]]; out = [few(p[np.unique(f)])]; held = len(out[0])
     for k in np.unique(n[n > 1]):
         m = np.flatnonzero(n == k); i, j = np.triu_indices(k+1); u, v = i/k, (j-i)/k
-        for s in np.array_split(m, max(1, len(m)*len(u)//2_000_000)):
+        for s in np.array_split(m, max(1, len(m)*len(u)//min(2_000_000, KEPT))):
             out.append(few((a[s, None]*(1-u-v)[:, None]+b[s, None]*u[:, None]+c[s, None]*v[:, None]).reshape(-1, 3))); held += len(out[-1])
-            if held > 6_000_000: out = [few(np.concatenate(out))]; held = len(out[0])
-    return few(np.concatenate(out))
+            if held > 2*KEPT:                                          # half of it has to go each time, or the same dots are sorted over and over
+                out = [few(np.concatenate(out))]; held = len(out[0])
+                if held > KEPT: raise much
+    out = few(np.concatenate(out))
+    if len(out) > KEPT: raise much
+    return out
 
 
 class Solid:
@@ -183,10 +189,15 @@ def stands(solid, limbs, H):
     return lines, float(1-m[loose].sum()/m.sum()) if any(apart) else 0., {n: float(m[loose & (who == i)].sum()/m.sum()) for i, n in enumerate(limbs)}
 
 
+def crown(solid, low, high):
+    """How tall somebody in a solid is. Hands held over the head are no part of that."""
+    H = high[2]-low[2]; q, m = solid.coarse(max(1, round(H/solid.h/26))); beside = np.linalg.norm(q[:, :2]-np.average(q[:, :2], axis=0, weights=m), axis=1) < .07*H
+    top = q[beside & (m > .3), 2].max(initial=low[2])+.02*H-low[2]; return top if .5*H < top < .97*H else H
+
+
 def person(solid, low, high, tell=lambda *a: None, rough=False):
     """The limbs of somebody who stands in a solid and looks at the viewer, as (joints, widths) by name, in metres."""
-    H = high[2]-low[2]; q, m = solid.coarse(max(1, round(H/solid.h/26))); beside = np.linalg.norm(q[:, :2]-np.average(q[:, :2], axis=0, weights=m), axis=1) < .07*H
-    if beside.any() and (top := q[beside & (m > .3), 2].max(initial=low[2])+.02*H-low[2]) < .97*H and top > .5*H: H = top; q, m = solid.coarse(max(1, round(H/solid.h/26)))      # hands held over the head are no part of how tall somebody is
+    H = crown(solid, low, high); q, m = solid.coarse(max(1, round(H/solid.h/26)))
     fine, full = solid.coarse(max(1, round(H/solid.h/44))); mid = np.array([np.average(q[:, 0], weights=m), np.average(q[:, 1], weights=m), low[2]]); into, out = lambda p: (p-mid)/H, lambda p: p*H+mid
     starts = [(shape, a) for shape in SHAPES for a in ("down", "out", "level", "up", "front")]; P, R, bones, at = joined(usual("down", "down")); held = np.zeros(len(P), bool); trunk = at["body"].stop-1; some, sharp = (into(q), m), (into(fine), full)
     first = each(partial(begun, some, at, bones, held), starts); order = np.argsort([f[3] for f in first]); tell("first", [(starts[i], round(float(first[i][3]), 1)) for i in order[:5]])
@@ -321,7 +332,11 @@ def placed(made, own, stand):
             p = made.points(0, "none", 60000, spun(turn)); size = np.ptp(p, axis=0); round_ = 90 if size[1] > 1.15*size[0] else 0; toes = (p := p @ spun((0, 0, round_)).T, ahead(p))[1]; round_ += 180 if toes[1] > .012 else 0
             if round_: M = spun((0, 0, round_)) @ spun(turn); from scipy.spatial.transform import Rotation; turn = Rotation.from_matrix(M).as_euler("xyz", degrees=True).round(3).tolist()
         place, size = way(turn) if any(turn) else stand(made, own)
-    if "height" not in own and not SIZES[kind][0] <= size[2] <= SIZES[kind][1]: place, size = stand(made, {**own, "turn": [float(v) for v in turn], "height": KINDS[kind]})
+    if "height" not in own and not SIZES[kind][0] <= size[2] <= SIZES[kind][1]:
+        tall = KINDS[kind]
+        if kind == "person":                                           # up to the head, wherever the hands are
+            affordable(made.meta, made.arrays); _, _, P, F = surface(made); p = P @ place[:3, :3].T+place[:3, 3]; low, high = p.min(0), p.max(0); h = max(float(high[2]-low[2])/60, float(np.max(high-low))/120); tall *= float((high-low)[2]/crown(Solid(spots(p, F, .5*h), h, low), low, high))
+        place, size = stand(made, {**own, "turn": [float(v) for v in turn], "height": tall})
     return place, size
 
 
@@ -337,12 +352,20 @@ def standing(made, turn, kind):
     return person(solid, low, high, rough=True)
 
 
-def given(joints):
-    """Joints somebody has set, looked over: [x, y, z] in metres as the model stands, and how wide the limb is there if they know."""
+def given(joints, low=None, high=None):
+    """Joints somebody has set, looked over: [x, y, z] in metres as the model stands, and how wide the limb is there if they know.
+    With the ends of the model they also have to lie in it or near it."""
+    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e6; metres = lambda c: "["+", ".join(f"{v:.4g}" for v in c)+"]"
     out = {}
     for name, q in joints.items():
         q = q if isinstance(q, dict) else {"points": q}; points = q.get("points")
-        if set(q)-{"points", "on"} or not isinstance(points, list) or not 1 < len(points) < 13 or not all(isinstance(c, list) and len(c) in (3, 4) and all(isinstance(v, (int, float)) and np.isfinite(v) for v in c) for c in points): raise Problem("set.joints."+name, "Give two or more points as [x, y, z] in metres, as the ruler of the sheet shows them, such as [[0.18, 0, 1.4], [0.3, 0, 1.15], [0.35, 0, 0.9]]")
+        if set(q)-{"points", "on"} or not isinstance(points, list) or not 1 < len(points) < 13 or not all(isinstance(c, list) and len(c) in (3, 4) and all(number(v) for v in c) and (len(c) == 3 or c[3] > 0) for c in points): raise Problem("set.joints."+name, "Give two or more points as [x, y, z] in metres, as the ruler of the sheet shows them, such as [[0.18, 0, 1.4], [0.3, 0, 1.15], [0.35, 0, 0.9]]")
+        if "on" in q and not (isinstance(q["on"], str) and q["on"]): raise Problem(f"set.joints.{name}.on", 'Name the limb it grows on, such as "body"')
+        c = np.array([a[:3] for a in points], float)
+        if np.linalg.norm(np.diff(c, axis=0), axis=1).min() < 1e-4: raise Problem("set.joints."+name, "Two points after each other are the same. Give every joint a place of its own")
+        if low is not None:
+            near = .5*float(np.max(high-low)); off = ((c < low-near) | (c > high+near)).any(1) | np.array([len(a) > 3 and a[3] > near for a in points])
+            if off.any(): raise Problem("set.joints."+name, f"{metres(points[int(off.argmax())])} does not fit the model, which reaches from {metres(low)} to {metres(high)} in metres. Read the points off the ruler of the sheet again, or send null for this limb")
         out[name] = q
     return out
 
@@ -361,7 +384,7 @@ def filled(limbs, solid, H, own):
 
 def found(p, f, own, tell=lambda *a: None):
     """The limbs in a model as it stands, what is not sure about them, and why there are none where there are none."""
-    low, high = p.min(0), p.max(0); H = float(high[2]-low[2]); kind, mine = own["kind"], given(own.get("joints", {})); h = max(H/CELLS, float(np.max(high-low))/250); solid = Solid(spots(p, f, .5*h), h, p[f].min((0, 1))); unsure, flat, limbs, why = [], .7, None, ""
+    low, high = p.min(0), p.max(0); H = float(high[2]-low[2]); kind, mine = own["kind"], given(own.get("joints", {}), low, high); h = max(H/CELLS, float(np.max(high-low))/250); solid = Solid(spots(p, f, .5*h), h, p[f].min((0, 1))); unsure, flat, limbs, why = [], .7, None, ""
     if "body" not in mine or kind == "person" and not {*PARTS} <= {*mine}:
         if kind == "person":
             limbs, flat, cost, tries = person(solid, low, high, tell); near = lambda a, b: np.linalg.norm(a[1:3]-b[1:3], axis=1).max() < .09
@@ -411,17 +434,26 @@ def parted(W, limb, f, piece):
     return W
 
 
+def affordable(meta, arrays):
+    """Say so when a model is too large to look for limbs in it."""
+    much = sum(len(arrays[f"{q['mesh']}.c"])//3 for q in meta["parts"])
+    if much > LIMIT: raise Problem("kind", f"This model comes to {much:,} triangles with all its copies, and limbs are found in {LIMIT:,} at most. Use a lighter one")
+    heavy = sum(sum(arrays[k].nbytes for word in ("p", "n", "w", "c", "uv", "looks", "steps") if (k := f"{q['mesh']}.{word}") in arrays)+16*len(arrays[f"{q['mesh']}.p"]) for q in meta["parts"])
+    if heavy > HEAVY: raise Problem("kind", f"With all its copies and shapes this model takes {heavy/1e9:.1f} GB, too much to give it limbs. Use a lighter one")
+
+
+def surface(M):
+    """The parts of a model as it stands at rest, where the points of each begin, and all its points and triangles."""
+    shown = [(q, m, A) for q, (_, m, A) in zip(M.parts, M.at(0, "none")[0]) if abs(np.linalg.det(A[:3, :3])) > 1e-17]; rest = lambda m: getattr(m, "rest", m); many = np.cumsum([0]+[len(rest(m).positions) for _, m, _ in shown])
+    return shown, many, np.concatenate([rest(m).positions @ A[:3, :3].T+A[:3, 3] for _, m, A in shown]).astype(float), np.concatenate([rest(m).corners.reshape(-1, 3)+n for (_, m, _), n in zip(shown, many)]).astype(int)
+
+
 def strung(meta, arrays, place, own, tell=lambda *a: None):
     """A model with bones in it: its parts as they stood, a tree of joints and how much of each moves every point.
     Where no limbs are found it stays as it was, and `rig` in what is kept says why."""
     from .around import Around
     from .model import Model, QUATERNION, quaternion
-    much = sum(len(arrays[f"{q['mesh']}.c"])//3 for q in meta["parts"])
-    if much > LIMIT: raise Problem("kind", f"This model comes to {much:,} triangles with all its copies, and limbs are found in {LIMIT:,} at most. Use a lighter one")
-    heavy = sum(sum(arrays[k].nbytes for word in ("p", "n", "w", "c", "uv", "looks", "steps") if (k := f"{q['mesh']}.{word}") in arrays)+16*len(arrays[f"{q['mesh']}.p"]) for q in meta["parts"])
-    if heavy > HEAVY: raise Problem("kind", f"With all its copies and shapes this model takes {heavy/1e9:.1f} GB, too much to give it limbs. Use a lighter one")
-    M = Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*(1+max(q["paint"] for q in meta["parts"]))); shown = [(q, m, A) for q, (_, m, A) in zip(M.parts, M.at(0, "none")[0]) if abs(np.linalg.det(A[:3, :3])) > 1e-17]; inner = np.linalg.inv(place)
-    many = np.cumsum([0]+[len(m.positions if not hasattr(m, "rest") else m.rest.positions) for _, m, _ in shown]); rest = lambda m: getattr(m, "rest", m); P = np.concatenate([rest(m).positions @ A[:3, :3].T+A[:3, 3] for _, m, A in shown]).astype(float); F = np.concatenate([rest(m).corners.reshape(-1, 3)+n for (_, m, _), n in zip(shown, many)]).astype(int); p = P @ place[:3, :3].T+place[:3, 3]
+    affordable(meta, arrays); M = Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*(1+max(q["paint"] for q in meta["parts"]))); shown, many, P, F = surface(M); inner = np.linalg.inv(place); rest = lambda m: getattr(m, "rest", m); p = P @ place[:3, :3].T+place[:3, 3]
     H = float(np.ptp(p[:, 2])); _, first, one = np.unique(np.round((p-p.min(0))/(2e-5*H)).astype(np.int64), axis=0, return_index=True, return_inverse=True); one = one.ravel(); q, f = p[first], one[F]; f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]
     rows, unsure, why, solid = found(q, f, own, tell)
     if why: return {**meta, "rig": {"kind": own["kind"], "why": why, "limbs": []}}, arrays
