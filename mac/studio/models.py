@@ -2,7 +2,11 @@
 
 `./run.sh agent bring robot.glb` reads the file once, finds its pictures, stands it
 on the floor and draws a sheet of it from four sides and in each of its clips.
-What it made lives in takes/models/NAME and opens in a moment after that."""
+What it made lives in takes/models/NAME and opens in a moment after that.
+
+Modified 2026-12-31 by qxp1X, unofficial Linux work: limits for copies, damaged clips and import numbers
+above embwl0x's.
+"""
 from contextlib import suppress
 from functools import lru_cache
 from hashlib import file_digest, sha256
@@ -21,6 +25,7 @@ from ashen_core import Renderer
 
 from . import model as model_, paint
 from .cloth import LIBRARY
+from .flatten import LIMIT
 from .found import Broken, beside
 from .once import bytes_of, limit, reads
 from .render import ROOT, TAKES
@@ -28,6 +33,9 @@ from .schema import Problem
 from .shared import NEW, alone, font, local, put, said, slug
 
 LOCAL_IMPORT = getattr(Renderer, "supports_models", False)
+# A small file can ask for millions of copies. Where each is made into triangles they stop at what a scene can have of those.
+# A copy of a dozen triangles takes about 9 KB to draw, so this many need less memory than that many triangles do.
+COPIES = (LIMIT, 1 << 18) if LOCAL_IMPORT else None
 HOME = TAKES/"models"
 NAME = r"^[a-z0-9][a-z0-9_-]{0,39}$"
 KINDS = tuple(model_.READERS)                       # how the files end that Ashen reads
@@ -114,8 +122,8 @@ def reader(path):
     """What reads a file. Goes up when it learns something, so the next use of a model reads its file again.
     The two renderers keep materials in their own ways, so each has its own number."""
     end = Path(path).suffix.lower()
-    if end in (".gltf", ".glb"): return 17 if LOCAL_IMPORT else 18
-    return 3 if end == ".fbx" else 2
+    if end in (".gltf", ".glb"): return 19 if LOCAL_IMPORT else 20
+    return 5 if end == ".fbx" else 4
 
 
 def near(path, own):
@@ -295,7 +303,7 @@ def taken_in(path, change, height, name, automatic):
         # Only a change of reader may leave the old measure in place.
         keep = automatic and unchanged and source.get("reader", 1) != reader(path) and source.get("sha256") == digest
         options = {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own
-        meta, arrays, paints = model_.read(data, path, options, map_transforms=LOCAL_IMPORT)
+        meta, arrays, paints = model_.read(data, path, options, map_transforms=LOCAL_IMPORT, most=COPIES)
         plain = model_.Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*len(paints))
         if keep:
             place, size = saved["place"], saved["report"]["size_m"]
@@ -354,8 +362,13 @@ def taken_in(path, change, height, name, automatic):
 
 
 def bounds(made, clip=None, times=(0,)):
-    p = np.concatenate([made.points(t, clip, 20000) for t in times])
-    return p.min(0), p.max(0)
+    ends = []
+    for t in times:
+        p = made.points(t, clip, 20000)
+        if not np.isfinite(p).all():
+            raise Problem("model", "The file is damaged: a point is nowhere"+(f" in the clip {clip}" if clip not in (None, "none") else ""))
+        ends += p.min(0), p.max(0)
+    return np.min(ends, 0), np.max(ends, 0)
 
 
 def rests(clip):

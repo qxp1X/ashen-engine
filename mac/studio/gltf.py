@@ -2,6 +2,8 @@
 
 The file is data. Every place and size it states is checked against what is really
 there, and the files it names are only read from its own folder.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: one note for all custom attributes of instances.
 """
 import base64
 from functools import cached_property, lru_cache
@@ -511,7 +513,7 @@ def look(file, key, shelf):
 
 
 @careful
-def instances(file, node, notes):
+def instances(file, node, custom):
     """Read mesh-local transforms. Children of the node are not instanced."""
     if "skin" in node:
         raise Broken("This file instances a skinned mesh. "+AGAIN+"with each copy as its own object")
@@ -526,7 +528,7 @@ def instances(file, node, notes):
             raise Broken("Mesh instance attributes need the same positive number of rows within the model limit")
         count = size
         if name.startswith("_"):
-            notes.append(f"Custom mesh instance attribute {name[:60]} is left out")
+            custom[name[:60]] = None
             continue
         rotation = name == "ROTATION"
         kind = accessor["componentType"]
@@ -596,13 +598,13 @@ def read(data, path):
         if not len(joints) or joints.max() >= n:
             raise Broken("The file is damaged: a skin has a bone that is not there")
         skins[k] = joints, file.binds(one, len(joints))
-    holders, skipped, copies = {}, {}, {}
+    holders, skipped, copies, custom = {}, {}, {}, {}
     total = 0
     for i, node in enumerate(nodes):
         if "mesh" in node and i in seen:
             if INSTANCES in node.get("extensions", {}):
                 try:
-                    copies[i] = instances(file, node, notes)
+                    copies[i] = instances(file, node, custom)
                     # Reusing one accessor across nodes must not bypass the row budget.
                     total += copies[i][0]*len(file.one("meshes", node["mesh"])["primitives"])
                 except Broken as e:
@@ -613,6 +615,9 @@ def read(data, path):
                 if total > MOST[0]:
                     raise Broken("Too many mesh instances to draw. Split this model into smaller files")
             holders.setdefault((whole(node["mesh"]), node.get("skin"), tuple(channels.get(i, ()))), []).append(i)
+    if custom:
+        some = list(custom)[:4]
+        notes.append("Custom mesh instance attributes are left out: "+", ".join(some)+(f" and {len(custom)-4} more" if len(custom) > 4 else ""))
     drawn = []
     for (k, skin, own), where in holders.items():
         mesh = file.one("meshes", k)
@@ -621,6 +626,8 @@ def read(data, path):
         if len(shapes) < len(parts):
             skipped["points and lines"] = skipped.get("points and lines", 0)+len(parts)-len(shapes)
         for p in shapes:
+            if p.get("material") is not None:
+                whole(p["material"])
             if "KHR_draco_mesh_compression" in p.get("extensions", {}) and "bufferView" not in file.one("accessors", p["attributes"]["POSITION"]):
                 raise Broken(CLOSED["KHR_draco_mesh_compression"])
             drawn.append(Drawn(str(mesh.get("name") or ""), where, lambda p=p, skin=skin, own=own: form(file, p, skins.get(skin), own), lambda _, m=p.get("material"): [m], split=len(shapes) > 1))

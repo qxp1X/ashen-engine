@@ -2,9 +2,12 @@
 
 fbx.py, gltf.py and plain.py each read their own kind of file and hand over a
 `Found`. model.py cuts it into parts, bends them and plays its clips.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: damaged numbers count as a damaged file.
 """
 from dataclasses import dataclass, field
 from functools import wraps
+import struct
 from urllib.parse import unquote
 
 import numpy as np
@@ -28,7 +31,7 @@ def careful(work):
             return work(*args, **more)
         except Broken:
             raise
-        except (KeyError, IndexError, TypeError, AttributeError, ValueError, OverflowError, RecursionError, OSError):
+        except (KeyError, IndexError, TypeError, AttributeError, ValueError, OverflowError, RecursionError, OSError, struct.error):
             raise Broken("The file is damaged or not complete") from None
         except MemoryError:
             raise Broken("The file asks for more memory than this Mac has") from None

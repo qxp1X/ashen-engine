@@ -1,4 +1,5 @@
 #!/bin/bash
+# Modified 2026-12-28 by qxp1X, unofficial Linux work: starts without the permission to execute linux/run.sh.
 # Build the Apple Silicon renderer locally. The installed app runs offline.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -22,7 +23,7 @@ if [[ -f .ashen-next/.ashen-update ]]; then
 fi
 # Linux uses the headless OpenGL renderer in linux/. See LINUX.md.
 if [[ "$(uname -s)" == "Linux" ]]; then
-    exec ./linux/run.sh "$@"
+    exec bash linux/run.sh "$@"          # a ZIP from Windows lost the permission to execute it
 fi
 case "${1-}" in
     -h|--help|help)

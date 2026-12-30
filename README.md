@@ -1,5 +1,7 @@
 # Ashen · Studio City
 
+> **This is [qxp1X/ashen-engine](https://github.com/qxp1X/ashen-engine), an unofficial fork for Linux and WSL2** of [embwl0x/ashen-engine](https://github.com/embwl0x/ashen-engine), which is an independent fork of [Nick's Ashen Engine](https://github.com/nkieswetter/ashen-engine). Neither of them is affiliated with this fork or endorses it. The engine and this guide are theirs. The downloads and releases linked below are embwl0x's and lack [what this fork adds](LINUX-PORT.md). To get that, clone this repository and follow the [Linux guide](LINUX.md#set-up). Modified 2026-12-28 by qxp1X, unofficial Linux work: the note about this fork.
+
 Ashen is an agent-first film engine. Describe a film in one sentence. Your agent builds the scene, moves the camera, adds sound and gives you the movie and the files to change it. Ashen runs on your computer.
 
 > Follow a walker past the last open shops in the rain, then rise above the roofs to show the harbour at dawn.

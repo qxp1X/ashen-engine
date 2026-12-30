@@ -2,6 +2,8 @@
 
 Binary and text files from FBX 6.0 (2004) to 7.7. The file is data. Nothing in
 it is run, and every length it states is checked against what is really there.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: limits for files that unpack to far more, and damaged ones.
 """
 import base64
 from pathlib import Path, PureWindowsPath
@@ -11,22 +13,23 @@ import zlib
 
 import numpy as np
 
-from .found import Broken, Drawn, Form, Found, clip, held, turn
+from .found import Broken, Drawn, Form, Found, careful, clip, held, turn
 from .paint import straight, told
 
 MAGIC = b"Kaydara FBX Binary  \x00"
 SCALARS = {b"Y": "<h", b"C": "<B", b"B": "<B", b"I": "<i", b"F": "<f", b"D": "<d", b"L": "<q"}
 ARRAYS = {b"f": "<f4", b"d": "<f8", b"l": "<i8", b"i": "<i4", b"b": "u1", b"c": "u1"}
 DEEP, LARGE = 48, 1 << 33
+ROOM, TIMES = 1 << 26, 100                          # bytes that all arrays of a file may unpack to, or so many times the file. A plain grid with everything on it takes 20
 TICKS = 46186158000
 
 
 class Array:
     """Numbers of a node, unpacked the first time somebody asks for them."""
-    __slots__ = ("kind", "count", "packed", "raw", "made")
+    __slots__ = ("kind", "count", "packed", "raw", "room", "made")
 
-    def __init__(self, kind, count, packed, raw):
-        self.kind, self.count, self.packed, self.raw, self.made = kind, count, packed, raw, None
+    def __init__(self, kind, count, packed, raw, room=None):
+        self.kind, self.count, self.packed, self.raw, self.room, self.made = kind, count, packed, raw, room, None
 
     def numbers(self):
         if self.made is None:
@@ -35,6 +38,9 @@ class Array:
                 raise Broken("An array in this file is larger than 8 GB")
             raw = self.raw
             if self.packed:
+                self.room[0] -= size
+                if self.room[0] < 0:
+                    raise Broken("The file is damaged: its arrays unpack to far more than a model needs")
                 try:
                     raw = zlib.decompressobj().decompress(raw, size) if size else b""
                 except zlib.error:
@@ -81,6 +87,7 @@ def binary(data):
     version = struct.unpack_from("<I", data, 23)[0]
     head, wide = ("<QQQB", 25) if version >= 7500 else ("<IIIB", 13)
     total = len(data)
+    room = [max(ROOM, TIMES*total)]                     # what is left of it, for all arrays together
 
     def values(at, count, end):
         found = []
@@ -99,7 +106,7 @@ def binary(data):
                 size = size if packed else count_*np.dtype(ARRAYS[code]).itemsize
                 if at+size > end:
                     raise Broken("The file is damaged: an array runs past its entry")
-                found.append(Array(ARRAYS[code], count_, packed, data[at:at+size]))
+                found.append(Array(ARRAYS[code], count_, packed, data[at:at+size], room))
                 at += size
             elif code in (b"S", b"R"):
                 size = struct.unpack_from("<I", data, at)[0]
@@ -110,7 +117,7 @@ def binary(data):
                 found.append(raw.decode("utf-8", "replace") if code == b"S" else raw)
                 at += size
             else:
-                raise Broken(f"The file is damaged: unknown value type {code!r}")
+                raise Broken(f"The file is damaged: unknown value type {bytes(code)!r}")
         return found
 
     def entry(at, deep):
@@ -755,6 +762,7 @@ def clips(file, models, channels, second, stem):
     return out
 
 
+@careful
 def look(file, thing, shelf):
     """What the file says about one material."""
     blender = "blender" in file.maker.lower()
@@ -805,6 +813,7 @@ def look(file, thing, shelf):
                 rough=rough, metal=metal, glow=glow, bright=np.full(3, k if k > 0 else 1.), **more)
 
 
+@careful
 def form(file, geo, at, channels):
     """The surface of one Geometry with everything its corners carry, or None when there is nothing to see."""
     P, index = geo.node.numbers("Vertices", "f8"), geo.node.numbers("PolygonVertexIndex", "i4")
@@ -832,6 +841,7 @@ def form(file, geo, at, channels):
                 skin=skins(file, geo, at, len(P)), looks=faces(file, geo, len(P), channels))
 
 
+@careful
 def read(data, path):
     file = File(data)
     header = file.root.get("FBXHeaderExtension")

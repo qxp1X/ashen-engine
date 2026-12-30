@@ -1,4 +1,7 @@
-"""Swarm packing shared by Linux OpenGL and Warp."""
+"""Swarm packing shared by Linux OpenGL and Warp.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: tests of shared corners.
+"""
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -133,3 +136,79 @@ class SwarmPacking(unittest.TestCase):
                 self.assertGreater(copies.call_count, 1)
             for left, right in zip(actual, expected):
                 np.testing.assert_array_equal(left, right)
+
+
+class SharedCorners(unittest.TestCase):
+    """A vertex that several corners share is worked out once. The rows are those of every corner on its own."""
+
+    def meshes(self):
+        rng = np.random.default_rng(8)
+        def mesh(count, order, **more):
+            normals = rng.normal(size=(count, 3)).astype("f4")
+            normals[[0, 2]] = 0  # no corner uses the first vertex. The third gives rows without a direction
+            return SimpleNamespace(positions=rng.normal(size=(count, 3)).astype("f4"), normals=normals, corners=order, **more)
+        order = rng.integers(1, 40, 240)
+        order[0] = 2
+        looks = rng.random((40, 6)).astype("f4")
+        looks[:20, 5] = -rng.integers(1, 9, 20)  # skin, hair and eyes
+        return dict(plain=mesh(40, order), few=mesh(400, order), alone=mesh(39, None), one=mesh(40, order.astype("u8")),
+                    figure=mesh(40, order.astype("u4"), surface=looks), smoke=mesh(40, order, smoke=rng.random(40)),
+                    layer=mesh(40, order, alive=.7), painted=mesh(40, order.astype("u4"), paint=object()))
+
+    def rows(self, item, **asked):
+        """The object with vertices of its own for every corner, which are laid out one by one."""
+        from copy import copy
+        from studio import flatten
+        alone, mesh = copy(item), copy(item.mesh)
+        for name in ("positions", "normals", "surface", "smoke"):
+            if hasattr(mesh, name) and mesh.corners is not None:
+                setattr(mesh, name, getattr(mesh, name)[mesh.corners])
+        mesh.corners = None
+        object.__setattr__(alone, "mesh", mesh)
+        return flatten.flatten(SimpleNamespace(objects=[alone]), **asked)[0]
+
+    def test_rows_are_the_same_to_the_bit(self):
+        from ashen_core.scene import Instance
+        from studio import flatten
+        from studio.scene import Surface
+        from studio.swarm import Swarm, turns
+        rng = np.random.default_rng(9)
+        meshes, looks = self.meshes(), (Surface("#54a6af", emission=.2, tag=17), Surface("#ff4400", metallic=.5))
+        def placed(name, k, scale=(1, 1, 1)):
+            return Instance(meshes[name], looks[k % 2], rng.normal(size=3)*50, turns([1, 2, 3], k*.31) @ np.diag(scale), k % 3 != 1)
+        for optics, more in ((False, {}), (True, {}), (True, dict(data=True, matter=True))):
+            names = [n for n in meshes if optics or n not in ("smoke", "painted")]
+            items = [placed(n, k) for k, n in enumerate(names)] + [placed(n, k, (.2, -1.2, 3)) for k, n in enumerate(names)]
+            items.insert(5, Swarm(meshes["plain"], rng.normal(size=(5, 3)), scale=[1, 2, 3]))
+            if optics:  # copies next to each other are placed together
+                items += [Instance(meshes["painted"], looks[0], rng.normal(size=3), turns([0, 1, 0], k*.2)*(k+1), True) for k in range(7)]
+            for local in (False, True):
+                for batch in (13, 500, flatten.BATCH):
+                    asked = dict(local=local, optics=optics, **more)
+                    with self.subTest(**asked, batch=batch), patch.object(flatten, "BATCH", batch), np.errstate(invalid="ignore"):
+                        expected = [self.rows(i, **asked) for i in items]
+                        rows, casters = flatten.flatten(SimpleNamespace(objects=items), **asked)
+                        self.assertTrue(np.isnan(rows).any())
+                        self.assertEqual(rows.tobytes(), np.concatenate(expected).tobytes())
+                        casts = [e[:, :3] for i, e in zip(items, expected) if i.casts_shadow]
+                        self.assertEqual(casters.tobytes(), np.concatenate(casts).tobytes())
+
+    def test_a_shared_vertex_is_worked_out_once(self):
+        from ashen_core.scene import Instance
+        from studio import flatten
+        from studio.scene import Surface
+        meshes = self.meshes()
+        for name, copies, lengths in (("plain", 1, 40), ("painted", 6, 240), ("few", 1, 240), ("alone", 1, 39)):
+            items = [Instance(meshes[name], Surface("#ff4400"), np.zeros(3), np.eye(3), True)]*copies
+            with self.subTest(name), patch.object(flatten, "_normalize", wraps=flatten._normalize) as normalize, np.errstate(invalid="ignore"):
+                flatten.flatten(SimpleNamespace(objects=items), optics=True)
+                self.assertEqual(sum(len(call.args[0]) for call in normalize.call_args_list), lengths)
+
+    def test_a_corner_without_a_vertex(self):
+        from ashen_core.scene import Instance
+        from studio import flatten
+        from studio.scene import Surface
+        mesh = self.meshes()["plain"]
+        mesh.corners = np.append(mesh.corners, 40)
+        with self.assertRaises(IndexError):
+            flatten.flatten(SimpleNamespace(objects=[Instance(mesh, Surface("#ff4400"), np.zeros(3), np.eye(3), True)]))

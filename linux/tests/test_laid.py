@@ -268,6 +268,20 @@ class Lengths(unittest.TestCase):
         self.assertTrue(shared.called)
         self.assertEqual(normals.tobytes(), expected.tobytes())
 
+    def test_threads_let_pass_what_whoever_asks_lets_pass(self):
+        """A vertex without a triangle may have no normal. That is no warning where it is expected, and one where it is not."""
+        import warnings
+        from studio import flatten
+        normals = np.ones((17*flatten.BATCH, 3), "f4")
+        for ignore in (True, False):
+            normals[5::flatten.BATCH] = 0
+            with (self.subTest(ignore=ignore), warnings.catch_warnings(record=True) as said, np.errstate(invalid="ignore" if ignore else "warn"),
+                  mock.patch.object(flatten, "together", wraps=flatten.together) as shared):
+                warnings.simplefilter("always")
+                flatten._normalize(normals)
+            self.assertTrue(shared.called)
+            self.assertEqual(len(said), 0 if ignore else 17)
+
 
 class Bounds(unittest.TestCase):
     def test_large_scenes_are_measured_on_several_threads(self):

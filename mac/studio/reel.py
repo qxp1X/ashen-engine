@@ -1,5 +1,8 @@
 """The frames of a film, drawn from its shots by whoever has a hand free. Two shots in one process see nothing of one another,
-and with each frame comes what its shots were made from, so a film draws again only what somebody changed."""
+and with each frame comes what its shots were made from, so a film draws again only what somebody changed.
+
+Modified 2026-12-31 by qxp1X, unofficial Linux work: each frame says what drew it.
+"""
 from contextlib import contextmanager, redirect_stdout, suppress
 from functools import cache, partial
 from hashlib import file_digest, sha256
@@ -282,6 +285,7 @@ class Layer:
         self.fps = job["fps"]/draw.get("speed", 1)                             # frames in a second of the shot
         self.movie, self.draw, self.next = draw["kind"] == "movie", None, None
         self.deep = job["codec"] in SDR_BITS
+        self.kind = None                                                       # gpu or cpu, where a film can be drawn by either
         self.frames = None
         self.under, self.over = 0, False                                       # frames begun and not finished, and whether no more will come
         with self.home:
@@ -303,6 +307,7 @@ class Layer:
             gathers(shot, plan, settings, True, draw.get("draft", False))
         self.draw = Drawing(shot, plan, settings, (w, h), job["name"], running=True, draft=draw.get("draft", False))
         self.draw.__enter__()
+        self.kind = getattr(self.draw.renderer, "kind", None)
 
     def close(self):
         """It goes with its last frame."""
@@ -392,7 +397,7 @@ class Reel(Work):
 
         def picture():
             try:
-                return finish(), agreed(l.home.sources() for l in layers), overlap
+                return finish(), agreed(l.home.sources() for l in layers), overlap, next((l.kind for l in layers if l.kind), None)
             finally:
                 for l in layers:
                     l.under -= 1
@@ -403,7 +408,7 @@ class Reel(Work):
         return 0 if isinstance(item, dict) else answer[2]
 
     def take(self, item, answer):
-        return answer if isinstance(item, dict) else answer[:2]
+        return answer if isinstance(item, dict) else answer[:2]+answer[3:]      # the pixels, their files and what drew them
 
     def close(self):
         while self.layers: self.layers.popitem()[1].close()

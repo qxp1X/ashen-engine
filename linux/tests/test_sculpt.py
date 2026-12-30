@@ -1,4 +1,7 @@
-"""Sculptures on Linux: the shapes, the bones and the looks of what is sculpted."""
+"""Sculptures on Linux: the shapes, the bones and the looks of what is sculpted.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: test of a figure from a picture.
+"""
 from contextlib import nullcontext
 from copy import copy
 import json

@@ -1,8 +1,17 @@
-"""Linux titles and solid type through the same JSON and Python entry points as a shot."""
+"""Linux titles and solid type through the same JSON and Python entry points as a shot.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: tests of damaged fonts.
+"""
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import numpy as np
+from PIL import ImageFont
 
 from studio import letters
 
@@ -215,3 +224,50 @@ class SolidType(unittest.TestCase):
         with Renderer(128, 80, 128, 1) as renderer:
             frame = renderer.render(*shot.frame(0)).astype(int)
         self.assertGreater(np.count_nonzero(frame[:, :, 0] - frame[:, :, 1] > 80), 150)
+
+
+class UnreadableFonts(unittest.TestCase):
+    def test_a_font_that_cannot_be_read_does_not_stop_a_title(self):
+        """In another process, as reading a style without a name ended the whole program."""
+        source = ImageFont.load_default(32).path                         # the font Pillow carries
+        source.seek(0)
+        whole = source.read()
+        records = (struct.unpack_from(">4sIII", whole, 12+16*k) for k in range(struct.unpack_from(">H", whole, 4)[0]))
+        tables = {tag: whole[at:at+size] for tag, _, at, size in records}
+
+        def font(at=0, **changed):
+            parts = sorted({**tables, **{tag.encode(): data for tag, data in changed.items()}}.items())
+            head, body = whole[:4]+struct.pack(">HHHH", len(parts), 0, 0, 0), b""
+            for tag, data in parts:
+                head += struct.pack(">4sIII", tag, 0, at+12+16*len(parts)+len(body), len(data))
+                body += data+bytes(-len(data) % 4)
+            return head+body
+
+        def styled(name):
+            """The fvar table of a font with a weight and one style."""
+            return struct.pack(">HHHHHHHH4siiiHHHHi", 1, 0, 16, 2, 1, 20, 1, 8,
+                               b"wght", 100 << 16, 400 << 16, 900 << 16, 0, 1, name, 0, 400 << 16)
+
+        # Family and style as Windows fonts keep them. Pillow drops the zeros and leaves the accent in Latin-1.
+        accent = struct.pack(">HHH6H6H", 0, 2, 30, 3, 1, 0x409, 1, 8, 0, 3, 1, 0x409, 2, 10, 8)+"TinyLéger".encode("utf-16-be")
+        plain = accent.replace("é".encode("utf-16-be"), "e".encode("utf-16-be"))
+        broken = b"\x7f"*len(tables[b"glyf"])
+        first = font(20, glyf=broken)
+        both = struct.pack(">4sIIII", b"ttcf", 1 << 16, 2, 20, 20+len(first))+first+font(20+len(first), name=plain)
+        draw = """if True:
+            import sys
+            sys.path[:0] = sys.argv[3:]
+            from studio import letters
+            letters.FOLDERS = sys.argv[1],
+            assert letters.cover("Title", sys.argv[2], "center", 0, 1.3, 20)[0].max() > .9
+            print(*sorted({file.rpartition("/")[2] for file, *_ in letters.fonts()[0].values()}))
+        """
+        for case, data, name, found in (("a style without a name", font(fvar=styled(999)), "Aileron", "a.ttf"),
+                                        ("a style with an accent", font(fvar=styled(2), name=accent), "Tiny", "a.ttf b.ttf"),
+                                        ("outlines that cannot be read", font(glyf=broken), "Aileron", "b.ttf"),
+                                        ("a sound font behind such a one", both, "Tiny Leger", "a.ttc b.ttf")):
+            with self.subTest(case), tempfile.TemporaryDirectory() as folder:
+                Path(folder, "a.ttc" if data is both else "a.ttf").write_bytes(data)
+                Path(folder, "b.ttf").write_bytes(whole)
+                done = subprocess.run([sys.executable, "-B", "-c", draw, folder, name, *sys.path], capture_output=True, text=True)
+                self.assertEqual((done.returncode, done.stdout.strip()), (0, found), done.stderr[-600:])

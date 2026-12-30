@@ -1,4 +1,7 @@
-"""Data-only music and cue sheets shared by Studio, MCP and the local CLI."""
+"""Data-only music and cue sheets shared by Studio, MCP and the local CLI.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: the language of a line, and voices in the receipt.
+"""
 from contextlib import contextmanager
 from contextvars import ContextVar
 from itertools import chain
@@ -16,7 +19,7 @@ import media
 from publish import publish
 from . import score, ways
 from .effects import LENGTHS, SURFACES, late, layer, overlaps
-from .dialogue import MISSING, SAY, ROOMS, duck, finish, voiced
+from .dialogue import LANGUAGES, MISSING, SAY, ROOMS, chosen, duck, finish, readers
 from .machine import Machine
 from .orchestra import INSTRUMENTS, RATE, VOICE, movements, notes
 from .schema import Problem, SEED, array, choice, number, record, validate
@@ -40,6 +43,7 @@ PART = record(dict(voice=VOICE,at=number(0,3600),
 SURFACE = record(dict(at=number(0,3600),material=choice(*SURFACES)),"at","material")
 LINE = record(dict(at=number(0,3600),duration=number(.12,30),gain=number(0,2),
                    voice={"type":"string","description":"Use an installed voice. The Mac picks one by default."},
+                   **({"language":{**choice(*LANGUAGES),"description":"The language of the text. Needed when a line without a voice for it is not plain English."}} if LANGUAGES else {}),
                    text={"type":"string","description":"Up to 320 printable characters without square brackets."}),
               "at","duration","text")
 OPTIONS = {
@@ -250,7 +254,8 @@ def plan(args, seconds, default="auto", original=False, *, weather=False, shot=N
         if not os.access(SAY,os.X_OK):
             raise Problem("dialogue",MISSING)
         for i,line in enumerate(data["dialogue"]):
-            voiced(line.get("voice"),f"dialogue.{i}.voice")
+            chosen(line,f"dialogue.{i}")
+        if told := readers(data["dialogue"]): data["speech"] = told
     previous = -1
     for i,change in enumerate(data.get("surfaces",[])):
         if not previous<change["at"]<seconds or (i==0 and change["at"]!=0):

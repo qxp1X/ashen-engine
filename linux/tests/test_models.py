@@ -1,9 +1,15 @@
-"""Linux Studio imports, poses and paints files with the shared model reader."""
+"""Linux Studio imports, poses and paints files with the shared model reader.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: tests of damaged and unusual model files.
+"""
 import json
 from pathlib import Path
+import struct
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
+import zlib
 
 import numpy as np
 from PIL import Image
@@ -53,6 +59,26 @@ def panel(folder, vertex_alpha=None):
                bufferViews=views,buffers=[dict(uri='panel.bin',byteLength=len(data))])
     (folder/'panel.bin').write_bytes(data)
     path = folder/'panel.gltf'
+    path.write_text(json.dumps(doc))
+    return path
+
+
+def repeated(path, triangles, copies, materials=1):
+    """One triangle, listed so many times for each material and standing in a row of so many copies."""
+    places = np.zeros((copies, 3), "<f4")
+    places[:, 0] = np.arange(copies)
+    data = np.array([[0,0,0], [1,0,0], [0,1,0]], "<f4").tobytes(), np.tile(np.arange(3, dtype="<u4"), triangles).tobytes(), places.tobytes()
+    starts = np.cumsum([0, *map(len, data)]).tolist()
+    ext = "EXT_mesh_gpu_instancing"
+    doc = dict(asset=dict(version="2.0"), extensionsUsed=[ext], scenes=[dict(nodes=[0])],
+               nodes=[dict(mesh=0, extensions={ext: dict(attributes=dict(TRANSLATION=2))})],
+               materials=[{} for _ in range(materials)],
+               meshes=[dict(primitives=[dict(attributes=dict(POSITION=0), indices=1, material=k) for k in range(materials)])],
+               accessors=[dict(bufferView=i, count=n, type=kind, componentType=number) for i, (n, kind, number) in
+                          enumerate([(3, "VEC3", 5126), (3*triangles, "SCALAR", 5125), (copies, "VEC3", 5126)])],
+               bufferViews=[dict(buffer=0, byteOffset=a, byteLength=len(b)) for a, b in zip(starts, data)],
+               buffers=[dict(uri=path.stem+".bin", byteLength=starts[-1])])
+    path.with_suffix(".bin").write_bytes(b"".join(data))
     path.write_text(json.dumps(doc))
     return path
 
@@ -125,6 +151,29 @@ class ImportedModels(unittest.TestCase):
                 np.testing.assert_array_equal(actual, reference)
             self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
+    def test_gltf_instances_stop_at_what_can_be_drawn(self):
+        """A file of a few hundred KB can ask for more than OpenGL draws, so it is turned away before its copies are made."""
+        from studio import model, models
+        from studio.schema import Problem
+        most = "more than the 8,000,000 triangles or 262,144 parts"
+        for triangles, copies in ((16_000, 501), (1, (1 << 18)+1)):
+            with self.subTest(triangles=triangles, copies=copies):
+                with self.assertRaisesRegex(Problem, most):
+                    models.take_in(repeated(self.folder/"many.gltf", triangles, copies))
+                self.assertFalse((models.HOME/"many").exists())
+        _, saved = models.take_in(repeated(self.folder/"fits.gltf", 16_000, 500))
+        self.assertEqual((saved["report"]["triangles"], saved["report"]["parts"]), (8_000_000, 500))
+        path = repeated(self.folder/"few.gltf", 2, 5)
+        for limit in ((10, 5), None):                           # exactly as many as may be, and a renderer without a limit
+            self.assertEqual(len(model.read(path.read_bytes(), path, most=limit)[0]["parts"]), 5)
+        for limit in ((9, 5), (10, 4)):
+            with self.assertRaises(model.Broken):
+                model.read(path.read_bytes(), path, most=limit)
+        path = repeated(self.folder/"two.gltf", 1, 5, materials=2)       # each material of a copy is drawn on its own
+        self.assertEqual(len(model.read(path.read_bytes(), path, most=(10, 10))[0]["parts"]), 10)
+        with self.assertRaisesRegex(model.Broken, "9 parts that this renderer draws. A copy is a part for each of its materials"):
+            model.read(path.read_bytes(), path, most=(10, 9))
+
     def test_gltf_instances_defaults_and_bad_attributes(self):
         from studio import gltf, model
         path = panel(self.folder)
@@ -144,6 +193,16 @@ class ImportedModels(unittest.TestCase):
         self.assertEqual(len(meta["parts"]), 2)
         np.testing.assert_array_equal(arrays["instances.0"][:, :3, 3], [[0,0,0], [1,0,0]])
         np.testing.assert_array_equal(arrays["instances.0"][1, :3, :3], np.eye(3))
+        many = {f"_N{k}": attrs["TRANSLATION"] for k in range(300)}
+        node["extensions"][ext]["attributes"] = {**attrs, **many}
+        self.assertEqual(gltf.read(json.dumps(doc).encode(), path).notes,
+                         ["Custom mesh instance attributes are left out: _N0, _N1, _N2, _N3 and 296 more"])
+        # The answer of bring shows the first twelve notes, so one a node would hide the others.
+        node["extensions"][ext]["attributes"] = {**attrs, "_COLOR": attrs["TRANSLATION"]}
+        doc["nodes"] += [json.loads(json.dumps(node)) for _ in range(20)]
+        doc["scenes"][0]["nodes"] += range(len(doc["nodes"])-20, len(doc["nodes"]))
+        self.assertEqual(gltf.read(json.dumps(doc).encode(), path).notes, ["Custom mesh instance attributes are left out: _COLOR"])
+        node["extensions"][ext]["attributes"] = attrs
         attrs["_ID"] = 0
         with self.assertRaisesRegex(gltf.Broken, "same positive number"):
             gltf.read(json.dumps(doc).encode(), path)
@@ -151,6 +210,52 @@ class ImportedModels(unittest.TestCase):
         attrs["ROTATION"] = attrs["TRANSLATION"]
         with self.assertRaisesRegex(gltf.Broken, "unsupported format"):
             gltf.read(json.dumps(doc).encode(), path)
+
+    def test_many_parts_are_measured_by_their_farthest_points(self):
+        """When a part can keep only a few points, they are its ends, also seen from the side the model is turned to."""
+        from studio import models
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        del doc["skins"], doc["animations"]
+        doc["nodes"] = [dict(mesh=0, translation=[k,0,0]) for k in range(20)]
+        doc["scenes"][0]["nodes"] = list(range(20))
+        path.write_text(json.dumps(doc))
+        made = models.load(models.take_in(path)[0])
+        whole, few = made.points(most=1 << 20), made.points(most=20)
+        self.assertAlmostEqual(np.ptp(whole[:, 2]), 2)
+        np.testing.assert_allclose([few.min(0), few.max(0)], [whole.min(0), whole.max(0)], atol=1e-6)
+        lean = models.model_.turn(np.array([[30., 20, 0]]), "XYZ")[0]
+        few, whole = made.points(most=20, turn=lean), whole @ lean.T
+        np.testing.assert_allclose([few.min(0), few.max(0)], [whole.min(0), whole.max(0)], atol=1e-6)
+
+    def test_a_turned_model_is_measured_the_way_it_stands(self):
+        """Of many parts only the farthest points are kept. They have to be the farthest once it is turned."""
+        from studio import models
+        round_ = np.linspace(0, 2*np.pi, 64, endpoint=False)
+        rest = np.stack((np.cos(round_), .5*np.sin(round_+.6), 2+.25*np.cos(2*round_)), 1)       # no two sides are alike
+        made = models.model_.Model.__new__(models.model_.Model)
+        made.parts = [{}]*4
+        made.at = lambda t, clip: ([(0, SimpleNamespace(positions=rest.astype("f4")), np.eye(4))]*4, None)
+        with patch.object(models.model_, "FEW", 1 << 20):                                     # as for a model of thousands of parts
+            for turn in ([0, 0, 45], [30, 20, 0], [0, 0, 0]):
+                with self.subTest(turn=turn):
+                    M = models.model_.turn(np.array([turn], float), "XYZ")[0]
+                    size = np.ptp(rest @ M.T, 0)
+                    place, seen = models.stand(made, {"turn": turn})
+                    np.testing.assert_allclose(seen, size, atol=1e-5)
+                    np.testing.assert_allclose(place[:3, :3], M, atol=1e-6)
+                    np.testing.assert_allclose(models.stand(made, {"turn": turn, "height": 3.})[1], size*3/size[2], atol=1e-4)
+
+            boxes = []
+            with patch.object(models, "stage", lambda name, box, looks, *_: boxes.append((box, looks))), \
+                    patch.object(models, "bounds", lambda *_: (rest.min(0), rest.max(0))), patch("studio.scene.Shot"), \
+                    patch("studio.render.glimpses", side_effect=lambda shots: list(shots) and [Image.new("RGB", (8, 8))]*4):
+                made.clips = []
+                models.drawn("ring", made)
+        self.assertEqual([looks["rotation"][2] for _, looks in boxes], [0, 45, 90, 180])
+        for (low, high), looks in boxes:
+            turned = rest @ models.model_.turn(np.array([looks["rotation"]], float), "XYZ")[0].T
+            np.testing.assert_allclose((low, high), (turned.min(0), turned.max(0)), atol=1e-5)
 
     def test_gltf_validates_each_table_once_per_file(self):
         from studio.gltf import File, Broken
@@ -1406,6 +1511,229 @@ class ImportedModels(unittest.TestCase):
             frame = renderer.render(*shot.frame(0)).astype(int)
         self.assertGreater(np.count_nonzero(frame[:,:,0]-frame[:,:,1] > 80), 100)
 
+    def test_bumps_one_pixel_wide_or_high(self):
+        from studio import models
+        steps = np.uint8([0, 255]*8)
+        flat = np.uint8([128, 128, 255])
+        for name, bumps in dict(dot=steps[None,:1], row=steps[None], column=steps[:,None],
+                                plain=flat[None,None], plain_row=np.tile(flat, (1,64,1))).items():
+            with self.subTest(name):
+                Image.fromarray(bumps).save(self.folder/f"{name}.png")
+                (self.folder/f"{name}.mtl").write_text(f"newmtl m\nmap_Bump {name}.png\n")
+                (self.folder/f"{name}.obj").write_text(f"mtllib {name}.mtl\nv -1 0 0\nv 1 0 0\nv 0 0 2\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl m\nf 1/1 2/2 3/3\n")
+                models.take_in(self.folder/f"{name}.obj")
+                normal = next(iter(models.load(name).meshes.values())).paint.pictures[2]
+                self.assertEqual(normal.shape[:2], bumps.shape[:2])
+                lean = normal[...,:2].astype(int).reshape(-1, 2)-128
+                self.assertEqual((np.abs(lean).max(0) > 5).tolist(), [name == "row", name == "column"])
+
+    def test_pictures_of_real_numbers(self):
+        """White is 1 in a TIFF of 32-bit real numbers, and a program may leave a little more or no number at all."""
+        from studio import paint
+        ramp = np.tile(np.linspace(0, 1, 256, dtype="f4"), (4, 1))
+        grey = np.tile(np.arange(256), (4, 1))
+        holes = ramp.copy()
+        holes[0, :3] = np.nan, np.inf, -np.inf
+        for name, rows, wanted in (("to 1", ramp, grey), ("above 1", ramp*1.1, np.minimum(grey*1.1, 255)), ("below 0", ramp*2-1, np.maximum(grey*2-255, 0)),
+                                   ("to 255", ramp*255, grey), ("no number", holes, np.where(np.isfinite(holes), grey, 0))):
+            with self.subTest(name):
+                path, notes = self.folder/"height.tif", []
+                Image.fromarray(rows.astype("f4")).save(path)
+                found = paint.pixels(path, notes, path.name)
+                self.assertEqual(notes, [])
+                self.assertLessEqual(np.abs(found[..., 0]-wanted).max(), 1)
+                self.assertEqual(found.shape, (4, 256, 1))
+
+    def test_normal_maps_with_two_channels(self):
+        """BC5 keeps right and up, and leaves the third part of a normal to be worked out."""
+        from io import BytesIO
+        from studio import paint
+
+        def packed(use, data):
+            look = dict(pictures={use: (data, "map")}, missing=[], color=np.ones(3), opacity=1., rough=.5, metal=0., glow=np.zeros(3), exact=True)
+            q = paint.gather("wall", look, None, False, {})
+            maps, numbers = paint.pack(q)
+            self.assertEqual(q["notes"], [])
+            return maps[{"packed": 1, "normal": 2}[use]], numbers[7]              # and which way green points
+
+        def saved(rows, kind, **options):
+            out = BytesIO()
+            Image.fromarray(rows).save(out, kind, **options)
+            return out.getvalue()
+
+        y, x = np.mgrid[:64, :64]*np.pi/16
+        for up in (1, -1):
+            n = np.dstack((-.3*np.cos(x)*np.sin(y), .3*up*np.sin(x)*np.cos(y), np.ones_like(x)))
+            rows = ((n/np.linalg.norm(n, axis=-1, keepdims=True)*.5+.5)*255+.5).astype("u1")
+            wanted, green = packed("normal", saved(rows, "PNG"))
+            np.testing.assert_array_equal(wanted, rows)
+            self.assertEqual(green, up)
+            whole = saved(rows, "DDS", pixel_format="BC5")
+            blocks = np.frombuffer(whole, "u1", offset=148).reshape(-1, 2, 8)      # red and green of 4 x 4 pixels
+            signed = blocks.copy()
+            signed[..., :2] ^= 128                                                 # the two ends that a block mixes
+            head = lambda kind: whole[:84]+kind+whole[88:128]                      # the older header, without DX10
+            for name, data in (("DX10", whole), ("ATI2", head(b"ATI2")+blocks.tobytes()), ("BC5U", head(b"BC5U")+blocks.tobytes()),
+                               ("BC5S", head(b"BC5S")+signed.tobytes()), ("DX10 with signs", whole[:128]+b"\x54"+whole[129:148]+signed.tobytes())):
+                with self.subTest(name, up=up):
+                    found, way = packed("normal", data)
+                    self.assertLess(np.abs(found.astype(int)-wanted).max(), 8)      # what the blocks lose
+                    self.assertEqual(way, green)
+            # Other pictures stay as their file says.
+            metal = packed("packed", whole)[0][..., 1]
+            self.assertEqual(metal.max(), 0)
+            heights = head(b"ATI1")+blocks[:, 0].tobytes()
+            with Image.open(BytesIO(heights)) as im:
+                self.assertEqual(im.pixel_format, "BC4")
+                as_png = saved(np.asarray(im), "PNG")
+            np.testing.assert_array_equal(packed("normal", heights)[0], packed("normal", as_png)[0])
+            for kind in ("DXT1", "BC3"):
+                data = saved(rows, "DDS", pixel_format=kind)
+                with Image.open(BytesIO(data)) as im:
+                    np.testing.assert_array_equal(packed("normal", data)[0], np.asarray(im.convert("RGB")))
+
+    def test_every_kind_of_picture_opens(self):
+        """Pillow asks each kind in turn, so a name it does not know keeps all after it from opening."""
+        from studio import paint
+        for ending, kind in (("png","PNG"), ("jpg","JPEG"), ("jpg","MPO"), ("tga","TGA"), ("tif","TIFF"), ("bmp","BMP"),
+                             ("webp","WEBP"), ("dds","DDS"), ("gif","GIF")):
+            with self.subTest(kind):
+                path = self.folder/f"leaf-{kind}.{ending}"
+                Image.new("RGB", (16,8), (20,200,40)).save(path, kind)
+                notes = []
+                rows = paint.pixels(path, notes, path.name)
+                self.assertEqual(notes, [])
+                self.assertEqual(rows.shape, (8,16,3))
+                self.assertLess(np.abs(rows.astype(int)-(20,200,40)).max(), 12)
+
+    def test_small_fbx_cannot_unpack_to_gigabytes(self):
+        from studio import fbx
+        zeros = zlib.compress(bytes(40 << 20))              # two of these are more than any file of this size may hold
+        data = b"Kaydara FBX Binary  \0\x1a\0"+struct.pack("<I", 7400)
+        for name in (b"a", b"b"):
+            packed = b"d"+struct.pack("<III", 5 << 20, 1, len(zeros))+zeros
+            data += struct.pack("<IIIB", len(data)+14+len(packed), 1, len(packed), 1)+name+packed
+        _, root = fbx.binary(memoryview(data))
+        self.assertEqual(len(root.numbers("a")), 5 << 20)
+        self.assertEqual(len(root.numbers("a")), 5 << 20)   # asked for again it is not counted again
+        with self.assertRaisesRegex(fbx.Broken, "unpack to far more"):
+            root.numbers("b")
+        _, root = fbx.binary(memoryview(data+bytes(1 << 20)))
+        self.assertEqual(len(root.numbers("a"))+len(root.numbers("b")), 10 << 20)       # a large file may hold more
+
+    def test_large_tangled_polygon_is_cut_in_time(self):
+        import signal
+        from studio.model import clip_ears
+        # Lines that cross themselves, with points in the way of most ears and at times no ear at all.
+        small = np.array([[7,2], [0,2], [3,7], [4,0], [3,5], [7,6], [8,1], [7,0], [5,2], [1,5], [2,5], [2,1]], float)
+        cut = [[2,3,4], [6,7,8], [6,8,9], [6,9,10], [11,0,1], [4,5,6], [4,6,10], [2,4,10], [1,2,10], [1,10,11]]
+        np.testing.assert_array_equal(clip_ears(np.column_stack((small, np.zeros(12)))), cut)
+
+        def late(*_):
+            raise TimeoutError("one polygon took a minute")
+
+        large = np.column_stack((np.random.default_rng(1).normal(size=(4000, 2)), np.zeros(4000)))
+        before = signal.signal(signal.SIGALRM, late)
+        signal.alarm(60)
+        try:
+            tri = np.array(clip_ears(large))
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, before)
+        self.assertEqual(tri.shape, (3998, 3))
+        # Every edge of the polygon is on one triangle, and every cut between two.
+        edges = np.concatenate((tri[:, :2], tri[:, 1:], tri[:, ::-2]))
+        order = {tuple(e) for e in edges.tolist()}
+        self.assertEqual(len(order), len(edges))
+        self.assertEqual({e for e in order if e[::-1] not in order}, {(k, (k+1) % 4000) for k in range(4000)})
+
+    def test_damaged_files_end_in_words(self):
+        from studio import models
+        from studio.schema import Problem
+        good = """; FBX 7.4.0 project file
+FBXHeaderExtension: {
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Properties70: {
+        P: "UpAxis", "int", "Integer", "", 2
+    }
+}
+Objects: {
+    Geometry: 1, "Geometry::flag", "Mesh" {
+        Vertices: 0,0,0,1,0,0,0,0,1
+        PolygonVertexIndex: 0,1,-3
+    }
+    Geometry: 2, "Geometry::wave", "Shape" {
+        Indexes: 2
+        Vertices: 0,1,0
+    }
+    Model: 3, "Model::flag", "Mesh" {
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A", 0.0,0,0
+        }
+    }
+    Material: 4, "Material::red", "" {
+    }
+    Texture: 5, "Texture::cloth", "" {
+        RelativeFilename: "cloth.png"
+        ModelUVScaling: 2.0,2
+    }
+    Deformer: 6, "Deformer::face", "BlendShape" {
+    }
+    Deformer: 7, "SubDeformer::wave", "BlendShapeChannel" {
+    }
+}
+Connections: {
+    C: "OO", 3, 0
+    C: "OO", 1, 3
+    C: "OO", 4, 3
+    C: "OP", 5, 4, "DiffuseColor"
+    C: "OO", 6, 1
+    C: "OO", 7, 6
+    C: "OO", 2, 7
+}
+"""
+        binary = b"Kaydara FBX Binary  \0\x1a\0"+struct.pack("<I", 7400)
+        cut = binary+struct.pack("<IIIB", 43, 1, 2, 1)+b"XL\0"       # its last number has one byte of eight
+        odd = binary+struct.pack("<IIIB", 43, 1, 2, 1)+b"X?\0"
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        doc["meshes"][0]["primitives"][0]["material"] = [0]
+        path.write_text(json.dumps(doc))
+        files = {"flag.fbx": good.encode(), "cut.fbx": cut, "odd.fbx": odd}
+        for name, was, now in (("axis", '"", 2', '"", 1e999'), ("channel", '"BlendShapeChannel"', '"Cluster"'), ("setting", '"DiffuseColor"', "8"),
+                               ("size", "ModelUVScaling: 2.0", 'ModelUVScaling: "x"'), ("place", '"A", 0.0', '"A", 1e999')):
+            self.assertEqual(good.count(was), 1)
+            files[name+".fbx"] = good.replace(was, now).encode()
+        for name, data in files.items():
+            (self.folder/name).write_bytes(data)
+        self.assertEqual(models.take_in(self.folder/"flag.fbx")[1]["meta"]["shapes"], ["wave"])
+        for name, words in {"cut.fbx": "damaged or not complete", "odd.fbx": r"unknown value type b'\?'", "axis.fbx": "damaged or not complete",
+                            "channel.fbx": "damaged or not complete", "setting.fbx": "damaged or not complete", "size.fbx": "damaged or not complete",
+                            "place.fbx": "a point is nowhere", "panel.gltf": "no whole number"}.items():
+            with self.subTest(name), np.errstate(all="ignore"):
+                with self.assertRaisesRegex(Problem, words) as told:
+                    models.take_in(self.folder/name)
+                self.assertEqual(told.exception.path, "model")
+        self.assertEqual(models.names(), ["flag"])
+
+    def test_a_clip_that_goes_nowhere_is_named(self):
+        """Every number of the file can be kept, but not where the clip takes the points."""
+        from studio import models
+        from studio.schema import Problem
+        path = panel(self.folder)
+        doc = json.loads(path.read_text())
+        doc["nodes"].append(dict(name="root", scale=[10, 10, 10], children=[1]))
+        doc["scenes"][0]["nodes"] = [0, 2]
+        path.write_text(json.dumps(doc))
+        view = doc["bufferViews"][doc["accessors"][doc["animations"][0]["samplers"][0]["output"]]["bufferView"]]
+        data = bytearray((self.folder/"panel.bin").read_bytes())
+        data[view["byteOffset"]:view["byteOffset"]+view["byteLength"]] = np.array([[0, 0, 0], [3e38, 0, 0]], "<f4").tobytes()
+        (self.folder/"panel.bin").write_bytes(data)
+        with np.errstate(all="ignore"), self.assertRaisesRegex(Problem, "a point is nowhere in the clip slide"):
+            models.advance(path)
+
     def test_remote_requests_use_saved_models(self):
         from studio import agent
         from studio.opengl import OpenGLStudio
@@ -1505,3 +1833,34 @@ class ImportedModels(unittest.TestCase):
         np.testing.assert_allclose(result.positions, [[1,2,0]])
         np.testing.assert_allclose(result.normals, np.array([[-1,2,0]])/np.sqrt(5), atol=1e-6)
         np.testing.assert_array_equal(rest.positions, [[1,0,0]])
+
+    def test_moving_place_keeps_the_light_of_its_picture(self):
+        """A place comes from a Mac, so this one is written by hand: a wall that sways."""
+        from ashen_core import deform
+        from studio import place, places
+        from studio.direct import Stage
+        from studio.flatten import flatten
+        here = self.folder/"places/wall"
+        here.mkdir(parents=True)
+        picture = Image.new("RGB", (16,9), (60,130,200))
+        for name in ("picture.png", "layer-wall.png"):
+            picture.save(here/name)
+        reading = dict(fov=40, horizon=4, eye=1, floor=[[0,8]], backdrop=4, things={})
+        (here/"reading.json").write_text(json.dumps(reading))
+        sway = np.zeros(4, place.LOOK)
+        sway["at"], sway["p"] = range(4), [.2,0,0]
+        np.savez(here/"built.npz", **{"wall.p": np.array([[-4,4,-2],[4,4,-2],[4,4,4],[-4,4,4]], "f4"),
+                 "wall.uv": np.array([[0,1],[1,1],[1,0],[0,0]], "f4"), "wall.f": np.array([0,1,2,0,2,3], "u4"), "wall.w": sway})
+        layer = dict(name="wall", part=None, waves=[[0,4,1.,0.]])
+        (here/"built.json").write_text(json.dumps({"margin": 0, "layers": [layer], "from": place.stamp(reading)}))
+        rows = []
+        with patch.object(places, "HOME", here.parent):
+            for life in (1, 0):                  # the still layer marks the mesh that both share, so it comes last
+                stage = Stage(1, 2)
+                stage.place("wall", life=life)
+                rows.append(flatten(deform.pose_scene(stage.scene), False, optics=True)[0])
+        alive, still = rows
+        np.testing.assert_allclose(alive[:, 0]-still[:, 0], .2*np.sin(1), atol=1e-6)
+        # Kind -8 tells the shader to show the picture as it is.
+        np.testing.assert_array_equal(still[:, 11], -8)
+        np.testing.assert_array_equal(alive[:, 11], -8)

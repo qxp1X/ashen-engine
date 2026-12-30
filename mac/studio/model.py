@@ -3,7 +3,10 @@
 `read` takes everything the file holds that can be seen: shapes, materials, the
 tree of nodes, skins, face shapes and clips. It keeps them as plain arrays, so a
 model opens in a moment the second time. `Model.at` then gives its pose at a time.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: polygons of many corners and limits for copies.
 """
+from heapq import heappop, heappush
 from pathlib import Path
 import re
 
@@ -26,19 +29,32 @@ def clip_ears(q):
     n = np.cross(q, np.roll(q, -1, 0)).sum(0)
     drop = int(np.abs(n).argmax())
     p = np.delete(q, drop, 1)*([1, 1] if n[drop]*(-1 if drop == 1 else 1) > 0 else [-1, 1])
-    left, out = list(range(len(q))), []
-    side = lambda a, b, c: (p[b, 0]-p[a, 0])*(p[c, 1]-p[a, 1])-(p[b, 1]-p[a, 1])*(p[c, 0]-p[a, 0])
-    while len(left) > 3:
-        for k in range(len(left)):
-            a, b, c = left[k-1], left[k], left[(k+1) % len(left)]
-            if side(a, b, c) > 0 and not any(side(a, b, o) >= 0 and side(b, c, o) >= 0 and side(c, a, o) >= 0 for o in left if o not in (a, b, c)):
-                break
-        else:
-            k = 0
-            a, b, c = left[-1], left[0], left[1]
+    count, (x, y), out = len(q), p.T, []
+    before, after = [count-1, *range(count-1)], [*range(1, count), 0]
+    side = lambda a, b, c: (x[b]-x[a])*(y[c]-y[a])-(y[b]-y[a])*(x[c]-x[a])
+    every, first, gone = slice(None), 0, [False]*count
+    ask, held = list(range(count)), {}                  # corners to look at, lowest first, and those that wait for a point to go
+    for _ in range(count-3):
+        while ask:
+            b = heappop(ask)
+            a, c = before[b], after[b]
+            if not gone[b] and side(a, b, c) > 0:
+                inside = (side(a, b, every) >= 0) & (side(b, c, every) >= 0) & (side(c, a, every) >= 0)
+                inside[a] = inside[b] = inside[c] = False
+                if not inside.any():
+                    break
+                held.setdefault(count-1-int(inside[::-1].argmax()), []).append(b)       # the last one inside stays the longest
+        else:                                           # no ear is left
+            while gone[first]:
+                first += 1
+            b = first
+            a, c = before[b], after[b]
         out.append((a, b, c))
-        left.pop(k)
-    return out+[tuple(left)]
+        after[a], before[c], gone[b] = c, a, True
+        x[b] = np.nan                                   # inside nothing from now on
+        for k in (a, c, *held.pop(b, ())):
+            heappush(ask, k)
+    return out+[tuple(k for k in range(count) if not gone[k])]
 
 
 def triangles(P, points, starts, sizes):
@@ -457,9 +473,10 @@ def hidden(names, above, dim, levels):
     return out
 
 
-def read(data, path, own=None, *, map_transforms=False):
+def read(data, path, own=None, *, map_transforms=False, most=None):
     """Everything a model file shows, as a dictionary to keep as JSON and one of arrays.
-    `own` holds what the user set: turn, height, materials."""
+    `own` holds what the user set: turn, height, materials.
+    `most` is how many triangles and how many copies its repeated meshes may come to, where a renderer has such a limit."""
     own = own or {}
     file = READERS[path.suffix.lower()](data, path)
     nodes, T, moves, channels = file.nodes, file.tree, file.clips, len(file.shapes)
@@ -488,7 +505,7 @@ def read(data, path, own=None, *, map_transforms=False):
             used[key] = paint.gather(name, file.look(key, shelf), shelf, len(file.materials) <= 1, {**materials.get("*", {}), **materials.get("plain" if name is None else name, {})})
         return used[key]
 
-    parts, arrays, size, polygons, taken, again = [], {}, 0, 0, set(), {}
+    parts, arrays, size, polygons, taken, again, repeated = [], {}, 0, 0, set(), {}, np.zeros(2, int)
     for id_, one in enumerate(file.drawn):
         where = [i for i in one.nodes if i not in unseen]
         form = one.form() if where else None
@@ -570,6 +587,10 @@ def read(data, path, own=None, *, map_transforms=False):
                                     rows.append(row)
                             if any(map(len, rows)):          # a hat has the shapes of the face it sits on, and none may move it
                                 arrays[f"{k}.looks"], arrays[f"{k}.steps"] = np.concatenate(rows), np.array(steps, float)
+                    if most and node in file.instances:       # before the first of them is made
+                        repeated += copies*len(tri), copies
+                        if (repeated > most).any():
+                            raise Broken("The copies in this file come to more than the {:,} triangles or {:,} parts that this renderer draws. A copy is a part for each of its materials. Use fewer or simpler copies".format(*most))
                     k = colored[known]
                     name = one.names[s] if one.names else nodes[node] or one.name or "part"
                     if one.split or len(found) > 1 and not one.names:

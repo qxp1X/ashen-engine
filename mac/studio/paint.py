@@ -4,6 +4,8 @@ Files name the same thing in many ways, link half of their pictures or none, and
 point at folders of another computer. So a picture is looked for in the file, then
 where the file says, then by its name beside the model, and last by its set: a
 material that has Robot_BaseColor also gets Robot_Normal and Robot_Roughness.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: more kinds of pictures, 32-bit and BC5 ones.
 """
 from hashlib import sha256
 from io import BytesIO
@@ -28,7 +30,7 @@ WORDS = {                                            # how pictures of a set end
 ENDS = {w: role for role, words in WORDS.items() for w in words.split()}
 CHANNELS = {"orm": "arm", "arm": "arm", "occlusionroughnessmetallic": "arm", "metallicroughness": "-rm", "metalrough": "-rm",
             "rma": "rma", "mra": "mra", "metallicsmoothness": "m--g", "specularglossiness": "---g"}
-OPENS = ("PNG", "JPEG", "MPO", "TGA", "TIFF", "BMP", "DIB", "WEBP", "PSD", "DDS", "GIF", "JPEG2000", "AVIF", "PPM", "SGI", "PCX")
+OPENS = ("PNG", "JPEG", "TGA", "TIFF", "BMP", "DIB", "WEBP", "PSD", "DDS", "GIF", "JPEG2000", "AVIF", "PPM", "SGI", "PCX")
 MOST, ROOM = 8192, 3 << 29                          # pixels across, and bytes for all pictures of a model
 
 
@@ -98,7 +100,7 @@ class Shelf:
         return None
 
 
-def pixels(source, notes, name):
+def pixels(source, notes, name, normal=False):
     """A picture as rows of 8-bit L, RGB or RGBA, or None."""
     try:
         with Image.open(BytesIO(source) if isinstance(source, bytes) else source, formats=OPENS) as im:
@@ -108,9 +110,17 @@ def pixels(source, notes, name):
             if max(im.size) > MOST:
                 im.draft(None, (MOST, MOST))
                 im.thumbnail((MOST, MOST), Image.BOX)
+            if im.mode == "F":                           # white is 1, or 255 in a few files. Some go a little above
+                wide = np.nan_to_num(np.asarray(im), nan=0, posinf=0, neginf=0)
+                im = Image.fromarray(np.clip(wide*(255 if wide.max(initial=0) <= 2 else 1)+.5, 0, 255).astype("u1"))
+            two = normal and getattr(im, "pixel_format", None) in ("BC5", "BC5S")
             alpha = im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info
             im = im.convert("RGBA" if alpha else "L" if im.mode in ("1", "L") else "RGB")
             out = np.asarray(im)
+            if two:                                      # BC5 has no blue. A normal has length one, which gives it
+                square = (np.arange(256, dtype="f4")/127.5-1)**2
+                blue = np.sqrt(np.maximum(1-square[out[..., 0]]-square[out[..., 1]], 0))
+                out = np.dstack((out[..., :2], (blue*127.5+128).astype("u1")))
             return out if out.ndim == 3 else out[..., None]
     except Exception:
         notes.append(f"{name} could not be read and is left out")
@@ -246,7 +256,7 @@ def pack(q, tile=None, *, raw_mask=False, raw_blend=False, independent_ao=False)
         source, name = q["pictures"][use]
         if tile is not None and isinstance(source, Path):
             source = tiles(source).get(tile, source)
-        return pixels(source, notes, name)
+        return pixels(source, notes, name, use == "normal")
 
     got = dict.fromkeys(ROLES)
     linked = [use for use in ROLES if use in q["pictures"]]

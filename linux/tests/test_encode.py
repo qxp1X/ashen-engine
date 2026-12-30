@@ -1,10 +1,16 @@
-"""Checks for movie export. Run with ./run.sh test. Real encodes use the CPU only."""
+"""Checks for movie export. Run with ./run.sh test. Real encodes use the CPU only.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: tests of movies that stop, wait or are refused.
+"""
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import weakref
 from unittest.mock import patch
@@ -67,7 +73,6 @@ class InterruptedMovies(Fresh):
 
         # Bound the old deadlock where FFmpeg waited for stdin while
         # the parent waited for the end of its diagnostics.
-        import signal
         def timeout(*_):
             raise TimeoutError("join stalled")
         previous = signal.signal(signal.SIGALRM, timeout)
@@ -101,6 +106,16 @@ class InterruptedMovies(Fresh):
             encode.write(self.folder / "film.mp4", moving(), FPS, WIDTH, HEIGHT)
         self.assertFalse((self.folder / "film.mp4").exists())
 
+    def test_a_system_without_files_in_memory(self):
+        """What FFmpeg says goes to the disk there, and movies are made as ever."""
+        with patch.object(os, "memfd_create", side_effect=OSError(38, "Function not implemented")):
+            film = encode.write(self.folder / "film.mp4", moving(), FPS, WIDTH, HEIGHT)
+            media.join([film], self.folder / "scored.mp4", np.zeros((120000, 2), np.float32))
+            self.assertEqual(len(media.frame_index(self.folder / "scored.mp4")[1]), FRAMES)
+            with patch.object(encode, "command", return_value=[sys.executable, "-I", "-c", "import sys; sys.exit('the reason')"]), \
+                    self.assertRaisesRegex(RuntimeError, "the reason$"):
+                encode.write(self.folder / "bad.mp4", moving(), FPS, WIDTH, HEIGHT)
+
     def test_large_diagnostic_before_input(self):
         # The alarm bounds this regression test if the two pipes ever deadlock again.
         script = """
@@ -117,6 +132,191 @@ sys.exit(1)
                 encode.write(self.folder / "film.mp4", moving(), FPS, WIDTH, HEIGHT)
         self.assertLess(len(str(caught.exception)), 9000)
         self.assertFalse((self.folder / "film.mp4").exists())
+
+
+    def test_a_full_disk_is_named(self):
+        """What FFmpeg says would be lost in a file beside the movie."""
+        script = "import sys; sys.stdin.buffer.read(1); sys.exit('No space left on device')"
+        source = encode.write(self.folder / "shot.mp4", moving(), FPS, WIDTH, HEIGHT)
+        temporary, popen = tempfile.TemporaryFile, subprocess.Popen
+
+        def full(*args, dir=None, **options):
+            return open(os.devnull, "r+b", buffering=0) if dir else temporary(*args, **options)
+
+        def stopped(args, **options):
+            return popen([sys.executable, "-I", "-c", script] if "stdin" in options else args, **options)
+
+        for name, make in (("film.mp4", lambda path: encode.write(path, moving(), FPS, WIDTH, HEIGHT)),
+                           ("scored.mp4", lambda path: media.join([source], path, np.zeros((120000, 2), np.float32)))):
+            with self.subTest(name), patch.object(tempfile, "TemporaryFile", full), \
+                    patch.object(subprocess, "Popen", stopped), self.assertRaisesRegex(RuntimeError, "No space left on device$"):
+                make(self.folder / name)
+            self.assertFalse((self.folder / name).exists())
+
+    def test_ctrl_c_ends_an_encoder_that_finishes_its_file(self):
+        script = "import sys, time; sys.stdin.buffer.read(); time.sleep(20)"
+        source = encode.write(self.folder / "shot.mp4", moving(), FPS, WIDTH, HEIGHT)
+        popen, started = subprocess.Popen, []
+
+        def slow(args, **options):
+            if "stdin" not in options:
+                return popen(args, **options)
+            started.append(popen([sys.executable, "-I", "-c", script], **options))
+            signal.setitimer(signal.ITIMER_REAL, 1)
+            return started[-1]
+
+        def interrupt(*_):
+            raise KeyboardInterrupt
+
+        self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, interrupt))
+        for name, make in (("film.mp4", lambda path: encode.write(path, moving(), FPS, WIDTH, HEIGHT)),
+                           ("scored.mp4", lambda path: media.join([source], path, np.zeros((120000, 2), np.float32)))):
+            with self.subTest(name):
+                with patch.object(subprocess, "Popen", slow), self.assertRaises(KeyboardInterrupt):
+                    make(self.folder / name)
+                self.addCleanup(started[-1].kill)
+                self.assertEqual(started[-1].wait(5), -signal.SIGKILL)
+
+
+class DrawingAhead(Fresh):
+    """Studio draws the next frame while FFmpeg takes the last one."""
+
+    def ffmpeg(self, first):
+        """The real FFmpeg, which does something `first`. It takes frames that no pipe can hold."""
+        real = encode.command
+        return patch.object(encode, "command", lambda *args: [sys.executable, "-I", "-c", first + "; os.execv(sys.argv[1], sys.argv[1:])", *real(*args)])
+
+    def test_the_next_frame_is_drawn_while_ffmpeg_waits(self):
+        drawn = self.folder / "drawn"
+        wait = f"import os, sys, time; end = time.time()+20\nwhile not os.path.exists({str(drawn)!r}):\n    time.sleep(.01)\n    if time.time() > end: sys.exit('the second frame was not drawn')\n1"
+        frames = list(moving())
+        def draw(t):
+            if t:
+                drawn.touch()
+            return lambda: frames[round(t*FPS)]
+        with self.ffmpeg(wait):
+            encode.stream(self.folder / "film.mp4", draw, 3, FPS, WIDTH, HEIGHT)
+
+    def test_the_movie_is_the_same_and_drawn_on_the_calling_thread(self):
+        frames, threads = list(moving()), set()
+        def draw(t):
+            threads.add(threading.get_ident())
+            def pixels():
+                threads.add(threading.get_ident())
+                return frames[round(t*FPS)]
+            return pixels
+        real = encode.command
+        def one_thread(*args):                                  # with more, libx264 makes another file each time
+            return [*(told := real(*args))[:-1], "-threads", "1", told[-1]]
+        for count, name, codec in ((1, "one.mp4", {}), (2, "two.mp4", {}), (FRAMES, "h264.mp4", {}), (FRAMES, "hevc.mp4", {"hevc": True}), (9, "prores.mov", {})):
+            with self.subTest(name), patch.object(encode, "command", one_thread):
+                encode.stream(self.folder / name, draw, count, FPS, WIDTH, HEIGHT, **codec)
+                plain = encode.write(self.folder / f"plain-{name}", frames[:count], FPS, WIDTH, HEIGHT, "hevc" if codec else "prores" if name.endswith("mov") else "h264")
+                self.assertEqual((self.folder / name).read_bytes(), plain.read_bytes())
+        self.assertEqual(threads, {threading.get_ident()})
+
+    def test_two_frames_in_memory(self):
+        alive = []
+        def draw(t):
+            def pixels():
+                self.assertLessEqual(sum(one() is not None for one in alive), 2)
+                image = np.full((HEIGHT, WIDTH, 3), round(t*FPS), np.uint8)
+                alive.append(weakref.ref(image))
+                return image
+            return pixels
+        encode.stream(self.folder / "film.mp4", draw, FRAMES, FPS, WIDTH, HEIGHT)
+
+    def test_errors_of_both_sides(self):
+        frames = list(moving())
+        def broken(t):
+            if t:
+                raise BrokenPipeError("draw interrupted")
+            return lambda: frames[0]
+        stuck = "import time; time.sleep(15)"
+        for first in ("import os, sys", stuck):                 # FFmpeg reads, or never does
+            began = time.monotonic()
+            with self.subTest(first):
+                with self.ffmpeg(first), self.assertRaisesRegex(BrokenPipeError, "draw interrupted"):
+                    encode.stream(self.folder / "film.mp4", broken, 9, FPS, WIDTH, HEIGHT)
+                self.assertLess(time.monotonic()-began, 12)     # it was ended and not waited for
+        for count in (1, 2, FRAMES):
+            for first, words in (("sys.exit(3)", "stopped accepting frames early"), ("sys.exit('No space left on device')", "No space left on device")):
+                with self.subTest(first, count=count), self.ffmpeg("import os, sys; " + first), self.assertRaisesRegex(RuntimeError, words):
+                    encode.stream(self.folder / "film.mp4", lambda t: lambda: frames[round(t*FPS)], count, FPS, WIDTH, HEIGHT)
+        self.assertEqual([p.name for p in self.folder.iterdir() if "film" in p.name or "movie" in p.name], [])
+
+    def test_an_interrupt_ends_ffmpeg_too(self):
+        """Sent to the program alone, while it draws and while it waits for an FFmpeg that takes nothing."""
+        code = """
+import signal, sys, time
+import numpy as np
+signal.signal(signal.SIGINT, signal.default_int_handler)
+sys.path[:0] = sys.argv[3:]
+import encode
+from pathlib import Path
+folder, slow = Path(sys.argv[1]), sys.argv[2] == "drawing"
+encode.BIN = folder / "linux-bin"
+if not slow:
+    encode.command = lambda *_: [sys.executable, "-I", "-c", "import time; time.sleep(15)", str(folder)]
+def draw(t):
+    if t:
+        print("second", flush=True)
+        time.sleep(30*slow)
+    return lambda: np.zeros((180, 320, 3), np.uint8)
+encode.stream(folder / "film.mp4", draw, 99, 12, 320, 180)
+"""
+        for name in ("drawing", "waiting"):
+            with self.subTest(name):
+                folder = self.folder / name
+                folder.mkdir()
+                with subprocess.Popen([sys.executable, "-I", "-B", "-c", code, str(folder), name, str(ROOT / "linux"), str(ROOT / "mac")],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+                    try:
+                        self.assertEqual(child.stdout.readline(), "second\n")
+                        time.sleep(.3)
+                        child.send_signal(signal.SIGINT)
+                        errors = child.communicate(timeout=12)[1]   # sooner than an FFmpeg that nobody ends goes by itself
+                    finally:
+                        child.kill()
+                self.assertIn("KeyboardInterrupt", errors.splitlines()[-1])
+                self.assertEqual([p.name for p in folder.iterdir() if p.name != "linux-bin"], [])
+                left = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=True).stdout
+                self.assertNotIn(str(folder), left)
+
+
+class RefusedFrames(Fresh):
+    def test_a_frame_that_opengl_refuses_ends_the_movie(self):
+        """The driver says no in the middle, as a lost graphics card does. What lies in memory then is no picture."""
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        stage = Stage(0, 1)
+        stage.camera((0, -6, 1), (0, 0, 1), 24)
+        with Renderer(64, 36, 128, 1) as r:
+            class Output:
+                """Asks for whole numbers of a picture that has none, which is an error in OpenGL and writes nothing."""
+                reads = 0
+
+                def __getattr__(self, name, real=r.output):
+                    return getattr(real, name)
+
+                def read_into(self, pixels, real=r.output, **options):
+                    self.reads += 1
+                    real.read_into(pixels, **options, **{"dtype": "u1"} if self.reads == bad else {})
+
+            for bad in (3, 5, None):
+                r.output = Output()
+                path = self.folder / f"film-{bad}.mp4"
+                make = lambda: encode.stream(path, lambda t: r.still(stage.scene, stage.view, shadows=False), 5, 12, 64, 36)
+                with self.subTest(bad=bad):
+                    if bad is None:                             # an error before does not stay
+                        make()
+                        self.assertEqual(len(media.frame_index(path)[1]), 5)
+                        continue
+                    with self.assertRaisesRegex(RuntimeError, "OpenGL could not draw this frame .GL_INVALID_OPERATION"):
+                        make()
+                    self.assertEqual(r.output.reads, bad)
+                    self.assertFalse(path.exists())
+                    self.assertFalse(list(self.folder.glob(".movie-*")))
 
 
 class FilmFades(unittest.TestCase):
@@ -163,6 +363,17 @@ class FilmFades(unittest.TestCase):
         finally:
             tracemalloc.stop()
         self.assertLess(peak, 2*result.nbytes)
+
+
+class FilmPictures(Fresh):
+    def test_a_raised_digit_in_a_name_is_no_number(self):
+        from studio import film
+        names = ["1²2.png", "2.png", "10.png"]
+        for name in names:
+            (self.folder / name).touch()
+        found, left = film.pictures_in(self.folder)
+        self.assertEqual([p.name for p in found], names)
+        self.assertEqual(left, [])
 
 
 class PacketIndex(unittest.TestCase):
@@ -457,6 +668,28 @@ class RealMovies(Fresh):
                 np.testing.assert_allclose(times, np.arange(36)/FPS, atol=1e-6, rtol=0)
                 self.assertAlmostEqual(info["seconds"], 3)
                 np.testing.assert_array_equal(list(media.frames(joined, 64, 36)), expected*3)
+
+    def test_a_clip_trimmed_without_encoding_has_only_the_frames_it_shows(self):
+        """The file still holds the frames back to its keyframe, and players hide them."""
+        os.environ["ASHEN_ENCODER"] = "libx264"
+        source = encode.write(self.folder / "plain.mp4", moving(), FPS, WIDTH, HEIGHT)
+        for i, exe in enumerate(sorted(builds())):
+            with self.subTest(ffmpeg=exe):
+                os.environ["ASHEN_FFMPEG"] = exe
+                self.forget()
+                encode.ffmpeg()
+                whole = list(media.frames(source, 64, 36))
+                clip = self.folder / f"trimmed-{i}.mp4"
+                media.run(["-ss", 1, "-i", source, "-c", "copy", clip])
+                info, times = media.frame_index(clip)
+                self.assertEqual((info["frames"], info["seconds"], media.info(clip)), (18, 1.5, info))
+                np.testing.assert_allclose(times, np.arange(18)/FPS, atol=1e-6, rtol=0)
+                np.testing.assert_array_equal(list(media.frames(clip, 64, 36)), whole[12:])
+                np.testing.assert_array_equal(list(media.frames(clip, 64, 36, at=[1, 0])), [whole[24], whole[12]])
+                # A join copies the hidden frames too, and they stay hidden before the first picture.
+                joined = self.folder / f"trimmed-joined-{i}.mp4"
+                media.join([clip, source], joined)
+                np.testing.assert_array_equal(list(media.frames(joined, 64, 36)), whole[12:]+whole)
 
     def test_join_keeps_hevc_parameter_sets_across_cuts(self):
         encode.ffmpeg()

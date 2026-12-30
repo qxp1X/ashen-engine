@@ -4,6 +4,8 @@ Standard is one pass in the shot's own light. Film adds the Metal film finish: s
 motion and antialiasing, lens blur, bloom, local detail and exposure, all in linear light. High is film
 plus screen-space lighting: ambient occlusion, reflections of what is on screen and one diffuse bounce.
 On a Mac, lighting="reflections" and "gi" trace rays. Here the same names choose the screen-space passes.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: the plan names the encoder.
 """
 import importlib.util
 from pathlib import Path
@@ -86,7 +88,7 @@ def resolve(args, action, size, w, h, frames, fps):
         plan["lighting_method"] = "screen space"
     if action == "render":
         codec = args.get("codec", "h264")
-        plan.update(fps=fps, codec=codec, format=CODECS[codec])
+        plan.update(fps=fps, codec=codec, format=CODECS[codec], **args.get("encoder", {}))      # opengl.py says which, when one was asked for
     if film:
         plan.update(shutter=shutter, shutter_seconds=shutter / (360 * fps), scene_samples=frames * subframes,
                     sampling_fps=fps, aperture=aperture or 0, focus=settings["focus"] or "target")
