@@ -107,11 +107,11 @@ class Openness(unittest.TestCase):
 
 
 class Pictures(unittest.TestCase):
-    def shoot(self, parts, sun=(0, 0, 1), eye=(0, -.01, .8), power=2., ambient=0., sky=None, **options):
+    def shoot(self, parts, sun=(0, 0, 1), eye=(0, -.01, .8), power=2., ambient=0., sky=None, lens=10, **options):
         from ashen_core import Renderer
         from studio.direct import Stage
         stage = Stage(0, 1)
-        stage.camera(eye, (0, 0, 0), 10)
+        stage.camera(eye, (0, 0, 0), lens)
         stage.light(sun, power=power, color=(1, 1, 1), ambient=ambient, fog=0, **({} if sky is None else dict(horizon=sky, zenith=sky)))
         for name, mesh in parts.items():
             stage.add(mesh, name=name)
@@ -191,6 +191,17 @@ class Pictures(unittest.TestCase):
         np.testing.assert_array_equal(self.shoot(parts, ambient=.4), first)
         with self.assertRaisesRegex(ValueError, "lifelike"):
             Renderer(16, 16, 64, 1, lifelike=1)
+
+    def test_skin_that_faces_the_eye_has_no_holes(self):
+        # Every normal points at the eye, and by the last bit some of them do so more than exactly.
+        eye = np.array([.3, -.5, .8])
+        skin = sheet(0, half=.1, n=60)
+        way = eye-skin.positions
+        skin.normals = (way/np.linalg.norm(way, axis=1, keepdims=True)).astype("f4")
+        for lifelike in (False, True):
+            with self.subTest(lifelike=lifelike):
+                picture = self.shoot({"skin": skin}, eye=eye, lens=4, subframes=1, lifelike=lifelike).mean(2)
+                self.assertGreater(picture.min(), .6*np.median(picture))
 
     def test_it_is_an_option_of_a_picture(self):
         from studio.opengl import OpenGLStudio

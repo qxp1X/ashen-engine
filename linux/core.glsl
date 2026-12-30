@@ -1081,7 +1081,7 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     // pores too small to see still spread the shine
     float far = 1.0 - fine;
     vec3 scattered = vec3(0.0), shine = vec3(0.0);
-    float nv = max(dot(n, v), .02);
+    float nv = clamp(dot(n, v), .02, 1.0); // rounding can push it past one, and a power of less than nothing is no number
     // Oil gathers where pores are open and lies in patches. The down of a face catches light that grazes it.
     float film = saturate((.055 + .71 * saturate(open * 1.1) + .16 * coreGrain(own * .06 + 61.0)) * oily * (.35 + 1.15 * coreGrain(own * .8 + 71.0)) * (1.0 - .7 * pit * fine)), gloss = .145 + .09 * far + .06 * coreGrain(own * .3 + 83.0);
 #ifdef ASHEN_LIFELIKE
