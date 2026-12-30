@@ -92,6 +92,12 @@ def spare():
     return free-whole//10-due
 
 
+@cache
+def share(most):
+    """Bytes for something small that each process keeps for itself. With one on every core it is a 32nd of the memory at most."""
+    return min(most, memory()[0]//(32*cores()))
+
+
 def owed(promised):
     """What was promised and is not held yet."""
     return sum(max(0, most-weight(process)) for process, most in promised if most)

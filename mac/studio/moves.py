@@ -3,10 +3,16 @@
 A move says what the trunk, the arms and the head do and how the weight shifts. steps.py puts the feet
 where they belong and bends the legs to them. Moves add up, so a figure can walk and wave."""
 import os
+from itertools import count
 import json
+import sys
+from threading import Lock
+from types import SimpleNamespace
+from weakref import WeakSet
 
 import numpy as np
 
+from .machine import share
 from .schema import MOVE, MOVES, validate
 from .sculpt import rotate
 from .steps import AMBLE, RUN, SKATE, TROT, UP, WALK, Leg, Path, between, ease, flat, spin
@@ -76,6 +82,15 @@ def timed(item, t):
 
 
 def add(turn, name, R): turn[name] = turn[name] @ R if name in turn else R
+
+
+_movers, _asked, _one = WeakSet(), count(), Lock()
+
+
+def heavy(made):
+    """Bytes of one moment. Its arrays are so small that each takes more than its numbers do."""
+    held = [*made[0].values(), made[1]]; held += [v.base for v in held if getattr(v, "base", None) is not None]
+    return sum(map(sys.getsizeof, (made[0], *made[0], *held)))
 
 
 class Mover:
@@ -227,13 +242,24 @@ class Mover:
 
     def again(self, do, t, heading=None, life=0.):
         """What `at` gives where no joint is put in a place, kept for the moments looked back on. A pose that only turns
-        joints, as a head that follows something, does not change how the figure got there. Whoever gets it changes nothing in it."""
-        key = json.dumps(do), heading, life; known = self.recalled[key] = self.recalled.pop(key, {})
-        while len(self.recalled) > 8: del self.recalled[next(iter(self.recalled))]
-        if t not in known:
-            known[t] = self.at(do, t, heading, life)
-            while len(known) > 720: del known[next(iter(known))]
-        return known[t]
+        joints, as a head that follows something, does not change how the figure got there. Whoever gets it changes nothing in it.
+        All bodies share one room, and the walk that nobody asked for the longest makes way first."""
+        key = json.dumps(do), heading, life
+        with _one:
+            if key in self.recalled:
+                walk = self.recalled[key] = self.recalled.pop(key); walk.asked = next(_asked)
+                if t in walk.known: return walk.known[t]
+        made = self.at(do, t, heading, life)
+        with _one:
+            _movers.add(self); walk = self.recalled[key] = self.recalled.pop(key, None) or SimpleNamespace(size=0, known={}); walk.asked = next(_asked)
+            if t not in walk.known: walk.known[t] = made; walk.size += heavy(made)
+            while len(walk.known) > 240: walk.size -= heavy(walk.known.pop(next(iter(walk.known))))
+            full = sum(w.size for m in _movers for w in m.recalled.values())
+            while full > share(128 << 20):
+                m = min((m for m in _movers if m.recalled), key=lambda m: next(iter(m.recalled.values())).asked); k = next(iter(m.recalled))
+                if m.recalled[k] is walk: break
+                full -= m.recalled.pop(k).size
+        return made
 
     def at(self, do, t, heading=None, life=0., put=None):
         """Every joint's turn at time t, how far the body has gone and which way it faces. A move may name when it starts and

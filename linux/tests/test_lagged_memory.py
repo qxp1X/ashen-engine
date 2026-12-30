@@ -47,9 +47,32 @@ class Lagged(unittest.TestCase):
         for k in range(48):
             self.assertEqual(lag(body, k), lag(plain, k))
         self.assertLess(len(asked), 90+48+20)                   # one walk, and the moment of each pose
-        for k in range(12):
-            body.mover.again([{"move": "walk", "to": 2+k}], 1.)
-        self.assertLessEqual(len(body.mover.recalled), 8)
+
+    def test_a_dozen_who_set_off_at_different_times_keep_their_walks(self):
+        from test_moves import person
+        body, asked = person(), []
+        at = body.mover.at
+        body.mover.at = lambda *a: asked.append(a) or at(*a)
+        for k in range(3):
+            for i in range(12):
+                body.trailing(1+k/192, [{"move": "walk", "from": -.1*i}], {"head": [0, 0, k+i]}, 1.)
+            if k == 0: first = len(asked)
+        self.assertLess(len(asked)-first, first/4)
+
+    def test_all_bodies_share_one_room(self):
+        from unittest import mock
+        from test_moves import person
+        from studio import moves
+        crowd = [person() for _ in range(3)]
+        size = lambda: sum(w.size for body in crowd for w in body.mover.recalled.values())
+        with mock.patch.object(moves, "share", lambda most: 10**6):
+            for k in range(60):
+                body, do = crowd[k % 3], [{"move": "walk", "from": -.1*k}]
+                for i in range(20):
+                    body.mover.again(do, i/60, None, 1.)
+                self.assertLessEqual(size(), 10**6)
+                self.assertEqual(len(next(reversed(body.mover.recalled.values())).known), 20)       # the newest walk is whole
+        self.assertGreater(size(), 8*10**5)
 
 
 if __name__ == "__main__":
