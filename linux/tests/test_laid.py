@@ -100,6 +100,24 @@ class Lids(unittest.TestCase):
         lid.positions, cheek.positions = lid.positions+np.float32(1), cheek.positions+np.float32(1)
         self.assertFalse(hasattr(lidded(scene).objects[0].mesh, "open"))
 
+    def test_what_waits_for_the_next_search_has_one_ceiling_for_all_threads(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import ctypes as ct
+        from ashen_core.openness import _away
+        from studio import machine
+        from studio.clay import _native
+        kept = _native().ashen_kept
+        kept.restype = ct.c_int64
+        _, eye, skins = self.scene(4)
+        with ThreadPoolExecutor(8) as threads:
+            for most in (1 << 30, 1000):
+                with mock.patch.object(machine, "share", lambda _: most):
+                    alone = _away(eye, skins).tobytes()
+                    first = kept()
+                    self.assertEqual({a.tobytes() for a in threads.map(lambda _: _away(eye, skins), range(40))}, {alone})
+                    self.assertEqual(kept(), first)              # eight threads leave no more behind than one
+                    self.assertEqual(first > 0, most > 1000)
+
     def test_an_eye_without_an_end_is_refused_in_time(self):
         """The search for the size of a cell once went on for ever here. Python cannot stop native code, so a thread waits for it."""
         from ashen_core.openness import lidded

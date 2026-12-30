@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <dispatch/dispatch.h>
+#include <mutex>
 #include <simd/simd.h>
 #include <vector>
 
@@ -173,21 +174,45 @@ template <class F> void blocks(int64_t n, F f) {
 }
 }
 
+namespace {
+struct P { double x, y, z; };
+struct Room {
+    std::vector<P> near, sorted;
+    std::vector<int64_t> of;
+    int64_t bytes() const { return int64_t((near.capacity()+sorted.capacity())*sizeof(P)+of.capacity()*sizeof(int64_t)); }
+};
+Room &kept = *new Room;             // there until the process ends, whoever still searches then
+std::mutex door;
+
+// Where a search lays out its points. Taking millions of them as new memory costs more than filling them, so one room is
+// kept from call to call, for all threads together. Who finds it taken takes new memory, and gives it back when done. So
+// does the kept one, where it has grown past `most` bytes.
+struct Bench {
+    std::unique_lock<std::mutex> mine{door, std::try_to_lock};
+    Room own, &at = mine ? kept : own;
+    int64_t most;
+    explicit Bench(int64_t most) : most(most) {}
+    ~Bench() { if (mine && kept.bytes() > most) kept = Room(); }
+};
+}
+
+// The bytes that wait for the next search.
+extern "C" int64_t ashen_kept() {
+    const std::lock_guard<std::mutex> hold(door);
+    return kept.bytes();
+}
+
 // How far each of some points is from the faces of some meshes, at most `reach`. Faces with a corner inside the box
 // (its low corner, then its high one) count, each as the points that `share` of its three corners give, `shares` of them.
 // Says whether there are any such points and leaves `away` alone when there are none, or gives -1 when one of them or
 // of the eyes is not finite. The nearest one is found in the cells of a grid, the nearest cells first and only as far as
-// one can still be nearer, which gives what a tree over all of them would.
+// one can still be nearer, which gives what a tree over all of them would. `most` is how many bytes may wait for the next call.
 extern "C" int ashen_near(const float *eye, int64_t eyes, const double *box, const float *const *points, const int64_t *count,
                           const uint32_t *const *corners, const int64_t *triangles, int64_t meshes, const double *share, int64_t shares,
-                          double reach, float *away) {
-    struct P { double x, y, z; };
-    // Kept from call to call, for taking millions of points as new memory costs more than filling them.
-    // The lambdas below run on other threads, so they get to them through these references of the caller's.
-    static thread_local std::vector<P> kept_near, kept_sorted;
-    static thread_local std::vector<int64_t> kept_of;
-    std::vector<P> &near = kept_near, &sorted = kept_sorted;
-    std::vector<int64_t> &of = kept_of;
+                          double reach, float *away, int64_t most) {
+    const Bench bench(most);
+    std::vector<P> &near = bench.at.near, &sorted = bench.at.sorted;
+    std::vector<int64_t> &of = bench.at.of;
     near.clear();
     for (int64_t m = 0; m < meshes; ++m) {
         const float *p = points[m];

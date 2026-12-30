@@ -155,6 +155,7 @@ def _away(eye, skins, reach=.004):
     """How far each point of an eye is from the faces of some skins, at most `reach`, or None without any skin nearby.
     The points of a face lie too far apart, so some between them count as well."""
     from studio.clay import _at, _native
+    from studio.machine import share as room
     eye = np.ascontiguousarray(eye, "f4")
     box = np.ascontiguousarray(np.r_[eye.min(0)-reach, eye.max(0)+reach], "f8")
     points = [np.ascontiguousarray(skin.positions, "f4") for skin in skins]
@@ -167,7 +168,7 @@ def _away(eye, skins, reach=.004):
     found = _native().ashen_near(_at(eye), ct.c_int64(len(eye)), _at(box), many(ct.c_void_p, (p.ctypes.data for p in points)),
                                  many(ct.c_int64, map(len, points)), many(ct.c_void_p, (c.ctypes.data for c in corners)),
                                  many(ct.c_int64, (len(c)//3 for c in corners)), ct.c_int64(len(skins)), _at(share),
-                                 ct.c_int64(len(share)), ct.c_double(reach), _at(away))
+                                 ct.c_int64(len(share)), ct.c_double(reach), _at(away), ct.c_int64(room(256 << 20)))
     if found < 0:
         raise ValueError("An eye or the skin around it has a point that is not finite")
     return away if found else None
