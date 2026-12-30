@@ -244,6 +244,8 @@ class Limbs(unittest.TestCase):
         path = repeated(self.folder/"copies.gltf", 500, 200)
         with patch.object(limbs, "LIMIT", 99_999), self.assertRaisesRegex(Problem, "100,000 triangles"):
             models.take_in(path, {"kind": "person"})
+        with patch.object(limbs, "HEAVY", 1e6), self.assertRaisesRegex(Problem, "GB"):
+            models.take_in(path, {"kind": "person"})
         p, f = np.array([[0., 0, 0], [1, 0, 0], [0, 0, 1]]), np.tile([[0, 1, 2]], (3000, 1))
         self.assertLess(len(limbs.spots(p, f, .01)), 12_000)     # the same triangle again and again adds nothing
         with patch.object(limbs, "DOTS", 1e6), self.assertRaisesRegex(Problem, "too much surface"):

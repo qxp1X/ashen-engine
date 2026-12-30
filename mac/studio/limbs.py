@@ -24,6 +24,7 @@ CELLS = 170                                      # along the height of a figure
 KINDS = {"person": 1.7, "animal": .7}            # and how tall one is that comes in no size anybody has
 SIZES = {"person": (.3, 4.), "animal": (.05, 6.)}
 DOTS = 2e8                                       # what a surface may come to in dots before they are thinned out
+HEAVY = 2e9                                      # bytes that a model may take when none of its copies share anything any more
 POOR = 75.                                       # what costs more than this to fill is nobody
 
 
@@ -379,9 +380,16 @@ def parted(W, limb, f, piece):
     """A hand that rests on a hip holds none of the shirt, and the hip none of the hand: what one limb has of a surface hangs together,
     and a small patch apart from the rest of it goes with what lies around it."""
     n = len(W); e = np.concatenate((f[:, :2], f[:, 1:], f[:, ::2])); A = csr_matrix((np.ones(2*len(e), "f4"), (e.ravel(), e[:, ::-1].ravel())), (n, n)); A.data[:] = 1; many = int(limb.max())+1; W, gone = W.copy(), np.zeros(n, bool)
-    for i in range(1, many):
-        some = W[:, limb == i].sum(1) > .06; g = e[some[e].all(1)]; patch = connected_components(csr_matrix((np.ones(len(g), "u1"), (g[:, 0], g[:, 1])), (n, n)), directed=False)[1]; size = np.bincount(patch, some); most = np.zeros(piece.max()+1); np.maximum.at(most, piece, size[patch]); root = np.bincount(patch, W[:, np.flatnonzero(limb == i)[0]]*some); roots = np.zeros(len(most)); np.maximum.at(roots, piece, root[patch])
-        off = some & ((size[patch] < .35*most[piece]) | (root[patch] < .05*roots[piece])); W[np.ix_(off, limb == i)] = 0; left = W[off].sum(1); gone[np.flatnonzero(off)[left < .1]] = True; W[off] /= np.maximum(left, 1e-6)[:, None]
+    count = np.bincount(piece)
+    for i in range(1, many):                                           # from where it begins a limb only fades along a surface. What does not hang on that is of something beside it
+        mine = W[:, limb == i].sum(1); some = mine > .4; g = e[some[e].all(1)]; patch = connected_components(csr_matrix((np.ones(len(g), "u1"), (g[:, 0], g[:, 1])), (n, n)), directed=False)[1]; size = np.bincount(patch, some); most = np.zeros(len(count)); np.maximum.at(most, piece, size[patch])
+        root = np.bincount(patch, W[:, np.flatnonzero(limb == i)[0]]*some); roots = np.zeros(len(count)); np.maximum.at(roots, piece, root[patch]); much = np.bincount(piece, mine)/count
+        good = some & (size[patch] >= .35*most[piece]) & np.where(much[piece] > .5, True, (root[patch] >= .05*roots[piece]) & (root[patch] > .05*size[patch])); held = mine > .004; h = e[held[e].all(1)]; h = np.concatenate((h, h[:, ::-1])); low = np.where(good, mine, 0)
+        while len(h):
+            h = h[~good[h[:, 1]]]; new = h[good[h[:, 0]] & (low[h[:, 0]] > mine[h[:, 1]]-.03)]
+            if not len(new): break
+            np.maximum.at(low, new[:, 1], np.minimum(low[new[:, 0]], mine[new[:, 1]])); good[new[:, 1]] = True
+        off = held & ~good; W[np.ix_(off, limb == i)] = 0; left = W[off].sum(1); gone[np.flatnonzero(off)[left < .1]] = True; W[off] /= np.maximum(left, 1e-6)[:, None]
     whole = np.stack([W[:, limb == i].sum(1) for i in range(many)], 1); who = whole.argmax(1); same = e[who[e[:, 0]] == who[e[:, 1]]]
     patch = connected_components(csr_matrix((np.ones(len(same), "u1"), (same[:, 0], same[:, 1])), (n, n)), directed=False)[1]; size = np.bincount(patch); first = np.unique(patch, return_index=True)[1]; group = piece[first].astype(np.int64)*many+who[first]; most = np.zeros(int(group.max())+1, int); np.maximum.at(most, group, size); alone_ = size < .35*most[group]
     if not alone_.any() and not gone.any(): return W
@@ -410,6 +418,8 @@ def strung(meta, arrays, place, own, tell=lambda *a: None):
     from .model import Model, QUATERNION, quaternion
     much = sum(len(arrays[f"{q['mesh']}.c"])//3 for q in meta["parts"])
     if much > LIMIT: raise Problem("kind", f"This model comes to {much:,} triangles with all its copies, and limbs are found in {LIMIT:,} at most. Use a lighter one")
+    heavy = sum(sum(arrays[k].nbytes for word in ("p", "n", "w", "c", "uv", "looks", "steps") if (k := f"{q['mesh']}.{word}") in arrays)+16*len(arrays[f"{q['mesh']}.p"]) for q in meta["parts"])
+    if heavy > HEAVY: raise Problem("kind", f"With all its copies and shapes this model takes {heavy/1e9:.1f} GB, too much to give it limbs. Use a lighter one")
     M = Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*(1+max(q["paint"] for q in meta["parts"]))); shown = [(q, m, A) for q, (_, m, A) in zip(M.parts, M.at(0, "none")[0]) if abs(np.linalg.det(A[:3, :3])) > 1e-17]; inner = np.linalg.inv(place)
     many = np.cumsum([0]+[len(m.positions if not hasattr(m, "rest") else m.rest.positions) for _, m, _ in shown]); rest = lambda m: getattr(m, "rest", m); P = np.concatenate([rest(m).positions @ A[:3, :3].T+A[:3, 3] for _, m, A in shown]).astype(float); F = np.concatenate([rest(m).corners.reshape(-1, 3)+n for (_, m, _), n in zip(shown, many)]).astype(int); p = P @ place[:3, :3].T+place[:3, 3]
     H = float(np.ptp(p[:, 2])); _, first, one = np.unique(np.round((p-p.min(0))/(2e-5*H)).astype(np.int64), axis=0, return_index=True, return_inverse=True); one = one.ravel(); q, f = p[first], one[F]; f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]
