@@ -143,16 +143,19 @@ class Skeleton:
         if not hasattr(self, "_mover"): self._mover = Mover(self)
         return self._mover
 
-    def standing(self, t, do=(), pose=None, life=0., heading=None):
-        """Where every bone is at time t: turns and shifts in its own frame, and where the whole of it has gone."""
+    def standing(self, t, do=(), pose=None, life=0., heading=None, again=False):
+        """Where every bone is at time t: turns and shifts in its own frame, and where the whole of it has gone.
+        `again` says that the same moment will be asked for with another pose, as `trailing` does."""
         if isinstance(pose, (list, tuple)):
             a, b, u = between_poses(pose, t); do, way = steered(do, pose); ends = [(q, g, f+(k.get("heading", 0) if way is None else way)) for k in (a, b) if k for q, g, f in [self.turned(t, do, k.get("pose"), life, heading)]]; made = self.mover.blend(*ends, u, b["at"]-a["at"]-a.get("hold", 0)) if b else ends[0]
-        else: made = self.turned(t, do, pose, life, heading)
+        else: made = self.turned(t, do, pose, life, heading, again)
         total, go, face = made; R, T = self.turns(total); F = rotate(0, 0, face).astype(float); return F @ R, (T+go) @ F.T
 
-    def turned(self, t, do, pose, life, heading):
+    def turned(self, t, do, pose, life, heading, again=False):
         """Every joint's turn in one pose, how far the body has gone and which way it faces."""
-        put = {k: v for k, v in (pose or {}).items() if isinstance(v, dict)}; total, go, face = self.mover.at(do, t, heading, life, put); total = dict(total)
+        put = {k: v for k, v in (pose or {}).items() if isinstance(v, dict)}
+        total, go, face = self.mover.again(do, t, heading, life) if again and not put else self.mover.at(do, t, heading, life, put)
+        total = dict(total)
         for k, v in (pose or {}).items():
             if k in put: continue
             v = v if np.ndim(v) == 2 else rotate(*v).astype(float); total[k] = total[k] @ v if k in total else v
@@ -178,7 +181,7 @@ class Skeleton:
 
         def matrix(k):
             if k not in seen:
-                R, T = self.standing(k/60, do, pose, life, heading)
+                R, T = self.standing(k/60, do, pose, life, heading, True)
                 if carry: C, c = placed(k); R, T = C @ R, T @ C.T+c
                 seen[k] = np.concatenate((R, T[:, :, None]), 2)
             return seen[k]

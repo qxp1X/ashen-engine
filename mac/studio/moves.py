@@ -86,7 +86,7 @@ class Mover:
         self.legs, self.arms, self.wings, self.tails, self.lids, self.eyes = (find(k) for k in ("leg", "arm", "wing", "tail", "lid", "eye")); self.head, self.neck = (next(iter(find(k)), None) for k in ("head", "neck")); self.trunk = next(l.name for l in figure.limbs if not l.on)
         body = self.limb(self.trunk).joints; long = np.ptp(body, 0); ahead = np.array([0, -1., 0]); self.middle = body.mean(0)
         if self.head and np.hypot(*long[:2]) > long[2]: line = (body[-1]-body[0])*[1, 1, 0]; line /= np.linalg.norm(line); ahead = line*(np.sign((self.limb(self.head).joints[-1]-self.middle) @ line) or 1); ahead = np.round(ahead) if np.abs(ahead).max() > .97 else ahead
-        self.ahead, self.side = ahead, np.cross(ahead, UP); self.right = -self.side; self.stance = getattr(figure, "stance", None) or {}; self.palms = getattr(figure, "palms", {}); self.fingers = {a: [n for n in find("finger") if self.limb(n).on == a] for a in self.arms}; self.paths = {}
+        self.ahead, self.side = ahead, np.cross(ahead, UP); self.right = -self.side; self.stance = getattr(figure, "stance", None) or {}; self.palms = getattr(figure, "palms", {}); self.recalled = {}; self.fingers = {a: [n for n in find("finger") if self.limb(n).on == a] for a in self.arms}; self.paths = {}
         self.walkers = legs = [Leg(self.limb(n), ahead, self.side) for n in self.legs] if len(self.legs) > 1 else []; self.able = self.can()
         if not legs: return
         L = self.long = max(l.long for l in legs); two = len(legs) == 2; k = np.sqrt(L/.88); self.gait, self.fast = (WALK, RUN) if two else (AMBLE, TROT); self.pace, self.dash, self.round, self.quick_round = np.array((1.18, 3.1, 1.09, .70) if two else (.72, 2.0, 1.25, .62))*k
@@ -224,6 +224,16 @@ class Mover:
                     for v in [v for v in turn if v.split(".")[0] == k]: turn.pop(v)
                     turn.update(self.curl(k, float(much)))
         return turn
+
+    def again(self, do, t, heading=None, life=0.):
+        """What `at` gives where no joint is put in a place, kept for the moments looked back on. A pose that only turns
+        joints, as a head that follows something, does not change how the figure got there. Whoever gets it changes nothing in it."""
+        key = json.dumps(do), heading, life; known = self.recalled[key] = self.recalled.pop(key, {})
+        while len(self.recalled) > 8: del self.recalled[next(iter(self.recalled))]
+        if t not in known:
+            known[t] = self.at(do, t, heading, life)
+            while len(known) > 720: del known[next(iter(known))]
+        return known[t]
 
     def at(self, do, t, heading=None, life=0., put=None):
         """Every joint's turn at time t, how far the body has gone and which way it faces. A move may name when it starts and
