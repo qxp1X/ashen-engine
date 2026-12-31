@@ -382,7 +382,7 @@ def taken_in(path, change, height, name, automatic):
 def bounds(made, clip=None, times=(0,)):
     ends = []
     for t in times:
-        p = made.points(t, clip, 20000)
+        p = made.points(t, clip, max(20000, 24*len(made.parts)))      # some of every part, also where there are thousands
         if not np.isfinite(p).all():
             raise Problem("model", "The file is damaged: a point is nowhere"+(f" in the clip {clip}" if clip not in (None, "none") else ""))
         ends += p.min(0), p.max(0)

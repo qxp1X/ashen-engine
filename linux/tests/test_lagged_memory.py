@@ -56,7 +56,7 @@ class Lagged(unittest.TestCase):
         from test_moves import person
         body, plain = person(), person()
         standing = plain.standing
-        plain.standing = lambda t, do=(), pose=None, life=0., heading=None, again=False: standing(t, do, pose, life, heading)
+        plain.standing = lambda t, do=(), pose=None, life=0., heading=None, again=False, **more: standing(t, do, pose, life, heading, **more)
         do, arm = [{"move": "walk"}], body.mover.arms[0]
         ways = [lambda s: 0., lambda s: 60*s]
         placed = {arm: {"at": [.3, -.4, 1.2]}}

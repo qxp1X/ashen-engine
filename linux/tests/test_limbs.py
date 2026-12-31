@@ -146,7 +146,7 @@ class Limbs(unittest.TestCase):
         spread = lambda t, **q: np.ptp(np.concatenate([m.positions for _, m, _ in made.at(t, **q)[0]]), axis=0)
         self.assertGreater(spread(0, clip="none")[0], 1.2)
         self.assertLess(spread(0, life=0)[0], .8)                # left to itself it lets its arms hang
-        self.assertGreater(max(spread(t, do="cheer")[2] for t in (0, .4, .8)), 1.75)      # hands over the head, up and down with the beat
+        self.assertGreater(max(spread(t, do="cheer")[2] for t in (0, .4, .8)), spread(0, life=0)[2]+.08)      # hands over the head, up and down with the beat
         self.assertGreater(np.ptp([made.at(t, do="walk")[1][1, 1, 3] for t in (0, 2)]), 1.5)
 
     def test_feet_that_stand_do_not_slide(self):
