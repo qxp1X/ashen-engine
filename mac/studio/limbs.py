@@ -296,6 +296,7 @@ def animal(solid, low, high, tell=lambda *a: None):
 # ---- a model that gets them ----------------------------------------------------------------
 class Strung(Skeleton):
     """The bones of a model that came without any."""
+    by_hand = False      # its arms can be of one stretch, so how far they are held out goes by the upper arm
 
     def __init__(self, rig):
         self.string([Limb(q["name"], {k: q[k] for k in ("on", "flat") if k in q}, np.array(q["points"], float), np.array(q["wide"], float)) for q in rig["limbs"]], rig["height"]); self.palms = {k: np.array(v) for k, v in rig["palms"].items()}; self.stance = {"turns": {k: np.array(v) for k, v in rig["ease"].items()}, "straight": True}

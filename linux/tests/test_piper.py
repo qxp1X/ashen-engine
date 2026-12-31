@@ -177,8 +177,8 @@ class Piper(unittest.TestCase):
             (folder/"pieces"/film.WORK).mkdir(parents=True)
             if score: (folder/"score.py").write_text(score)
             one = film.Film(folder, False, True, {"title": "Line", "sound": "score.py" if score else {"soundtrack": "effects"}, "shots": [shot]})
-            film.drawn(one, one.pieces(), lambda *_: None)
-            done = film.finish(one, one.pieces(), {}, [], film.planned(one, []))
+            film.drawn(one, one.timeline, *[lambda *_: None]*3)
+            done = film.finish(one, one.timeline, {}, [], film.planned(one, []))
             self.assertEqual([s["voice"] for s in done["speech"]], [JOE])
 
     def test_what_is_missing_comes_with_the_commands(self):

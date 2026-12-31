@@ -357,23 +357,33 @@ class Films(Fakes):
         shot = {"name": "ball", "scene": Movies.SCENE, "seconds": .25}
         return self.studio.Film(self.folder / "film", final, True, {"shots": [shot], "size": "128x72", **more})
 
+    def keep(self, film, encoder=None):
+        """Leave the first piece of the film as if it had been drawn, with a note of its encoder."""
+        from studio.reel import mark
+        piece = film.timeline[0]
+        piece.file.write_text("movie")
+        look, source = self.studio.stamp(piece.file), self.folder/"a file"
+        source.touch()
+        piece.file.with_suffix(".json").write_text(json.dumps({
+            "frames": piece.frames, "stamp": look, "digest": self.studio.digest(piece.file, look, whole=True),
+            "from": film.sources.include({str(source): (self.studio.stamp(source), mark(source))}), **({"encoder": encoder} if encoder else {})}))
+
     def test_a_piece_is_not_taken_from_another_encoder(self):
         """Laying a film out asks no FFmpeg. So a card that is busy when somebody asks about a film does not start it again."""
+        def good(film):
+            return film.timeline[0].good(film.sources)
         exe = self.fake("a", "8.0", "libx264 libx265 h264_nvenc hevc_nvenc")
         self.install(exe)
-        kept = self.film().pieces()[0]
-        kept.file.write_text("movie")
-        kept.file.with_suffix(".json").write_text(json.dumps({"from": {"a file": None}}))
-        with patch.object(self.studio, "stands", return_value=True):
-            self.assertTrue(self.film().pieces()[0].good())
-            self.assertTrue(self.film("libx264").pieces()[0].good(), "the default by its name")
-            keys = {self.studio.plan_key(self.film())}
-            for encoder in ("h264_nvenc", "auto", "hevc_nvenc"):
-                film = self.film(encoder)
-                self.assertFalse(film.pieces()[0].good(), encoder)
-                keys.add(self.studio.plan_key(film))
+        self.keep(self.film())
+        self.assertTrue(good(self.film()))
+        self.assertTrue(good(self.film("libx264")), "the default by its name")
+        keys = {self.studio.plan_key(self.film())}
+        for encoder in ("h264_nvenc", "auto", "hevc_nvenc"):
+            film = self.film(encoder)
+            self.assertFalse(good(film), encoder)
+            keys.add(self.studio.plan_key(film))
         self.assertEqual(len(keys), 4)
-        self.assertEqual(self.film("h264_nvenc", True, codec="prores").pieces()[0].key, self.film("", True, codec="prores").pieces()[0].key)
+        self.assertEqual(self.film("h264_nvenc", True, codec="prores").timeline[0].key, self.film("", True, codec="prores").timeline[0].key)
         self.assertEqual(self.calls(exe), [])
 
     def test_auto_stays_with_one_encoder_for_the_whole_film(self):
@@ -384,7 +394,7 @@ class Films(Fakes):
         def asked(pieces, ffmpeg, word="auto", **more):
             film = self.film(word, **more)
             with patch.object(encode, "candidates", lambda: [ffmpeg]), redirect_stdout(io.StringIO()):
-                return self.studio.ready(film, [SimpleNamespace(good=lambda: True, file=file) for file in pieces])
+                return self.studio.ready(film, [SimpleNamespace(good=lambda _: True, file=file) for file in pieces])
 
         def piece(encoder):
             file = self.folder/f"film/pieces/{encoder}.mp4"
@@ -402,14 +412,11 @@ class Films(Fakes):
     def test_the_lead_gives_every_piece_the_same_encoder(self):
         """Pieces of another encoder are drawn again, and those of the default have no note."""
         film = self.film("auto")
-        first = film.pieces()[0]
-        first.file.write_text("movie")
-        note = first.file.with_suffix(".json")
         given = []
         for told, encoder, again in (({"encoder": "libx264"}, "h264_nvenc", 1), ({"encoder": "h264_nvenc"}, "h264_nvenc", 0), ({}, "libx264", 0)):
-            note.write_text(json.dumps(told))
+            self.keep(film, told.get("encoder"))
             given.clear()
-            with patch.object(self.studio, "stands", return_value=True), patch.object(self.studio, "ready", return_value=encoder), \
+            with patch.object(self.studio, "ready", return_value=encoder), \
                     patch.object(self.studio, "drawn", lambda film, todo, *more: given.append((len(todo), more[-1]))), \
                     patch.object(self.studio, "finish", side_effect=KeyError("the rest is not asked for")), patch("sys.stdin", io.StringIO(json.dumps(film.doc))), \
                     patch.object(self.studio.signal, "signal"), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):

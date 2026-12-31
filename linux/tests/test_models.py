@@ -212,7 +212,7 @@ class ImportedModels(unittest.TestCase):
             gltf.read(json.dumps(doc).encode(), path)
 
     def test_many_parts_are_measured_by_their_farthest_points(self):
-        """When a part can keep only a few points, they are its ends, also seen from the side the model is turned to."""
+        """Every copy counts in full, also seen from the side the model is turned to."""
         from studio import models
         path = panel(self.folder)
         doc = json.loads(path.read_text())
@@ -221,37 +221,36 @@ class ImportedModels(unittest.TestCase):
         doc["scenes"][0]["nodes"] = list(range(20))
         path.write_text(json.dumps(doc))
         made = models.load(models.take_in(path)[0])
-        whole, few = made.points(most=1 << 20), made.points(most=20)
+        whole = made.points(most=None)
         self.assertAlmostEqual(np.ptp(whole[:, 2]), 2)
-        np.testing.assert_allclose([few.min(0), few.max(0)], [whole.min(0), whole.max(0)], atol=1e-6)
-        lean = models.model_.turn(np.array([[30., 20, 0]]), "XYZ")[0]
-        few, whole = made.points(most=20, turn=lean), whole @ lean.T
-        np.testing.assert_allclose([few.min(0), few.max(0)], [whole.min(0), whole.max(0)], atol=1e-6)
+        for turn in ([0., 0, 0], [30., 20, 0]):
+            lean = models.model_.turn(np.array([turn]), "XYZ")[0]
+            seen = whole @ lean.T
+            np.testing.assert_allclose(made.extremes(lean), [seen.min(0), seen.max(0)], atol=1e-5)
 
     def test_a_turned_model_is_measured_the_way_it_stands(self):
-        """Of many parts only the farthest points are kept. They have to be the farthest once it is turned."""
+        """Its size is that of the turned points, and not of a box that was turned."""
         from studio import models
         round_ = np.linspace(0, 2*np.pi, 64, endpoint=False)
         rest = np.stack((np.cos(round_), .5*np.sin(round_+.6), 2+.25*np.cos(2*round_)), 1)       # no two sides are alike
         made = models.model_.Model.__new__(models.model_.Model)
         made.parts = [{}]*4
-        made.at = lambda t, clip: ([(0, SimpleNamespace(positions=rest.astype("f4")), np.eye(4))]*4, None)
-        with patch.object(models.model_, "FEW", 1 << 20):                                     # as for a model of thousands of parts
-            for turn in ([0, 0, 45], [30, 20, 0], [0, 0, 0]):
-                with self.subTest(turn=turn):
-                    M = models.model_.turn(np.array([turn], float), "XYZ")[0]
-                    size = np.ptp(rest @ M.T, 0)
-                    place, seen = models.stand(made, {"turn": turn})
-                    np.testing.assert_allclose(seen, size, atol=1e-5)
-                    np.testing.assert_allclose(place[:3, :3], M, atol=1e-6)
-                    np.testing.assert_allclose(models.stand(made, {"turn": turn, "height": 3.})[1], size*3/size[2], atol=1e-4)
+        made.at = lambda t, clip, **_: ([(0, SimpleNamespace(positions=rest.astype("f4")), np.eye(4))]*4, None)
+        for turn in ([0, 0, 45], [30, 20, 0], [0, 0, 0]):
+            with self.subTest(turn=turn):
+                M = models.model_.turn(np.array([turn], float), "XYZ")[0]
+                size = np.ptp(rest @ M.T, 0)
+                place, seen = models.stand(made, {"turn": turn})
+                np.testing.assert_allclose(seen, size, atol=1e-5)
+                np.testing.assert_allclose(place[:3, :3], M, atol=1e-6)
+                np.testing.assert_allclose(models.stand(made, {"turn": turn, "height": 3.})[1], size*3/size[2], atol=1e-4)
 
-            boxes = []
-            with patch.object(models, "stage", lambda name, box, looks, *_: boxes.append((box, looks))), \
-                    patch.object(models, "bounds", lambda *_: (rest.min(0), rest.max(0))), patch("studio.scene.Shot"), \
-                    patch("studio.render.glimpses", side_effect=lambda shots: list(shots) and [Image.new("RGB", (8, 8))]*4):
-                made.clips = []
-                models.drawn("ring", made)
+        boxes = []
+        with patch.object(models, "stage", lambda name, box, looks, *_: boxes.append((box, looks))), \
+                patch.object(models, "bounds", lambda *_: (rest.min(0), rest.max(0))), patch("studio.scene.Shot"), \
+                patch("studio.render.glimpses", side_effect=lambda shots: list(shots) and [Image.new("RGB", (8, 8))]*4):
+            made.clips = []
+            models.drawn("ring", made)
         self.assertEqual([looks["rotation"][2] for _, looks in boxes], [0, 45, 90, 180])
         for (low, high), looks in boxes:
             turned = rest @ models.model_.turn(np.array([looks["rotation"]], float), "XYZ")[0].T

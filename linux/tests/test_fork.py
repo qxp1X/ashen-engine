@@ -58,8 +58,8 @@ def faults(root=ROOT):
 
 
 def readers(source):
-    """The three numbers of models.reader(): glTF on Linux, glTF on a Mac, other files."""
-    return tuple(map(int, re.search(r"return \((\d+) if LOCAL_IMPORT else (\d+)\) if .* else (\d+)$", source, re.M).groups()))
+    """The four numbers of models.reader(): glTF on Linux, glTF on a Mac, FBX, other files."""
+    return tuple(map(int, re.search(r"return (\d+) if LOCAL_IMPORT else (\d+)\n +return (\d+) if .* else (\d+)$", source, re.M).groups()))
 
 
 class Fork(unittest.TestCase):
@@ -103,7 +103,7 @@ class Fork(unittest.TestCase):
     def test_import_numbers_are_above_those_of_embwl0x(self):
         """A number that was used for another reading would keep that reading of a file, and nothing would say so."""
         ours = readers((ROOT/"mac/studio/models.py").read_text())
-        for number, before in zip(ours, (17, 18, 2)): self.assertGreaterEqual(number, before)      # those this fork had already
+        for number, before in zip(ours, (17, 18, 2, 2)): self.assertGreaterEqual(number, before)      # those this fork had already
         theirs = git("show", f"{base()}:mac/studio/models.py")
         if theirs.returncode: self.skipTest("this copy has no history to compare with")
         for number, other in zip(ours, readers(theirs.stdout)): self.assertGreater(number, other)

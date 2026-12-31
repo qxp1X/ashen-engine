@@ -976,7 +976,7 @@ def finish(film, pieces, state, cues, plan):
     write(work/"now.json", state)
     known = facts(film, sound.resolved(plan) if isinstance(plan, dict) else cues)
     known["known"] += mixed(film, pieces)
-    speech = plan.get("speech") if isinstance(plan, dict) else sound.readers(lines(film)) if plan else None
+    speech = plan.get("speech") if isinstance(plan, dict) else sound.readers(film.spoken) if plan else None
     sheet = work/WORK/film.sheet.name
     result, files = watch.film(fresh, sheet, **known), {}
     if film.final:

@@ -2,7 +2,6 @@
 
 Added 2026-12-28 by qxp1X, unofficial Linux work.
 """
-from contextlib import contextmanager
 import json
 from pathlib import Path
 import tempfile
@@ -34,12 +33,12 @@ class Devices(unittest.TestCase):
     def draw(self, one, pieces, device):
         """Draw some pieces with a device that says this is its name."""
         with patch.object(renderer.Renderer, "kind", property(lambda _: "cpu" if renderer.describe({"GL_RENDERER": device})[1] else "gpu")):
-            film.drawn(one, pieces, lambda *_: None)
+            film.drawn(one, pieces, *[lambda *_: None]*3)
 
     def finish(self, one):
         with patch.object(film, "noticed", return_value=[]):
             film.planned(one, [])
-            return film.finish(one, one.pieces(), {}, [], None)["found"]
+            return film.finish(one, one.timeline, {}, [], None)["found"]
 
     def test_the_renderer_knows_what_it_is(self):
         with renderer.Renderer(16, 16) as r:
@@ -49,10 +48,10 @@ class Devices(unittest.TestCase):
 
     def test_a_film_drawn_on_two_devices_says_so(self):
         one = self.film(first="#c04020", second="#2040c0")
-        a, b = one.pieces()
+        a, b = one.timeline
         self.draw(one, [a], CPU)
         self.draw(one, [b], CARD)
-        self.assertTrue(a.good() and b.good())      # what is drawn stays drawn
+        self.assertTrue(a.good(one.sources) and b.good(one.sources))      # what is drawn stays drawn
         # A question about the film may not open a context.
         with patch.object(renderer, "create_standalone_context", side_effect=AssertionError("a context")):
             found = [f for f in self.finish(one) if f["id"] == "two devices"]
@@ -68,31 +67,25 @@ class Devices(unittest.TestCase):
             told = json.loads(note.read_text())
             self.assertEqual(told.pop("device"), "cpu" if piece is a else "gpu")
             note.write_text(json.dumps(told))
-            self.assertTrue(piece.good())
+            self.assertTrue(piece.good(one.sources))
             self.assertFalse([f for f in self.finish(one) if f["id"] == "two devices"])
 
     def test_a_film_keeps_its_place_until_the_last_piece_shows(self):
         """The next film may begin then. A later shot can take far more memory than the first."""
         said = []
-
-        @contextmanager
-        def line(waits):
-            said.append(waits)
-            yield lambda: said.append("shown")
         one = self.film(first="#c04020", second="#2040c0")
-        a, b = one.pieces()
-        with patch.object(film, "turn", line):
-            film.drawn(one, [a, b], lambda piece: said.append(piece.key), waits="who waits")
-        self.assertEqual(said, ["who waits", a.key, *["shown"]*b.frames, b.key])
+        a, b = one.timeline
+        film.drawn(one, [a, b], lambda piece: said.append(piece.key), lambda: None, lambda: said.append("shown"))
+        self.assertEqual(said, [a.key, *["shown"]*b.frames, b.key])
 
     def test_one_encoder_for_all_pieces_and_a_note_of_it(self):
         import encode
         one = self.film(first="#c04020", second="#2040c0")
         for encoder in ("libx264", None):
             with patch.object(encode, "stream", wraps=encode.stream) as stream:
-                film.drawn(one, one.pieces(), lambda *_: None, encoder=encoder)
+                film.drawn(one, one.timeline, *[lambda *_: None]*3, encoder=encoder)
             self.assertEqual([call.kwargs.get("encoder") for call in stream.call_args_list], [encoder]*2)
-            self.assertEqual([film.encoded(p) for p in one.pieces()], [encoder]*2)
+            self.assertEqual([film.encoded(p) for p in one.timeline], [encoder]*2)
 
     def test_a_finished_film_notes_that_its_poses_were_even(self):
         """Whoever looks closer at a film later asks the note how it was drawn."""

@@ -24,6 +24,11 @@ class Choice(unittest.TestCase):
         original.assert_called_once_with(require=410)
 
 
+def asked(original):
+    """What the last context was made with, but for the name of the OpenGL library on this computer."""
+    return {k: v for k, v in original.call_args.kwargs.items() if k != "libgl"}
+
+
 class Asked(unittest.TestCase):
     """ASHEN_RENDERER names the kind of device. Nothing here needs a card."""
 
@@ -38,7 +43,7 @@ class Asked(unittest.TestCase):
                 self.assertIs(gl.create_standalone_context(require=410), self.context)
             finally:
                 self.env = dict(os.environ)
-            return original.call_args.kwargs
+            return asked(original)
 
     def test_only_three_words(self):
         for word, means in (("", "auto"), (" GPU ", "gpu"), ("software", "software")):
@@ -98,7 +103,7 @@ class Windows(unittest.TestCase):
             for _ in range(count):
                 gl.create_standalone_context(require=410)
             self.said = said.getvalue()
-            return original.call_args.kwargs, dict(os.environ)
+            return asked(original), dict(os.environ)
 
     def test_without_the_wish_nothing_is_asked(self):
         for env in ({}, {"ASHEN_WSL_GPU": ""}, {"ASHEN_WSL_GPU": "0"}):
