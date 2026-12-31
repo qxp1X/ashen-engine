@@ -5,7 +5,10 @@ them, and what each one shows lies on that solid. Seen from where a picture was 
 and in between two it goes from the one to the other.
 
 A folder of pictures is all it takes. Whole pictures show the figure from top to toe, close ones the top of it.
-Ashen works out where each was taken from, lays them on each other and says which side it has not seen."""
+Ashen works out where each was taken from, lays them on each other and says which side it has not seen.
+
+Modified 2026-12-31 by qxp1X, unofficial Linux work: an arm may have one stretch.
+"""
 import contextlib
 from copy import copy
 import ctypes as ct
@@ -2837,6 +2840,7 @@ class Around(Skeleton):
             if self.by_hand: q = j[2]-j[0]; wide = max(wide, np.degrees(np.arctan2(s*q[0], -q[2])))
             if wide < 25: continue
             to = np.array([s*np.sin(np.radians(13)), d[1]*.5, -np.cos(np.radians(13))]); to /= np.linalg.norm(to); axis = np.cross(d, to); out[l.name] = Rotation.from_rotvec(axis/max(np.linalg.norm(axis), 1e-9)*np.arccos(np.clip(d @ to, -1, 1))).as_matrix()
+            if len(j) < 3: continue                                    # an arm of one stretch has no elbow
             e = (j[2]-j[1])/np.linalg.norm(j[2]-j[1]); f = out[l.name] @ e; to = np.array([s*.10, -.20, -1.]); to /= np.linalg.norm(to); axis = np.cross(f, to); R = Rotation.from_rotvec(axis/max(np.linalg.norm(axis), 1e-9)*np.arccos(np.clip(f @ to, -1, 1))).as_matrix(); R = R @ out[l.name]; H = R
             if l.name in self.palms:                                   # and the palm turns to the thigh, the forearm rolling with it
                 a, b = (q-to*(q @ to) for q in (R @ self.palms[l.name], np.array([-s, .25, 0]))); a = np.arctan2(np.cross(a, b) @ to, a @ b); H = Rotation.from_rotvec(to*a).as_matrix() @ R; R = Rotation.from_rotvec(to*a*.55).as_matrix() @ R; out[l.name+".2"] = R.T @ H

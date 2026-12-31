@@ -2,11 +2,15 @@
 
 The same interface as mac/media.py, which a Mac runs on its own encoders.
 linux/main.py puts the pinned FFmpeg on PATH.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: clips cut without encoding, movies without room for temporary
+files, and Ctrl-C.
 """
 from itertools import chain, pairwise
 from math import lcm
 from pathlib import Path
 import array
+import os
 import re
 import subprocess
 import tempfile
@@ -19,6 +23,9 @@ from studio.schema import Problem
 # FFmpeg's sound encoder overshoots hard hits. Without these tools it does so far less.
 AAC = ["-c:a","aac","-aac_tns","0","-aac_is","0","-aac_ms","0","-aac_pns","0"]
 START = ["ffmpeg","-nostdin","-hide_banner","-y","-protocol_whitelist","file,pipe"]
+# A movie cut without encoding it again keeps the frames back to the last keyframe,
+# but players hide them. framecrc marks their packets with FFmpeg's discard flag, 4.
+HIDDEN = re.compile(rb", F=0x[0-9A-F]*[4-7C-F]\b")
 
 
 def run(args, level="error", **options):
@@ -29,6 +36,14 @@ def run(args, level="error", **options):
     if result.returncode:
         raise RuntimeError("FFmpeg could not finish. "+result.stderr.decode(errors="replace").strip()[-300:])
     return result
+
+
+def _messages():
+    """A file for what FFmpeg says. On a full disk only memory still has room for it."""
+    try:
+        return open(os.memfd_create("errors"), "w+b")
+    except (AttributeError, OSError):  # a Mac, an older system, or one that forbids it
+        return tempfile.TemporaryFile()
 
 
 def _framecrc(path, maps, consume, level="error"):
@@ -80,13 +95,19 @@ def _timestamps(lines, indexed):
     return headers.decode(), np.frombuffer(stamps, np.int64), duration, count
 
 
-def _probe(path, *, indexed=False):
+def _probe(path, *, indexed=False, hidden=False):
+    """Index the first stream's packets, or with `hidden` also those that a player never shows."""
     path = Path(path)
     if not path.is_file():
         raise Problem("file", f"There is no file at {path}")
+
+    def read(lines):
+        if not hidden:
+            lines = (line for line in lines if not (line.startswith(b"0,") and HIDDEN.search(line)))
+        return _timestamps(lines, indexed)
+
     try:
-        data, diagnostics = _framecrc(path, ["-map", "0:V:0?", "-map", "0:a:0?"],
-                                      lambda lines: _timestamps(lines, indexed), "info")
+        data, diagnostics = _framecrc(path, ["-map", "0:V:0?", "-map", "0:a:0?"], read, "info")
     except RuntimeError as exc:
         if "Install" in str(exc):
             raise
@@ -249,7 +270,8 @@ def join(paths, dest, sound=None):
     movies = []
     video_first = []
     for path in paths:
-        index, diagnostics = _probe(path)
+        # Copying a movie also copies the frames it hides.
+        index, diagnostics = _probe(path, hidden=True)
         movies.append(index)
         # Concat matches streams by position. If FFmpeg cannot confirm that
         # the selected picture is stream zero, isolate it before joining.
@@ -312,7 +334,7 @@ def join(paths, dest, sound=None):
         if dest.suffix.lower() in (".mp4",".mov"):
             args += ["-video_track_timescale",scale,"-movflags","+faststart"]
         # Stderr must drain even while a soundtrack block fills the input pipe.
-        with tempfile.TemporaryFile(dir=staging.parent) as errors, subprocess.Popen(
+        with _messages() as errors, subprocess.Popen(
                 [*START[:1],*START[2:],"-v","error",*map(str,args),str(staging)],
                 stdin=subprocess.PIPE, stderr=errors) as movie:
             left = round(ends[-1]*48000)
@@ -339,7 +361,12 @@ def join(paths, dest, sound=None):
                     movie.stdin.close()
                 except BrokenPipeError:
                     broken = True
-            if movie.wait() or broken or not staging.is_file() or not staging.stat().st_size:
+            try:
+                movie.wait()
+            except BaseException:
+                movie.kill()  # A wait that Ctrl-C ends leaves FFmpeg running.
+                raise
+            if movie.returncode or broken or not staging.is_file() or not staging.stat().st_size:
                 errors.seek(max(0, errors.tell()-8192))
                 reason = errors.read(8192).decode(errors="replace").strip()
                 if broken and not reason:

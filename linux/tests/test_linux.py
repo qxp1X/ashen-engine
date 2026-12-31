@@ -1,4 +1,8 @@
-"""Checks for the headless Linux backend. Run with ./run.sh test."""
+"""Checks for the headless Linux backend. Run with ./run.sh test.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: tests of the start without execute permission, MCP plans and
+shadows.
+"""
 from pathlib import Path
 import sys
 import tempfile
@@ -36,6 +40,22 @@ def full_path():
     """The stock shader with a SURFACE hook that does nothing. It keeps the path without shortcuts as a reference."""
     from studio.direct import shader
     return shader({"GLSL_SURFACE": "// nothing"})
+
+
+class Launcher(unittest.TestCase):
+    def test_starts_without_execute_permission(self):
+        """A ZIP extracted on Windows loses it. bash run.sh still has to reach linux/run.sh."""
+        import shutil
+        import subprocess
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("run.sh", "linux/run.sh"):
+                copy = Path(folder) / name
+                copy.parent.mkdir(exist_ok=True)
+                shutil.copyfile(ROOT / name, copy)
+                copy.chmod(0o644)
+            done = subprocess.run(["bash", "run.sh", "help"], cwd=folder, capture_output=True, text=True, timeout=20)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertIn("Ashen for Linux", done.stdout)
 
 
 class Translation(unittest.TestCase):
@@ -141,6 +161,41 @@ class CoreRenderer(unittest.TestCase):
                 r.empty.render(vertices=3)
             self.assertEqual(query.samples, r.width*r.height*r.device["samples"])
             self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
+    def test_picture_shows_its_colors_in_place(self):
+        """Mesa 26.0 without a graphics card drew it in one color as soon as the shader read gl_PrimitiveID."""
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        colors = np.array([[[220,20,20], [20,220,20]], [[20,20,220], [220,220,220]]], "u1")
+        s = Stage(0,1)
+        s.camera((0,-6,1), (0,0,1), 24)
+        for x in (-.6, .6):
+            s.picture(colors.repeat(16, 0).repeat(16, 1), (x,0,.5), width=1, depth=0, glow=1)
+        with Renderer(192,96,128,1) as r:
+            frame = r.render(s.scene, s.view, shadows=False).astype(int)
+        for x in (73, 118):
+            seen = frame[np.ix_((39, 57), (x-9, x+9))]
+            self.assertLess(np.abs(seen-colors).max(), 60, seen.tolist())
+
+    def test_a_cutout_looks_the_same_whatever_was_packed_before_it(self):
+        """Its edges are dithered by its own triangles, not by how many the others have."""
+        from ashen_core import Renderer, box
+        from studio.direct import Stage
+        y, x = np.mgrid[:64,:64]
+        holes = np.full((64,64,4), 230, "u1")
+        holes[...,3] = 255*((x+y//3)//8 % 2)
+        def frame(before):
+            s = Stage(0,1)
+            s.camera((0,-6,1), (0,0,1), 24)
+            for k in range(before):
+                s.add(box(.1,.1,.1), "#808080", pos=(k,9,-40), name=f"far{k}")         # out of the picture
+            s.picture(holes, (0,0,.2), width=1.6, depth=0, glow=1)
+            return r.render(s.scene, s.view, shadows=False)
+        with Renderer(192,96,128,1) as r:
+            alone = frame(0)
+            self.assertGreater(np.ptp(alone[40:56,60:130].astype(int)), 60)          # it shows, holes and all
+            for before in (1, 3):
+                np.testing.assert_array_equal(frame(before), alone)
 
     def test_planar_mirror_keeps_single_sample_paint(self):
         from ashen_core import Renderer
@@ -414,6 +469,21 @@ class ShadowBatches(unittest.TestCase):
                 np.testing.assert_array_equal((right, up), (horizontal, np.cross(direction, horizontal)))
                 np.testing.assert_array_equal(depth, to @ direction)
                 np.testing.assert_array_equal(across, np.maximum(abs(to @ right), abs(to @ up)))
+
+    def test_shadow_reaches_a_floor_beyond_the_sun_map(self):
+        """The sun's map is fitted to what casts. A floor that casts nothing lies partly behind its far end and keeps its shadow."""
+        from ashen_core import Camera, Material, Renderer, Scene, Sun, box
+        x, y = np.meshgrid(np.linspace(1.1, 2.8, 18), np.linspace(0, .3, 4))
+        camera = Camera.look_at((5, -7, 4), (0, 0, 1))
+        clip = np.stack((x, y, 0*x, 0*x+1), -1).reshape(-1, 4) @ camera.matrix(16/9).T
+        across, down = (clip[:, :2]/clip[:, 3:]*(.5, -.5)+.5).T
+        for casts in (True, False):
+            with self.subTest(floor_casts=casts), Renderer(320, 180, 1024) as r:
+                world = Scene(sun=Sun((-1, -.5, .8)))
+                world.add(box(9, 9, .2), Material("#927b60"), (0, 0, -.2), casts_shadow=casts)
+                world.add(box(2, 2, 2), Material("#af8058"))
+                taken = r.render(world, camera, shadows=False).astype(int)-r.render(world, camera)
+                self.assertGreater(taken.max(2)[(down*180).astype(int), (across*320).astype(int)].min(), 30)
 
     def test_lamp_far_plane_encloses_only_shadow_casters(self):
         from ashen_core import Renderer
@@ -988,6 +1058,16 @@ class Studio(unittest.TestCase):
         self.assertEqual(result["plan"]["internal"], [3840, 2160])
         self.assertEqual(result["plan"]["fps"], 60)
         self.assertEqual(result["plan"]["codec"], "h264")
+
+    def test_mcp_plans_come_without_a_picture(self):
+        import json
+        from studio import agent
+        from studio.opengl import OpenGLStudio
+        for name in ("ashen_preview", "ashen_board", "ashen_render"):
+            reply = agent.tool_result(name, {"scene": "start", "dry_run": True}, backend=OpenGLStudio())
+            self.assertFalse(reply["isError"], reply)
+            self.assertEqual([part["type"] for part in reply["content"]], ["text"])
+            self.assertTrue(json.loads(reply["content"][0]["text"])["dry_run"])
 
     def test_soundtrack_plan_and_local_only_clip_paths(self):
         from studio import agent

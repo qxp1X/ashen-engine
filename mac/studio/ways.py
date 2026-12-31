@@ -7,7 +7,10 @@
     "camera.eye": [[8, {"around": [0, 0, 1]}]]                      once round by second 8
 
 The first copy, or the key before, is where a way begins. `lay` opens groups and copies into the flat scene that the
-renderer draws. What was written stays as it was written."""
+renderer draws. What was written stays as it was written.
+
+Modified 2026-12-31 by qxp1X, unofficial Linux work: a camera follows a model that got limbs and walks.
+"""
 from bisect import bisect_left
 from functools import lru_cache, partial
 from operator import itemgetter
@@ -422,7 +425,7 @@ def went(shot, name, item, t, turn, posed):
                               at, turn, scale, facing, origin, unit)
             origin = origin+[0, 0, footing.root_height()]
         return np.asarray(origin)*unit
-    mover = getattr(shot.meshes[name], "mover", None) if item["shape"] == "figure" else getattr(getattr(shot.sculptures.get(name), "bones", None), "mover", None)
+    mover = getattr(shot.meshes[name], "mover", None) if item["shape"] == "figure" else getattr(shot.models[name].frame, "mover", None) if item["shape"] == "model" else getattr(getattr(shot.sculptures.get(name), "bones", None), "mover", None)
     if not mover or not item.get("do"):
         return np.zeros(3)
     from .moves import steered

@@ -1,5 +1,7 @@
 # Bring a picture to life
 
+Modified 2026-12-31 by qxp1X, unofficial Linux work: ears and a tail are named, and `unsure` says which arm to check.
+
 [Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Characters](CHARACTERS.md)
 
 Use the local path to a PNG, JPEG or WebP. Mac and Linux OpenGL can build a place, and a moving figure from one picture or from several. For several, [Linux asks more of the pictures](#several-pictures-on-linux). Linux uses no trained model. Nothing is uploaded.
@@ -65,6 +67,8 @@ Send only the parts that change. Keep `body`. `null` removes another part, and a
 | A hidden leg | `{"far_front_leg":{"like":"front_leg","shift":[14,-6],"near":-30}}` copies an earlier `front_leg`, shifts it in pixels and sets it farther back. |
 | A plain back | Give the part `"back":"#654321"`. |
 | Backdrop that was taken for the figure | `{"background": [[545, 530]]}` |
+
+On one coloured picture of a person, two pointed ears and a tail get their names by themselves: `left_ear`, `right_ear` and `tail`. Anything else that sticks out stays `extra_1` and so on. When an arm fits in more than one place, as with a hand in front of clothes of its own colour, `unsure` names it in the first answer. Look at those joints first.
 
 Use `--kind person`, `animal` or `thing` when the first guess is wrong. Changing kind starts the joints over. `--height` sets the size in metres, by default 1.7, 0.7 or 0.5 respectively. `right_arm` is the arm on the left side of the picture when the figure faces you.
 

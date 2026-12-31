@@ -1,4 +1,7 @@
-"""Laying out a sculpture faster must give the same to the last bit."""
+"""Laying out a sculpture faster must give the same to the last bit.
+
+Modified 2026-12-31 by qxp1X, unofficial Linux work: threads let pass what whoever asks lets pass.
+"""
 from copy import copy
 from threading import Thread
 from types import SimpleNamespace
@@ -267,6 +270,20 @@ class Lengths(unittest.TestCase):
             flatten._normalize(normals[:, 3:6])
         self.assertTrue(shared.called)
         self.assertEqual(normals.tobytes(), expected.tobytes())
+
+    def test_threads_let_pass_what_whoever_asks_lets_pass(self):
+        """A vertex without a triangle may have no normal. That is no warning where it is expected, and one where it is not."""
+        import warnings
+        from studio import flatten
+        normals = np.ones((17*flatten.BATCH, 3), "f4")
+        for ignore in (True, False):
+            normals[5::flatten.BATCH] = 0
+            with (self.subTest(ignore=ignore), warnings.catch_warnings(record=True) as said, np.errstate(invalid="ignore" if ignore else "warn"),
+                  mock.patch.object(flatten, "together", wraps=flatten.together) as shared):
+                warnings.simplefilter("always")
+                flatten._normalize(normals)
+            self.assertTrue(shared.called)
+            self.assertEqual(len(said), 0 if ignore else 17)
 
 
 class Bounds(unittest.TestCase):

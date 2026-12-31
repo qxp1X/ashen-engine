@@ -3,7 +3,10 @@
 `read` takes everything the file holds that can be seen: shapes, materials, the
 tree of nodes, skins, face shapes and clips. It keeps them as plain arrays, so a
 model opens in a moment the second time. `Model.at` then gives its pose at a time.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: models that got limbs, polygons of many corners and limits for copies.
 """
+from heapq import heappop, heappush
 from pathlib import Path
 import re
 
@@ -26,19 +29,32 @@ def clip_ears(q):
     n = np.cross(q, np.roll(q, -1, 0)).sum(0)
     drop = int(np.abs(n).argmax())
     p = np.delete(q, drop, 1)*([1, 1] if n[drop]*(-1 if drop == 1 else 1) > 0 else [-1, 1])
-    left, out = list(range(len(q))), []
-    side = lambda a, b, c: (p[b, 0]-p[a, 0])*(p[c, 1]-p[a, 1])-(p[b, 1]-p[a, 1])*(p[c, 0]-p[a, 0])
-    while len(left) > 3:
-        for k in range(len(left)):
-            a, b, c = left[k-1], left[k], left[(k+1) % len(left)]
-            if side(a, b, c) > 0 and not any(side(a, b, o) >= 0 and side(b, c, o) >= 0 and side(c, a, o) >= 0 for o in left if o not in (a, b, c)):
-                break
-        else:
-            k = 0
-            a, b, c = left[-1], left[0], left[1]
+    count, (x, y), out = len(q), p.T, []
+    before, after = [count-1, *range(count-1)], [*range(1, count), 0]
+    side = lambda a, b, c: (x[b]-x[a])*(y[c]-y[a])-(y[b]-y[a])*(x[c]-x[a])
+    every, first, gone = slice(None), 0, [False]*count
+    ask, held = list(range(count)), {}                  # corners to look at, lowest first, and those that wait for a point to go
+    for _ in range(count-3):
+        while ask:
+            b = heappop(ask)
+            a, c = before[b], after[b]
+            if not gone[b] and side(a, b, c) > 0:
+                inside = (side(a, b, every) >= 0) & (side(b, c, every) >= 0) & (side(c, a, every) >= 0)
+                inside[a] = inside[b] = inside[c] = False
+                if not inside.any():
+                    break
+                held.setdefault(count-1-int(inside[::-1].argmax()), []).append(b)       # the last one inside stays the longest
+        else:                                           # no ear is left
+            while gone[first]:
+                first += 1
+            b = first
+            a, c = before[b], after[b]
         out.append((a, b, c))
-        left.pop(k)
-    return out+[tuple(left)]
+        after[a], before[c], gone[b] = c, a, True
+        x[b] = np.nan                                   # inside nothing from now on
+        for k in (a, c, *held.pop(b, ())):
+            heappush(ask, k)
+    return out+[tuple(k for k in range(count) if not gone[k])]
 
 
 def triangles(P, points, starts, sizes):
@@ -457,9 +473,10 @@ def hidden(names, above, dim, levels):
     return out
 
 
-def read(data, path, own=None, *, map_transforms=False, scene=False):
+def read(data, path, own=None, *, map_transforms=False, scene=False, most=None):
     """Everything a model file shows, as a dictionary to keep as JSON and one of arrays.
-    `own` holds what the user set: turn, height, materials."""
+    `own` holds what the user set: turn, height, materials.
+    `most` is how many triangles and how many copies its repeated meshes may come to, where a renderer has such a limit."""
     own = own or {}
     reader = READERS[path.suffix.lower()]
     file = reader(data, path, scene=True) if scene and reader is plain.obj else reader(data, path)
@@ -489,7 +506,7 @@ def read(data, path, own=None, *, map_transforms=False, scene=False):
             used[key] = paint.gather(name, file.look(key, shelf), shelf, len(file.materials) <= 1, {**materials.get("*", {}), **materials.get("plain" if name is None else name, {})})
         return used[key]
 
-    parts, arrays, size, polygons, taken, again = [], {}, 0, 0, set(), {}
+    parts, arrays, size, polygons, taken, again, repeated = [], {}, 0, 0, set(), {}, np.zeros(2, int)
     for id_, one in enumerate(file.drawn):
         where = [i for i in one.nodes if i not in unseen]
         form = one.form() if where else None
@@ -571,6 +588,10 @@ def read(data, path, own=None, *, map_transforms=False, scene=False):
                                     rows.append(row)
                             if any(map(len, rows)):          # a hat has the shapes of the face it sits on, and none may move it
                                 arrays[f"{k}.looks"], arrays[f"{k}.steps"] = np.concatenate(rows), np.array(steps, float)
+                    if most and node in file.instances:       # before the first of them is made
+                        repeated += copies*len(tri), copies
+                        if (repeated > most).any():
+                            raise Broken("The copies in this file come to more than the {:,} triangles or {:,} parts that this renderer draws. A copy is a part for each of its materials. Use fewer or simpler copies".format(*most))
                     k = colored[known]
                     name = one.names[s] if one.names else nodes[node] or one.name or "part"
                     if one.split or len(found) > 1 and not one.names:
@@ -653,6 +674,8 @@ def gathered(parts, arrays):
 
 # ---- a model ready to draw ----------------------------------------------------------------
 class Model:
+    frame = None                                            # the limbs Ashen found in a model that came without bones
+
     def __init__(self, meta, arrays, paints, place=None):
         self.meta, self.arrays = meta, arrays
         for a in arrays.values():
@@ -692,7 +715,10 @@ class Model:
                     n.setflags(write=False)
                 self.meshes[key] = Solid(p, n, w, c, paints[q["paint"]], arrays.get(f"{key[0]}.uv"))
         self.triangles = sum(len(self.solids[q["mesh"]][3])//3 for q in self.parts)
-        self.moving = any(not q["still"] for q in self.parts) and bool(self.clips)
+        if meta.get("rig", {}).get("limbs"):
+            from .limbs import Strung
+            self.frame = Strung(meta["rig"])
+        self.moving = any(not q["still"] for q in self.parts) and bool(self.clips) or self.frame is not None
         self.main = max(range(len(self.parts)), key=lambda i: len(self.solids[self.parts[i]["mesh"]][0]))
         self._rest = None
 
@@ -760,10 +786,20 @@ class Model:
                 return found[0]
         raise ValueError(f"No bone or part called {name}. Here: "+", ".join((self.meta["bones"] or self.nodes)[:60]))
 
-    def stand(self, t=0., clip=None, pose=None):
-        """World matrices of every node in metres, and the amounts of its shapes."""
+    def stand(self, t=0., clip=None, pose=None, do=None, life=None, heading=None):
+        """World matrices of every node in metres, and the amounts of its shapes. One that was given limbs here moves like a figure,
+        and stands as it came in the clip none."""
+        if self.frame is None and (do or isinstance(pose, (list, tuple))):
+            raise ValueError("This model cannot "+("do moves" if do else "go from pose to pose")+". "+("It has bones of its own, so play its clips or turn its bones with pose" if self.bones or self.clips else "Give it limbs first with ./run.sh agent bring NAME --kind person, or --kind animal"))
         T, L, S, rest = self.settings(t, clip)
         W = self.tree.stand(T, L, S)
+        if self.frame is not None and clip != "none":
+            W = self.place @ self.axes @ W
+            R, at = self.frame.standing(t, do or (), pose, 1. if life is None else life, heading)
+            M = np.tile(np.eye(4), (len(R), 1, 1))
+            M[:, :3, :3], M[:, :3, 3] = R, at
+            W[1:] = M @ W[1:]
+            return W, rest
         if pose:
             up = self.place @ self.axes
             R = up[:3, :3]/np.cbrt(np.linalg.det(up[:3, :3]))
@@ -785,10 +821,20 @@ class Model:
                             under += np.flatnonzero(self.tree.above == k).tolist()
         return self.place @ self.axes @ W, rest
 
-    def at(self, t=0., clip=None, shapes=None, pose=None, *, measuring=False):
+    def set_by(self, t, do=None, pose=None, life=0., heading=None, stay=False):
+        """What `settings` says of a clip, for a model that moves by itself. With `stay` it walks on the spot."""
+        W, rest = self.stand(t, None, pose, do, life, heading)
+        if stay:
+            W[1:, :3, 3] -= np.array([*getattr(self.frame.mover, "went", np.zeros(3))[:2], 0.])
+        W = np.linalg.inv(self.place @ self.axes) @ W
+        own = np.where((self.tree.above < 0)[:, None, None], W, np.linalg.inv(W[self.tree.above]) @ W)
+        size = np.cbrt(np.linalg.det(own[:, :3, :3]))
+        return [own[:, :3, 3], own[:, :3, :3]/size[:, None, None], np.repeat(size[:, None], 3, 1), rest]
+
+    def at(self, t=0., clip=None, shapes=None, pose=None, do=None, life=None, heading=None, *, measuring=False):
         """The parts at a time, as (name, mesh, matrix), and where every node is."""
-        W, rest = self.stand(t, clip, pose)
-        put = W @ np.linalg.pinv(self.stand(0, "none")[0]) if pose else None        # what a pose does to a part that is kept where it stands
+        W, rest = self.stand(t, clip, pose, do, life, heading)
+        put = W @ np.linalg.pinv(self.stand(0, "none")[0]) if pose and self.frame is None else None        # what a pose does to a part that is kept where it stands
         amounts, shown = rest[:len(self.shapes)].copy(), rest[len(self.shapes):]
         for name, v in (shapes or {}).items():
             near = [i for i, s in enumerate(self.shapes) if s.lower() == name.lower()]
@@ -803,13 +849,13 @@ class Model:
                 M = W[i] @ self.own[i]
                 if "instance" in q:
                     M = M @ self.arrays[f"instances.{i}"][q["instance"]]
-            elif pose and f"{k}.nodes" in self.arrays:         # many parts in one mesh, each with its own node
+            elif put is not None and f"{k}.nodes" in self.arrays:         # many parts in one mesh, each with its own node
                 if k not in self.each:
                     self.each[k] = np.zeros((len(mesh.positions), 8), "u2")
                     self.each[k][:, 0], self.each[k][:, 4] = np.repeat(np.arange(len(self.arrays[f"{k}.nodes"])), np.diff(self.arrays[f"{k}.begin"])), 65535
                 bones, some = put[self.arrays[f"{k}.nodes"]][:, :3].astype("f4"), slice(None, None, max(1, len(mesh.positions)//4000))
                 mesh = Moved(mesh, self.each[k], bones, None, [], bent(mesh.positions[some], self.each[k][some], bones))
-            elif pose:
+            elif put is not None:
                 M = put[i]
             if q["bent"]:
                 skin, some, p, held = self.bends[k]
@@ -859,15 +905,15 @@ class Model:
             out += [(int(s[2]), int(s[3]), float(w)) for s, w in zip(own, share) if abs(w) > 1e-5]
         return out
 
-    def points(self, t=0., clip=None, most=60000):
-        """Many points of the whole model in metres, where the GPU will draw them."""
+    def points(self, t=0., clip=None, most=60000, turn=np.eye(3)):
+        """Many points of the whole model in metres, where the GPU will draw them, and then turned."""
         parts, _ = self.at(t, clip)
         out = []
         for _, mesh, M in parts:
             n = len(getattr(mesh, "rest", mesh).positions)
             pick = slice(None, None, max(1, n*len(parts)//most) if most else 1)
             out.append(vertices(mesh, pick) @ M[:3, :3].T+M[:3, 3])
-        return np.concatenate(out)
+        return np.concatenate(out) @ turn.T
 
     def extremes(self, turn):
         """Exact rest bounds. Copies that differ only in position share the same two extremes."""

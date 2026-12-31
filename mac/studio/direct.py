@@ -1,4 +1,7 @@
-"""Small, trusted Python shot interface. Only the local CLI loads scripts."""
+"""Small, trusted Python shot interface. Only the local CLI loads scripts.
+
+Modified 2026-12-30 by qxp1X, unofficial Linux work: moves of a model that got limbs.
+"""
 import ast
 from bisect import bisect_left, insort
 from contextlib import contextmanager, redirect_stdout, suppress
@@ -1018,18 +1021,19 @@ class Stage:
         return self._parts(name,out,on,rotate(z=heading)*scale,pos)
 
     @called(lambda s,a: s.fresh(a["model"]))
-    def model(self, model, pos=(0,0,0), clip=None, *, shapes=None, pose=None, heading=0, scale=1, color="#ffffff",
+    def model(self, model, pos=(0,0,0), clip=None, *, do=None, life=None, shapes=None, pose=None, heading=0, scale=1, color="#ffffff",
               emission=0, name=None, shadow=True, tag=0, build=None, breaks=None, on=None, **look):
         """Add a model from a .glb, .gltf, .fbx, .obj, .stl or .ply file, by its path or by the name `./run.sh agent bring FILE` gave it. It
         plays its first clip unless `clip` names another, or lists some with `from` and `to` in seconds, or is
-        "none". `shapes` sets its face shapes from 0 to 1 and `pose` turns bones in degrees on top of the clip.
+        "none". `shapes` sets its face shapes from 0 to 1 and `pose` turns bones in degrees on top of the clip. One that got
+        its limbs with `bring FILE --kind person` takes `do` and `life` instead, as a figure does.
         Give N positions, and headings if you like, for a crowd that moves as one. Returns its parts by name,
         each with the places of its `joints`."""
         from .models import load
         if self.check: self.check.moves(clip)
         made, out = load(model), {}
         moving = made.moving and clip!="none"
-        parts, nodes = made.at(self.t, clip, shapes, pose)
+        parts, nodes = made.at(self.t, clip, shapes, pose, do, life)
         name = name or self.fresh(str(model), [parts[0][0]])
         many = np.ndim(pos) == 2
         turn = np.array([rotate(z=float(a)) for a in np.broadcast_to(heading, len(pos))]) if many else rotate(z=heading)

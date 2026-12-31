@@ -1,5 +1,8 @@
 """Each time somebody's foot comes down: the second, the side (1 is left), how hard, and the middle of the sole in metres from
-where he stands at the start. A walking step is .8 hard. Plants, water and the sound of steps all read it here."""
+where he stands at the start. A walking step is .8 hard. Plants, water and the sound of steps all read it here.
+
+Modified 2026-12-31 by qxp1X, unofficial Linux work: steps of a model that got limbs.
+"""
 import json
 
 import numpy as np
@@ -83,8 +86,8 @@ def steps(shot, name, seconds, walked=None):
     if item["shape"]=="measured" and isinstance(item.get("goal"),list):
         from .body import sample,timed_steps
         return list(timed_steps(item["goal"],sample(item.get("physique","athlete"))[0],seconds))
-    if item["shape"] in ("figure","sculpture"):
-        bones = shot.meshes[name] if item["shape"]=="figure" else shot.sculptures[name].bones
+    if item["shape"] in ("figure","sculpture","model"):
+        bones = shot.meshes[name] if item["shape"]=="figure" else shot.models[name].frame if item["shape"]=="model" else shot.sculptures[name].bones
         if bones: return figure(bones.mover,item.get("do"),item.get("pose"),shot.headings.get(name),seconds)
     return []
 

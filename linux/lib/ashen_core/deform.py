@@ -1,4 +1,7 @@
-"""Evaluate the poses of imported models and sculptures before expanding the indexed mesh for OpenGL."""
+"""Evaluate the poses of imported models and sculptures before expanding the indexed mesh for OpenGL.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: light in the layers of a place.
+"""
 from copy import copy
 import ctypes as ct
 
@@ -83,6 +86,8 @@ def fitted(scene):
 def posed(mesh):
     """Apply shape deltas, then skin the vertices and inverse-transpose their normals."""
     out = copy(mesh.rest)
+    if hasattr(mesh, "alive"):
+        out.alive = mesh.alive  # a layer of a place keeps the light of its picture
     p, n = out.positions.copy(), out.normals.copy()
     for start, size, weight in mesh.amounts:
         changes = mesh.shapes[start:start+size]

@@ -1,4 +1,7 @@
-"""The same small JSON Schema vocabulary drives tool discovery and validation."""
+"""The same small JSON Schema vocabulary drives tool discovery and validation.
+
+Modified 2026-12-30 by qxp1X, unofficial Linux work: moves of a model that got limbs.
+"""
 import difflib
 import math
 import re
@@ -1173,10 +1176,10 @@ OBJECT = {"on":ON, "pivot":XYZ, "land":LAND,**TRANSFORM, **PLANT, "ground":GROUN
           "without": {**array({"type":"string"},1,24), "description":"Parts of a place to leave out."},
           "blinks": {**array(number(0,3600),0,200), "description":"Seconds at which eyes in a place close. Without it they blink by themselves."},
           "clip": CLIP, "shapes": {**mapping(number(-2,2),200,r"^.{1,80}$"),"description":"Amounts of a model's face shapes, or of the shapes of a sculpture, by name. 0 is off and 1 as it was made. Up to 2 goes further and below 0 the other way."},
-          "do": {"anyOf":[*MOVE["anyOf"], array(MOVE, 1, 12), *ACTS["anyOf"]], "description":"Mix crowd actions by name or add moves on a figure or sculpture. With a motion file, play the list in order without overlaps."},
+          "do": {"anyOf":[*MOVE["anyOf"], array(MOVE, 1, 12), *ACTS["anyOf"]], "description":"Mix crowd actions by name or add moves on a figure, a sculpture or a model brought in with kind person or animal. With a motion file, play the list in order without overlaps."},
           "pose": {"anyOf":[POSE, array(record({"at":number(0,3600), "hold":{**number(0,3600),"description":"Seconds it stays before it goes on."}, "pose":POSE, "heading":{**number(-1080,1080),"description":"Degrees it has turned by then, counterclockwise from above. Its feet step round."}}, "at", "pose"), 1, 40)],
                    "description":"How a figure or sculpture holds itself, on top of what it does. A joint takes XYZ degrees: arm for its first joint, arm.1 for the next, arm.* to bend it evenly. An arm, a leg or the body can be put somewhere instead: left_arm {\"at\": [30, -30, 120], \"palm\": [0, 0, 1]} brings that hand there, in centimetres as the figure stands: x to the right in front view, y away, z up. A list goes from pose to pose, each reached `at` its second."},
-          "life": {**UNIT, "description":"How much a figure or sculpture with bones breathes, blinks and shifts while it stands. 0 stops that, and do and pose still count."},
+          "life": {**UNIT, "description":"How much a figure, a sculpture with bones or a model with limbs from Ashen breathes, blinks and shifts while it stands. 0 stops that, and do and pose still count."},
           "face": {**EXPRESSION, "properties":{**EXPRESSION["properties"], "feel":FOLK["feel"]}, "description":"What the face of a sculpture with a mouth part does, or that of a figure from several pictures on a Mac, by the names it has for a person: speech, mouth, smile, smirk, gaze, brow, brow_left, brow_right and blink. All but speech can be animated, as in objects.ID.face.smile. A figure also takes feel: a feeling such as joy, a row of muscles such as {jawOpen: 0.5}, or [seconds, feeling] keys. See describe feel."},
           "lit": {"type":"boolean", "description":"Light a figure with the scene instead of showing the picture's own light."},
           **ATTACH, "style": STYLE, "color": MATERIAL["color"], "kind": either("Give a plant, car or flower name or a row. Try describe plant oak, describe car sports or describe flower.",choice(*KINDS,*MOTORS,*(k for kinds in ORNAMENTS.values() for k in kinds)),GROW,VEHICLE["anyOf"][1],record({"like":choice(*(k for kinds in ORNAMENTS.values() for k in kinds)),**ORNAMENT,"colors":array(HEX,1,3)})),
@@ -1195,7 +1198,7 @@ SCATTERED = ("crowd","sparks","city","reeds","dust","smoke","spray")
 USED_BY = {"land":("land",),**dict.fromkeys(ATTACH, ("building",)),**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATTERED, "seed": ("land","plant","terrain","person","building",*ORNAMENTS,*SCATTERED),
            "physique":("measured",),"goal":("measured",),"person": ("person",), "sculpture": ("sculpture",), "face": ("sculpture","figure"), "figure": ("figure",), "hands": ("figure",), "lit": ("figure",),
            "model": ("model",), "clip": ("model",), "shapes": ("model","sculpture"), "pose": ("figure","sculpture","model"),
-           "do": ("figure","sculpture","crowd"), "life": ("figure","sculpture","place"), "depth": ("text","picture","building"),
+           "do": ("figure","sculpture","model","crowd"), "life": ("figure","sculpture","model","place"), "depth": ("text","picture","building"),
            **dict.fromkeys(("place","only","without","blinks"), ("place",)),
            **dict.fromkeys(LETTERING, ("text",)), **dict.fromkeys(PANEL, ("picture",)), **dict.fromkeys(CITY, ("city",)),
            "size": ("text","city"), "glow": ("picture","plant"), "height": ("picture","plant","city","building"), "width": ("picture","building","crowd"),

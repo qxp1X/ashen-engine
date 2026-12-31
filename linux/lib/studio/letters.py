@@ -2,10 +2,13 @@
 
 CoreText finds and places letters on the Mac. Here Pillow does, with the fonts in the usual folders and
 the one it carries. Solid letters use the same font choices and extrude their outlines.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: damaged fonts do not stop a title.
 """
 from difflib import get_close_matches
 import ctypes as ct
 from functools import cache, lru_cache
+from gc import get_referents
 from itertools import groupby
 from io import BytesIO
 import os
@@ -70,10 +73,17 @@ def fonts():
                 font = ImageFont.truetype(file, 32, index)
             except OSError:                                              # past the last one, or one Pillow cannot scale
                 break
+            try:
+                font.getbbox("H")
+            except OSError:                                              # a damaged one can open and not draw
+                continue
             family, style = font.getname()
             try:
-                styles = [s.decode() for s in font.get_variation_names()]
-            except OSError:
+                # Pillow leaves a hole for a style whose name cannot be read, and touching it ends
+                # the program. The garbage collector passes over holes, so it counts the real names.
+                there = font.font.getvarnames()
+                styles = [s.decode() for s in font.get_variation_names()] if len(get_referents(there)) == len(there) else []
+            except (OSError, UnicodeDecodeError):
                 styles = []
             for one in styles or [style or ""]:
                 full = f"{family} {one}".strip()

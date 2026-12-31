@@ -14,6 +14,8 @@ Film settings (subframes, shutter, lens, bloom, detail, exposure) work in linear
 light like the Metal renderer. lighting="reflections" and "gi" use screen-space
 passes in place of rays: ambient occlusion, reflections of what is on screen and,
 for "gi", one diffuse bounce. Glass goes over the result just as in film.
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: whether a GPU draws, and cutouts in Mesa 26.0 without a card.
 """
 from collections import deque
 from contextlib import ExitStack
@@ -1157,6 +1159,11 @@ class Renderer:
     def device(self):
         return self._device.copy()
 
+    @property
+    def kind(self):
+        """gpu or cpu. The two do not draw exactly the same picture."""
+        return "cpu" if describe({"GL_RENDERER": self._device["name"]})[1] else "gpu"
+
     def _clear_samplers(self):
         # A sampler overrides the next texture bound at the same unit too.
         for unit, sampler in self._bound_samplers:
@@ -1572,8 +1579,8 @@ class Renderer:
                         vertices[start:end, 14] = palette[id(paint)][0]
                 start = end
             # MASK compares a cutoff and translucent coverage uses the global
-            # triangle index. Only legacy cutouts seed coverage with gl_PrimitiveID,
-            # which starts over on every draw. Keep custom draws separate too.
+            # triangle index. Only legacy cutouts count triangles from the start
+            # of their own draw. Keep custom draws separate too.
             keys = np.full(len(paints), -1, dtype=int)
             for k, paint in enumerate(paints):
                 if paint is not None:
@@ -2070,6 +2077,8 @@ class Renderer:
                     if base_name == "surface" and self._batch_paint:
                         _set(self.programs["surface paint"+suf], "usePalette", k in geometry.palette_keys)
                     bound = paint
+                if base_name == "surface":
+                    _set(self.programs["surface paint"+suf], "firstTriangle", first//3)
                 self._vaos[base_name+" paint"+(suf if base_name == "surface" else "")].render(vertices=count, first=first)
             plain = keys < 0
             chosen = chosen & plain

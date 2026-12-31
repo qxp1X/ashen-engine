@@ -1,4 +1,7 @@
-"""Isolated launcher for Linux checkouts. Run via ./run.sh (or linux/run.sh)."""
+"""Isolated launcher for Linux checkouts. Run via ./run.sh (or linux/run.sh).
+
+Modified 2026-12-28 by qxp1X, unofficial Linux work: flicker, the edit log and a line about the Windows GPU.
+"""
 import importlib.util
 from pathlib import Path
 import platform
@@ -11,7 +14,18 @@ MAC = ROOT / "mac"
 CORE = ROOT / "Ashen Core"
 PACK = ROOT / "Ashen Bridge" / "Bridge"
 GALLERY = ROOT / "takes" / "gallery"
-TOOLS = ("setup", "doctor", "test", "agent", "shot", "core", "compare", "encode", "script", "gallery")
+TOOLS = ("setup", "doctor", "test", "agent", "shot", "core", "compare", "encode", "flicker", "script", "gallery")
+
+
+# What draws nothing says nothing about the device.
+QUIET = ("test", "compare", "encode", "flicker")
+DRAWS = ("preview", "board", "render", "film", "bring", "sculpt", "serve")
+
+
+def draws(command, rest):
+    """Whether a command may open the device, so that it matters which one it is."""
+    return (command not in QUIET and (command != "agent" or rest[:1] != [] and rest[0] in DRAWS)
+            and not {"--help", "-h", "--dry-run"} & {*rest})
 
 
 def prepare_gallery():
@@ -36,7 +50,11 @@ def doctor():
     status = core(["doctor"])
     import gl
     import moderngl
-    ctx = moderngl.create_standalone_context(require=410)
+    try:
+        ctx = moderngl.create_standalone_context(require=410)
+    except RuntimeError as exc:
+        print(exc, flush=True)
+        return 1
     hint = gl.nvidia_egl_hint(ctx.info["GL_RENDERER"])
     ctx.release()
     if hint:
@@ -59,6 +77,8 @@ def main(args):
     sys.path.insert(0, str(LINUX))
     import gl
     gl.install()
+    if draws(command, rest) and (hint := gl.windows_gpu_hint()):
+        print(hint, file=sys.stderr, flush=True)
     # Bridge renders with the original, verified Core package. Everything else
     # uses the Linux port of the Mac renderer layered over the same Core modules.
     if command not in TOOLS:
@@ -94,8 +114,9 @@ def main(args):
         return listen(rest[1:])
     if command in ("agent", "shot"):
         from studio.agent import main as agent
+        from studio.edit_log import logged
         from studio.opengl import OpenGLStudio
-        return agent(rest, script=command == "shot", backend=OpenGLStudio())
+        return agent(rest, script=command == "shot", backend=logged(OpenGLStudio()))
     if command == "core":
         from ashen_core.cli import main as core
         return core(rest)
@@ -104,6 +125,9 @@ def main(args):
         return compare(rest)
     if command == "encode":
         return execute(LINUX / "encode.py", rest)
+    if command == "flicker":
+        from flicker import main as flicker
+        return flicker(rest)
     if command == "script":
         if not rest or rest[0] in ("--help", "-h"):
             raise SystemExit("Usage: ./run.sh script path/to/scene.py [arguments]")

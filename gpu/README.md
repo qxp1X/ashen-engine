@@ -1,5 +1,7 @@
 # Ashen Core on NVIDIA GPUs
 
+Modified 2026-12-28 by qxp1X, unofficial Linux work: what differs from the OpenGL picture.
+
 Run Core 0.1.0rc6 scenes, Python shots or the data-only Studio tools on a CUDA worker. The backend uses [NVIDIA Warp](https://pypi.org/project/warp-lang/1.20.1/) and runs without a desktop or window server. The existing Mac launcher, Bridge and both upstream release trees remain separate.
 
 Use Warp for single SDR shots with plain geometry. For a detailed city, imported model, sculpture, solid letters, picture, weather, volumes, waves, multiple suns or moons, layered mist, custom shaders or a [film of several shots](../FILMS.md), choose [Linux OpenGL](../LINUX.md) or Mac Metal. Figures made from pictures need one of those two as well. Bridge needs the full repository and the platform launcher.
@@ -43,7 +45,9 @@ For a trusted local [Python shot](../STUDIO.md#python-shots), use `python -I -B 
 2. Warp builds a triangle acceleration structure on the selected device. The ray kernel evaluates direct light, shadow visibility, material highlights, procedural sky, fog and one planar reflection. Choose 1, 2 or 4 spatial samples per pixel. Ray shadows ignore the Metal shadow-map resolution.
 3. The renderer returns RGB8 to Studio for image output or streaming through FFmpeg. A higher sample count can soften jagged edges. Detail and realism still depend on geometry, animation, lighting and the shader.
 
-Warp uses `standard` at native size. Generated characters have plain matte materials and glass is solid. Area lights fall back to sun direction. Lamps and focus are omitted. Material recipes use average colour and finish without textures or relief. Use `s.title` for flat captions with [local fonts](../LINUX.md#films-and-titles). For [Film or High](../LINUX.md#quality) use OpenGL. Cinema, Master, MetalFX and HDR need a compatible Mac.
+Warp uses `standard` at native size. Generated characters have plain matte materials and glass is solid. Area lights fall back to sun direction. Focus is omitted. A scene with `lamps` and a shot with shader hooks stop with a message. Material recipes use average colour and finish without textures or relief. Use `s.title` for flat captions with [local fonts](../LINUX.md#films-and-titles). For [Film or High](../LINUX.md#quality) use OpenGL. Cinema, Master, MetalFX and HDR need a compatible Mac.
+
+Pixel edges, the planar reflection and the colours of painted figures follow OpenGL's `standard`. Its light from an area, glass and metal that shows the scene are not here. At 640 x 360 with 4 samples the two pictures were apart by 0.2 of 255 on average in `person`, 0.8 in `keyfall`, 3.6 in `shallows`, 5.5 in `start` and 18 in `halo`, which is metal. Finish a film with the renderer you started with.
 
 ## Reusing geometry
 
@@ -57,8 +61,9 @@ For material tracks on plain Studio meshes, Warp can keep the geometry and refre
 | --- | --- | --- |
 | GeForce MX330 | sm_61 | Linux driver 580.196.07 with the CUDA 12 wheel. Doctor, renderer tests and a 320 × 180 camera move passed. |
 | GeForce RTX 4090 | sm_89 | Doctor, renderer tests, 4K preview and movie export passed. |
+| GeForce RTX 5060 | sm_120 | WSL2 with the Windows driver 621.47. Renderer tests and five 640 × 360 stills passed. |
 | GeForce RTX 5090 | sm_120 | Kernels compiled only. |
 | A100 | sm_80 | Kernels compiled only. |
 | H100 | sm_90 | Kernels compiled only. |
 
-These are earlier checks of [nirzaf](https://github.com/nirzaf)’s CUDA port. Use the doctor on the actual worker. Architecture compilation alone cannot verify driver compatibility, image quality, available memory or throughput.
+But for the RTX 5060, these are earlier checks of [nirzaf](https://github.com/nirzaf)’s CUDA port. Use the doctor on the actual worker. Architecture compilation alone cannot verify driver compatibility, image quality, available memory or throughput.

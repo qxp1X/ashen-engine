@@ -1,5 +1,7 @@
 # Bring in your own 3D models
 
+Modified 2026-12-31 by qxp1X, unofficial Linux work: a model without bones.
+
 [Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Pictures to figures](PICTURES.md) · [Sculpting](SCULPTING.md) · [Export](#open-it-somewhere-else) · [Connect](CONNECT.md)
 
 Use a local `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl`, `.ply` or USD file. For whole scenes and other kinds see [Connect](CONNECT.md). Prefer a `.glb` with embedded textures. Keep external files beside the model.
@@ -22,6 +24,8 @@ Open `look` for four views and a moment from each of the first eight clips. Chec
 | `use` | One line each for a JSON scene and a Python shot |
 | `clips`, `shapes`, `bones` | What it can play, the names of its face shapes and how many bones it has. `start` on a clip says it stands still until that second. Send the same [`start`](#use-it-in-a-scene) to begin where it moves, as the lines in `next` and `use` do. |
 | `materials` | Which picture went where, by material |
+| `alive` | For a model without bones: the line that [gives it limbs](#a-model-without-bones) |
+| `can`, `joints`, `unsure` | For one that got them: its moves, where its joints are and which limbs to look at first |
 | `notes` | Up to 12 notes on what Ashen left out |
 
 For a whole scene with cameras and lights run `world` when offered, or add `--kind scene` to the file command. On Mac use `--kind model` to take a returning scene as one thing.
@@ -33,6 +37,57 @@ Keep the original model file unchanged at the same path. Ashen can reread it whe
 On Linux, import files and change settings with the [local launcher](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#import-a-model). For MCP and `agent call`, use the saved name in place of the path.
 
 On Mac, over MCP call `ashen_bring` with `{"model": "/path/robot.glb"}`. `./run.sh agent call` takes `{"action": "bring", "model": "/path/robot.glb"}`.
+
+## A model without bones
+
+A person or an animal that came without bones and clips can get limbs here. One command finds its joints, and then it walks, waves and dances like a [figure](PICTURES.md):
+
+```bash
+./run.sh agent bring hero.glb --kind person
+./run.sh agent bring horse.obj --kind animal
+```
+
+`bring` without `--kind` leaves a model as it is. It offers this line as `alive` for anything that is not as deep as it is tall, because it cannot tell a person from a lamp before it looks for limbs. A model with bones or clips of its own is never changed.
+
+Ashen fills the surface to a solid, slides the usual figure into it from several stances and shares out how much each bone moves. The model may be made of many meshes, have holes and hold its arms down, out or level. One that lies down is stood up, one with its back to you is turned when its feet say so, and one of a size no person has gets a height of 1.7 m up to the top of its head, an animal 0.7 m. `turn` and `--height` overrule that. Finding the joints took 10 to 60 seconds here. With the sheet drawn on a busy processor the whole command took one to three minutes.
+
+Look at the sheet. The first two pictures show the joints with a ruler in metres. `unsure` names limbs that could be read in more than one way. To put a limb right, send its points from the trunk outwards, as `[x, y, z]` in metres. The other limbs stay as they were found:
+
+```bash
+./run.sh agent bring hero --set '{"joints": {"left_arm": [[0.2, 0, 1.35], [0.4, 0, 1.15], [0.55, 0, 1.0], [0.6, 0, 0.95]]}}'
+```
+
+Two points are enough for a limb that does not bend. Points far outside the model are refused.
+
+An arm is shoulder, elbow, wrist and fingers. A leg is hip, knee, ankle and toes. The body runs from the hips to the chest and the head from the neck up. `left_` is its own left, at +x when it faces you. `null` for a limb goes back to what Ashen finds, and `{"kind": null, "joints": null}` makes it a plain model again.
+
+Where nobody is found the answer says so with `ready` false, and the model stands still until you give the joints of all its limbs. That is also the way for other shapes: name each limb yourself, such as `{"tail": {"on": "body", "points": [...]}}`. Names with `leg`, `arm`, `wing`, `head` or `tail` in them move as such.
+
+In a scene use `do`, `life` and `pose` as for a figure. `"clip": "none"` shows it as it came:
+
+```json
+"hero": {"shape": "model", "model": "hero", "material": "floor", "do": [{"move": "walk", "from": 0, "to": 3}, {"move": "wave", "from": 3, "to": 6}]}
+```
+
+In Python use `s.model("hero", do="walk")`. An [export](#open-it-somewhere-else) takes the new bones and every move along as clips.
+
+How close the joints come, measured against the bones a model once had, in shares of its height:
+
+| Model | Half of the joints within | Worst joint |
+| --- | --- | --- |
+| People made with Ashen, their bones taken out | 1 % | 2 to 4 %, a wrist or the neck |
+| Robots, a knight and a skeleton with large heads or hands | 2 to 7 % | 8 to 17 %, a wrist, the neck or the hips |
+| Two figures in costume that were not looked at while this was made | 1 to 5 % | 5 to 11 %, a knee or the hips |
+
+So a grown person mostly needs no correction, and a stylised figure often does. A third such figure, with a large round helmet, went wrong altogether: it was taken from behind and its joints were up to half its height away. Its arms were in `unsure`. Legs of animals were off by up to a fifth and the tip of a tail by a third. Check left and right on the sheet, and send `turn` when it faces away.
+
+What it cannot do:
+
+- Fingers, faces and wings get no bones. Long skirts, coats and hair bend with the body instead of swinging.
+- Forearms crossed before the body, and hands pressed against the hips, are the hardest. Check them on the sheet.
+- What someone holds or wears close to a hand may go with that hand. A cloak goes with the back.
+- An animal has to stand on four legs that can be seen apart from below. Birds, fish and insects need their joints given.
+- Hands or feet much larger than usual, as on some robots, are named in `unsure`.
 
 ## Pictures
 

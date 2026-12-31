@@ -6,7 +6,11 @@ Every run goes as far as it can and answers the same way: `look` is a sheet to l
 `do` is the one thing to do and `next` is the line to run. Keep going until `ready`.
 
 The engine drafts the joints, measures how wide each limb is and works out what is in
-front. An agent only says where a joint is when the draft has it wrong."""
+front. An agent only says where a joint is when the draft has it wrong.
+
+Modified 2026-12-31 by qxp1X, unofficial Linux work: the draft of one picture names ears and a tail, looks at colours to find a hand
+in front of the body and says which arm it is not sure of.
+"""
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache, partial, reduce
@@ -20,7 +24,7 @@ from zipfile import is_zipfile
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
-from scipy.ndimage import binary_dilation, binary_erosion, binary_opening, distance_transform_edt, gaussian_filter, label, map_coordinates
+from scipy.ndimage import binary_dilation, binary_erosion, binary_fill_holes, binary_opening, distance_transform_edt, gaussian_filter, label, map_coordinates
 from scipy.spatial import cKDTree
 
 from .bring import bring, cut_out, part_from
@@ -196,11 +200,172 @@ def joined(parts):
     return np.array(points, float), bones, at
 
 
+# ---- a picture nobody has read ----------------------------------------------------------
+ARMED = ("right_arm", "left_arm")
+NOWHERE = -999.                                   # the colour of what is not the figure
+ALIKE = 11.                                       # how far apart two places of one colour may look
+
+
+def tones(rgba, own, H):
+    """The picture small, in colours that lie as far apart as they look, with light and shade at half weight, and how many pixels went into one of its own. None for an outline without colours. What is not the figure is unlike anything."""
+    seen = rgba[rgba[..., 3] > .5][:, :3]
+    if not len(seen) or np.ptp(seen, axis=0).max() < .02: return None
+    k = max(1, round(H/220)); a = np.stack([gaussian_filter(rgba[..., c], k*.6)[::k, ::k] for c in range(3)], -1).clip(0, 1)**2.2 @ np.array([[.4124, .2126, .0193], [.3576, .7152, .1192], [.1805, .0722, .9505]])/[.9505, 1, 1.089]
+    x, y, z = np.moveaxis(np.cbrt(a), -1, 0); a = np.stack((58*y, 500*(x-y), 200*(y-z)), -1); a[own[::k, ::k] < .5] = NOWHERE; return a, k
+
+
+def tone(seen, p, r):
+    """The colour around a point of the picture."""
+    a, k = seen; h, w = a.shape[:2]; x, y = np.clip(np.array(p[:2], float)/k, 0, [w-1, h-1]); r = max(1.5, r/k); v, u = np.mgrid[int(max(0, y-r)):int(min(h, y+r+1)), int(max(0, x-r)):int(min(w, x+r+1))]
+    return np.median(a[v, u][np.hypot(u-x, v-y) <= r], 0)
+
+
+def strayed(seen, parts):
+    """How little each arm's end looks like a hand: 1 where it ends beside the figure or goes on past a hand, so that it ends in another colour than the other arm but had that on the way, and less where it only ends in another. An end in the colour of the face is a hand, on a sleeve of another."""
+    runs = {}; face = tone(seen, parts["head"]["points"][-1], .5*parts["head"]["points"][-1][2]); out = {}
+    for n in ARMED: c = np.array([q[:3] for q in parts[n]["points"]], float); runs[n] = np.array([tone(seen, q, .6*q[2]) for a, b in zip(c[:-1], c[1:]) for q in np.linspace(a, b, 5)[1:]])
+    for n, o in zip(ARMED, ARMED[::-1]):
+        end, other = runs[n][-1], runs[o][-1]; upper = lambda n: np.median(runs[n][:3], 0); off = np.linalg.norm(runs[n]-other, axis=1); told = np.linalg.norm(upper(o)-other) > ALIKE and other[0] != NOWHERE; bare = np.linalg.norm(end-face) < min(ALIKE, .5*np.linalg.norm(end-upper(n)))
+        out[n] = 1. if end[0] == NOWHERE else 0. if off[-1] < ALIKE or bare or not told else 1. if np.linalg.norm(upper(n)-other) > ALIKE and off[3:-2].min() < .6*ALIKE else .6
+    return out
+
+
+def palms(own, seen, parts, H, arm):
+    """Where a hand of this arm may be seen: spots of the colour of the other hand, or else of the face, that are neither foot nor face nor the other hand. The pixels of each, all within reach of the shoulder."""
+    a, k = seen; o = ARMED[arm == ARMED[0]]; root = np.array(parts[arm]["points"][0][:2]); out = []; taken = [np.array(parts[n]["points"][i]) for n, i in ((o, -1), ("right_leg", -1), ("left_leg", -1), ("head", -1))]
+    for look in [tone(seen, parts[n]["points"][-1], .5*parts[n]["points"][-1][2]) for n in (o, "head")]:
+        if look[0] == NOWHERE: continue
+        name, m = label(binary_opening(np.linalg.norm(a-look, axis=2) < ALIKE))
+        for i in range(1, m+1):
+            y, x = np.nonzero(name == i); p = (np.stack((x, y), 1)+.5)*k; at = p.mean(0)
+            if .0015 < len(x)*k*k/H**2 < .025 and np.ptp(p, axis=0).max() < .2*H and np.hypot(*(at-root)) < .42*H and all(np.hypot(*(at-q[:2])) > max(1.2*q[2], .05*H) for q in taken): out.append(p)
+        if out: break
+    return out
+
+
+def unfolded(seen, parts):
+    """Open an arm that turns back at its own hand: where it bends it has another colour than above, and at its end it has lost that again."""
+    for n in ARMED:
+        c = np.array([q[:3] for q in parts[n]["points"]], float); a, b, d, e = (tone(seen, q, .5*q[2]) for q in (.4*c[0]+.6*c[1], c[1], c[2], c[3])); up, down = c[1, :2]-c[0, :2], c[2, :2]-c[1, :2]
+        if up @ down < -.5*np.hypot(*up)*np.hypot(*down) and np.linalg.norm(b-a) > ALIKE and np.linalg.norm(e-b) > ALIKE:
+            for q, u in zip(parts[n]["points"][1:], (.5, .88, 1.04)): q[:2] = (c[0, :2]+u*up).tolist()
+    return parts
+
+
+def peaks(mask, H):
+    """All that stands up on top of a figure, left to right. Going down row by row, a peak ends where it runs into another."""
+    k = max(1, round(H/220)); own = binary_fill_holes(mask[::k, ::k] > .5); h = H/k; live, out = [], []; top = np.flatnonzero(own.any(1))[0]
+    for y in range(top, min(len(own), int(top+.5*h))):
+        name, n = label(own[y]); now = []
+        for i in range(1, n+1):
+            run = np.flatnonzero(name == i); run = (run[0], run[-1]+1); met = [q for q in live if q["rows"][-1][0] < run[1] and q["rows"][-1][1] > run[0]]
+            if len(met) == 1: met[0]["rows"].append(run); now.append(met[0]); continue
+            for q in met:
+                if q["peak"] and len(q["rows"]) > .035*h: out.append(dict(q, on=run))
+            now.append(dict(top=y, rows=[run], peak=not met))
+        live = now
+    for q in out:
+        rows = np.array(q["rows"]); n = len(rows); middle = rows.mean(1); at = lambda i: np.array([middle[i], q["top"]+i+.5])*k; wide = rows[:, 1]-rows[:, 0]; third = max(1, n//3)
+        q.update(tip=at(min(n-1, 1)), mid=at(n//2), foot=at(n-1), long=n*k, wide=float(wide[-third:].mean()*k), sharp=wide[:third].mean() < .7*wide[-third:].mean(), on=np.array(q["on"])*k)
+    return sorted(out, key=lambda q: q["foot"][0])
+
+
+def ears(mask, H):
+    """Two pointed ears on a head: a pair much alike, as far to the left as to the right, with nothing but the head between them. None where that is not clear."""
+    sharp = lambda q: q["sharp"] and q["long"] > .04*H; found = peaks(mask, H); high = min((q["foot"][1] for q in found if sharp(q)), default=0)+.1*H; found = [q for q in found if q["foot"][1] < high]; pair = [q for q in found if sharp(q)]       # a raised hand ends far below
+    if len(pair) != 2: return None
+    a, b = pair; head = max(a["on"], b["on"], key=np.ptp); wide = np.ptp(head); near = lambda u, v: min(u, v) > .55*max(u, v)
+    for q in found:                                                   # the top of the head may come between, but no third spike and no crown of a hat
+        if q is not a and q is not b and not (a["foot"][0] < q["foot"][0] < b["foot"][0] and q["wide"] > 1.2*max(a["wide"], b["wide"]) and q["tip"][1] > min(a["tip"][1], b["tip"][1])): return None
+    fits = near(a["long"], b["long"]) and near(a["wide"], b["wide"]) and abs((a["foot"]+b["foot"])[0]-head.sum())/2 < .12*wide and b["foot"][0]-a["foot"][0] > .3*wide and wide < .6*H
+    fits = fits and all(q["wide"] < .55*wide and .12*wide < q["long"] and abs((q["tip"]-q["foot"])[0]) < 1.2*q["long"] for q in pair)
+    return pair if fits else None
+
+
+def without(mask, pair):
+    """The outline with its ears cut off, so that the head is measured and not they."""
+    out = mask.copy()
+    for q in pair: y = int(q["foot"][1]); x = q["foot"][0]; reach = int(max(q["wide"], abs(q["tip"][0]-x)*1.5)); out[:y, max(0, int(x)-reach):int(x)+reach] = 0
+    return out
+
+
+def tail(mask, seen, parts, line, H):
+    """Whether a piece of figure without a name is a tail: long, narrow at its end, grown from behind the hips and in a colour the figure has elsewhere. Gives its points from the root on, or None."""
+    c = np.array(line, float); low, chest = np.array(parts["body"]["points"][0], float), np.array(parts["body"]["points"][-1], float); knee = max(parts[n]["points"][1][1] for n in ("right_leg", "left_leg"))
+    deep = distance_transform_edt(mask > .5); y, x = np.clip(c[:, ::-1].astype(int), 0, np.array(mask.shape)-1).T; r = deep[y, x]; long = np.hypot(*np.diff(c, axis=0).T).sum()
+    if len(c) < 3 or long < .16*H or long < 4*np.median(r) or r[-1] > .75*r.max() or not .5*(low+chest)[1] < c[0, 1] < knee or c[-1, 1] > max(q[1] for n in ("right_leg", "left_leg") for q in parts[n]["points"])-.02*H: return None
+    way = np.linspace(low[:2], c[0], 24)
+    if (mask[tuple(way[:, ::-1].astype(int).T)] < .5).any(): return None                       # there is backdrop between it and the hips
+    own = [tone(seen, q, .5*q[2]) for n, part in parts.items() for q in part["points"][:3]]; root = np.median([tone(seen, p, .5*d) for p, d in zip(c[:-1], r[:-1])], 0)
+    if min(np.linalg.norm(root-q) for q in own) > ALIKE: return None
+    start = low[:2]+(c[0]-low[:2])*min(1, .7*low[2]/max(1, np.hypot(*(c[0]-low[:2])))); return [start.tolist(), *c.tolist()]
+
+
+def spelled(usual, f, P, R):
+    """Joints and widths in a figure's measure as the parts of a reading, in pixels."""
+    return {n: dict(usual[n], points=[[*map(float, p), float(r*f.H)] for p, r in zip(f.out(P[k]), R[k])]) for n, k in joined(usual)[2].items()}
+
+
+def bent(own, seen, f, usual, P, R, arm, way):
+    """One try to lay an arm again while the rest of the figure stays: from where it is, from another pose or towards a place where a hand shows. What is still left out at the hips or the head gets a limb, so that the arm need not stand in for a tail or a bag.
+    Gives how badly that fits and the joints."""
+    k = joined(usual)[2][arm]; P = P.copy(); R = R.copy(); n = len(P); s = -1 if arm == "right_arm" else 1; scale = np.clip((P[0, 1]-P[2, 1])/.26, .6, 1.1)
+    shown = isinstance(way, tuple)
+    if shown: hand = f.into(way); up = hand-P[k.start]; at = [P[k.start]+.5*up+.12*s*np.array([up[1], -up[0]]), hand]
+    elif way: at = [P[k.start]+(np.array(p)*[s, 1]-[.10*s, .23])*scale for p in way]
+    if way: P[k] = [P[k.start], *at, at[1]+(at[1]-at[0])*.35]
+    own_joints = np.zeros(n); own_joints[k] = 1; about = np.hypot(*(f.grid[0]-P[k.start]).T) < .6; around = tuple(v[about] for v in f.grid); go = lambda P, R, bones, loose, soft, ties, **how: settle(around, P, R, bones, loose, soft, rigid=.06, ties=ties, off=f.off, **how)
+    if way and not shown: P, R, _ = go(P, R, joined(usual)[1], .05*own_joints, .3*own_joints, [], rounds=(3, 3), blurs=(.05, .02))
+    full = spelled(usual, f, P, R); low = np.mean([c[1] for c in full["body"]["points"]]); lines = [np.array(q["points"], float) for q in missed(own, full, f.H) if q["on"] == "head" or q["points"][0][1] > low][:2]
+    bones, ties = joined(usual)[1], []
+    for i, c in enumerate(lines):
+        c = np.stack([np.interp(np.linspace(0, len(c)-1, 4), range(len(c)), c[:, i]) for i in (0, 1)], 1); m = n+4*i; bones = bones+[(m+j, m+j+1) for j in range(3)]; p = f.into(c)
+        ties.append((int(np.hypot(*(P[:n]-p[0]).T).argmin()), m)); P = np.concatenate((P, p)); R = np.concatenate((R, np.clip(missing(f.deep, 1, np.zeros(2), c-.5)/f.H, .012, .1)))
+    more = np.ones(len(P)-n); P, R, cost = go(P, R, bones, np.append((.06 if shown else .14)*own_joints, .05*more), np.append(.4*own_joints, .4*more), ties, rounds=(5, 6), blurs=(.04, .014))
+    full = unfolded(seen, spelled(usual, f, P[:n], R[:n])); c = np.array(full[arm]["points"])[1:, :2]; along = np.concatenate([np.linspace(a, b, 5) for a, b in zip(c[:-1], c[1:])]); hidden = np.mean([min(cover_at(full[o]["points"], p) for o in ("body", "head", "right_leg", "left_leg")) < 0 for p in along])
+    return cost*(1+.5*strayed(seen, full)[arm]+.3*hidden+.03*len(lines)), P[:n], R[:n], full
+
+
+def in_front(own, seen, parts, H):
+    """Put each hand that lies on the body, and each that an arm runs past, where its colour shows it, which the outline cannot. Says which were found and which nobody can tell."""
+    found, lost = [], []; lies = [n for n in ARMED if min(cover_at(parts[o]["points"], parts[n]["points"][-1][:2]) for o in ("body", "head", "right_leg", "left_leg")) < 0]
+    if len(lies) == 2: return found, lies                             # either hand may be either arm's
+    for n in ARMED:
+        c = parts[n]["points"]; elbow = np.array(c[1][:2]); reach = np.hypot(*(elbow-c[0][:2]))
+        if n not in lies and strayed(seen, parts)[n] < 1: continue
+        near = [q for q in palms(own, seen, parts, H, n) if .3*reach < np.hypot(*(q.mean(0)-elbow)) < 1.6*reach and np.hypot(*(q.mean(0)-c[-1][:2])) < .16*H]
+        if len(near) != 1: lost.append(n); continue                    # none, or one hand as good as the other
+        p = near[0]; way = (p.mean(0)-elbow)/np.hypot(*(p.mean(0)-elbow)); c[2][:2], c[3][:2] = (elbow+way*np.quantile((p-elbow) @ way, (.15, .7))[:, None]).tolist(); found.append(n)
+    return found, lost
+
+
+def stood(f, parts, others):
+    """The parts with the legs of another try, where those stand close by and cover the lower figure at least as well. Without its ears a figure is shorter, and the usual legs do not fit it as well as with them."""
+    legs = ("right_leg", "left_leg"); q, m = f.grid; q = f.out(q); low = q[:, 1] > np.mean([parts[n]["points"][0][1] for n in legs])
+    def bad(some): P, bones, _ = joined(some); return np.abs(m[low]-(np.min([_far(q[low], P[a, :2], P[b, :2], P[a, 2], P[b, 2]) for a, b in bones], 0) < 0)).mean()
+    near = [{**parts, **{n: o[n] for n in legs}} for o in others if all(np.hypot(*np.subtract(a[:2], b[:2])) < .06*f.H for n in legs for a, b in zip(o[n]["points"], parts[n]["points"]))]
+    return min([*near, parts], key=bad)
+
+
+def weighed(own, seen, f, usual, done, poses):
+    """What the colours say about the best tries of a person, (cost, joints, widths) each: the parts, and the arms nobody can be sure of. Body, head and legs stay as the outline has them. An arm that strayed, or that has something left out on its side, is laid again."""
+    made = [(*q, unfolded(seen, spelled(usual, f, *q[1:]))) for q in done]; best = min(made, key=lambda q: q[0]); doubt = strayed(seen, best[3]); f.deep = distance_transform_edt(own > .5)
+    tries = {n: [(q[0]*(1+.5*strayed(seen, q[3])[n]), *q[1:]) for q in made] for n in ARMED}
+    for n in sorted(ARMED, key=lambda n: -doubt[n]):
+        side = ARMED.index(n); left = any((q["points"][0][0] > best[3]["body"]["points"][1][0]) == side for q in missed(own, best[3], f.H))
+        if left or strayed(seen, best[3])[n]: tries[n] = each(partial(bent, own, seen, f, usual, *best[1:3], n), [None, *poses, *[tuple(p.mean(0)) for p in palms(own, seen, best[3], f.H, n)[:2]]]); best = min(tries[n], key=lambda q: q[0])
+    parts = best[3]; apart = lambda q, n: np.hypot(*np.subtract(q[3][n]["points"][2][:2], parts[n]["points"][2][:2])) > .08*f.H; rivals = [n for n in ARMED if any(q[0] < 1.1*min(tries[n], key=lambda q: q[0])[0] and apart(q, n) for q in tries[n])]
+    wrong = [n for n, v in strayed(seen, parts).items() if v]; found, lost = in_front(own, seen, parts, f.H); return parts, [n for n in ARMED if n not in found and n in (*rivals, *wrong, *lost)]
+
+
 def draft(rgba, kind, poses=ARMS):
-    """A first reading of a picture nobody has read: the usual figure of its kind, slid onto this one. A person may hold each arm in any of `poses`."""
+    """A first reading of a picture nobody has read: the usual figure of its kind, slid onto this one. A person may hold each arm in any of `poses`.
+    In a picture with colours a person's ears and tail get their names, and `unsure` lists the arms that may as well lie elsewhere."""
     mask = outline(rgba); f = Frame(mask); wide = (f.right-f.left)/f.H
     if HERE and f.H < 64: raise Problem("picture", f"The figure is only {f.H:.0f} pixels tall in this picture, too small to find its joints. Use one that shows it at least 600 pixels tall")
-    f.mask = mask; kind = kind or ("animal" if wide > .92 else "person"); usual = KINDS[kind]; P, bones, at = joined(usual); R = P[:, 2].copy(); P = P[:, :2]; starts = []
+    kind = kind or ("animal" if wide > .92 else "person"); seen = tones(rgba, mask, f.H) if kind == "person" else None; pair = ears(mask, f.H) if seen else None
+    own = without(mask, pair) if pair else mask; f, tall = (Frame(own), f) if pair else (f, None); f.mask = own
+    usual = KINDS[kind]; P, bones, at = joined(usual); R = P[:, 2].copy(); P = P[:, :2]; starts = []
     if kind == "person":
         for a in poses:
             for b in poses:
@@ -221,12 +386,18 @@ def draft(rgba, kind, poses=ARMS):
     ties = [[(near(Q, n), at[n].start) for n in usual if n != "body"] for Q, _ in starts]
     odd = lambda i: 1.3 if kind == "person" and i >= 25 else 1.          # big heads have to earn it
     tried = each(partial(slid, f.grid, bones, loose, soft, f.off, dict(rounds=(3,), blurs=(.07,))), list(zip(starts, ties))); first = sorted(range(len(starts)), key=lambda i: tried[i][2]*odd(i))[:6]
-    done = each(partial(slid, f.grid, bones, loose, soft, f.off, {}), [(starts[i], ties[i]) for i in first]); P, R, _ = min(zip(done, first), key=lambda r: r[0][2]*odd(r[1]))[0]
-    P = f.out(P); reading = {"kind": kind, "height": {"person": 1.7, "animal": .7, "thing": .5}[kind], "parts": {}}
-    for name, k in at.items():
-        reading["parts"][name] = {"points": [[round(float(x)), round(float(y))] for x, y in P[k]]}
-    full = {n: dict(usual[n], points=[[*p, r*f.H] for p, r in zip(P[k], R[k])]) for n, k in at.items()}
-    for i, extra in enumerate(missed(mask, full, f.H)[:4], 1): reading["parts"][f"extra_{i}"] = extra
+    done = each(partial(slid, f.grid, bones, loose, soft, f.off, {}), [(starts[i], ties[i]) for i in first]); best = min(range(len(first)), key=lambda i: done[i][2]*odd(first[i])); P, R, _ = done[best]
+    full, unsure = weighed(own, seen, f, usual, [(q[2]*odd(i), *q[:2]) for i, q in zip(first, done)], [*[ARMS[k] for k in ("up", "out", "hip", "front")], [(.14, .37), (.16, .48)], [(.22, .33), (.32, .45)]]) if seen else (spelled(usual, f, P, R), [])
+    if tall: full = stood(f, full, [spelled(usual, tall, *q[:2]) for q in each(partial(slid, tall.grid, bones, loose, soft, tall.off, {}), [(starts[i], ties[i]) for i in first[:3]])])
+    reading = {"kind": kind, "height": {"person": 1.7, "animal": .7, "thing": .5}[kind], "parts": {}}
+    for name, q in full.items(): reading["parts"][name] = {"points": [[round(float(x)), round(float(y))] for x, y, _ in q["points"]]}
+    if pair and all(q["foot"][1] < full["head"]["points"][-1][1]+.05*f.H and min(cover_at(full[n]["points"], q["mid"]) for n in ARMED) > 0 for q in pair):
+        for name, q in zip(("right_ear", "left_ear"), pair):
+            foot = q["foot"]+.5*(q["foot"]-q["tip"]); points = [foot, q["mid"], q["tip"]]; reading["parts"][name] = {"on": "head", "flat": .4, "points": [[round(float(x)), round(float(y))] for x, y in points]}; full[name] = {"points": [[*p, r*q["wide"]] for p, r in zip(points, (.5, .35, .08))]}
+    extras = missed(mask, full, f.H)[:4]; tails = [tail(mask, seen, full, q["points"], f.H) if seen else None for q in extras]
+    if sum(t is not None for t in tails) == 1: k = next(i for i, t in enumerate(tails) if t); extras.pop(k); reading["parts"]["tail"] = {"on": "body", "behind": True, "points": [[round(x), round(y)] for x, y in tails[k]]}
+    for i, extra in enumerate(extras, 1): reading["parts"][f"extra_{i}"] = extra
+    if unsure: reading["unsure"] = unsure
     return reading
 
 
@@ -311,7 +482,7 @@ def measure(reading, rgba):
             inside = -min(_far(np.array([c[:2]]), a[:2], b[:2], a[2], b[2])[0] for a, b in zip(trunk[:-1], trunk[1:])) if len(trunk) > 1 else trunk[0, 2]-np.hypot(*(trunk[0, :2]-c[:2]))
             lift = flat*np.sqrt(max(0, wide**2-max(0, wide-inside)**2))+.5*c[2] if inside > -.3*c[2] else 0
             c.append((-max(lift, flat*wide*.8) if behind else max(0, lift-near) if name != "head" and q["on"] == "body" and near >= 0 else 0.))
-    return {**{k: v for k, v in reading.items() if k not in ("kind", "background")}, "parts": parts, "mirror": reading.get("kind") == "animal"}, mask
+    return {**{k: v for k, v in reading.items() if k not in ("kind", "background", "unsure")}, "parts": parts, "mirror": reading.get("kind") == "animal"}, mask
 
 
 def checks(reading, full, mask):
@@ -530,7 +701,7 @@ def step(name, room, whole, im, change, kind, height, way, near, ask):
         if fresh and not file.is_file(): stands_out(np.asarray(im, float)/255); put(here/"picture.png", im)
         if asked.is_file(): asked.replace(file)
         rgba = picture(here); new = not file.is_file() or kind and said(file).get("kind") != kind
-        reading = draft(rgba, kind) if new else said(file)
+        reading = draft(rgba, kind) if new else said(file); unsure = reading.pop("unsure", []) if new else []
         if height: reading["height"] = height
         for part, q in (change or {}).items():
             if part == "background":
@@ -556,9 +727,9 @@ def step(name, room, whole, im, change, kind, height, way, near, ask):
     tall = int(np.ptp(np.where(mask.max(1) > .5)[0])) if mask.max() > .5 else 0; soft = f" The figure is only {tall} pixels tall in this picture, so it will look soft up close. A larger picture makes it sharper." if tall < 400 else ""
     answer = dict(figure=name, look=str(sheet), kind=reading["kind"], points=points); example = next((n for n in points if n != "body"), "body")
     if new:
-        put(sheet, chart(rgba, mask, full["parts"], 1100)); other = " or ".join(k for k in KINDS if k != reading["kind"])
-        return dict(step="1 of 3: check the joints", do=f"Look at the sheet. Every numbered dot is a joint the engine placed on this {reading['kind']}, and the ruler gives pixels. For each part that sits wrong, send its points again with `change`, null to remove it. Rename any extra_ part to what it is. When the dots are right, run `next`.{soft}",
-                    change=say(set={example: points[example]}), other_kind=f"Not a {reading['kind']}? Run this again with {'--kind' if way == 'cli' else 'kind'} {other}, or place for a whole scene a camera flies through", next=say(), ready=False, **answer)
+        unsure = [n for n in unsure if n in points and n not in (change or {})]; doubt = f"The engine is not sure of {' and '.join(unsure)}: the picture fits more than one place for {'it' if len(unsure) == 1 else 'them'}, so look there first. " if unsure else ""; put(sheet, chart(rgba, mask, full["parts"], 1100)); other = " or ".join(k for k in KINDS if k != reading["kind"])
+        return dict(step="1 of 3: check the joints", do=f"Look at the sheet. Every numbered dot is a joint the engine placed on this {reading['kind']}, and the ruler gives pixels. For each part that sits wrong, send its points again with `change`, null to remove it. Rename any extra_ part to what it is. {doubt}When the dots are right, run `next`.{soft}",
+                    change=say(set={example: points[example]}), other_kind=f"Not a {reading['kind']}? Run this again with {'--kind' if way == 'cli' else 'kind'} {other}, or place for a whole scene a camera flies through", next=say(), ready=False, **({"unsure": unsure} if unsure else {}), **answer)
     if wrong:
         put(sheet, chart(rgba, mask, full["parts"], 1100)); fix = {}; [fix.update(q["set"]) for q in wrong]
         spots = [q["spot"] for q in wrong if "spot" in q]; ground = dict(not_the_figure=say(set={"background": spots})) if spots else {}
